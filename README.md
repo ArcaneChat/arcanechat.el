@@ -85,6 +85,7 @@ and `B` shows only the blocked contacts, or the others again.
 | a         | accept the contact request on the line |
 | j         | open an invite link                    |
 | i         | copy my invite link                    |
+| I         | copy the invite link of the group or channel on the line |
 | C-c C-SPC | go to the chat with new messages       |
 
 In a chat:

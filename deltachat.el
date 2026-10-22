@@ -1532,6 +1532,7 @@ The file is copied under its real name first, since core keeps it under another.
   (define-key map (kbd "c") #'deltachat-contacts)
   (define-key map (kbd "e") #'deltachat-list-archive)
   (define-key map (kbd "m") #'deltachat-list-mute)
+  (define-key map (kbd "I") #'deltachat-list-chat-invite-link)
   (define-key map (kbd "/") #'deltachat-list-search)
   (define-key map (kbd "C-c C-SPC") #'deltachat-next-unread))
 
@@ -1582,6 +1583,24 @@ The file is copied under its real name first, since core keeps it under another.
   "Show only the archived chats, or the other chats again."
   (interactive)
   (deltachat--set-list-query nil (not deltachat--list-archived)))
+
+(defun deltachat-list-chat-invite-link ()
+  "Copy the invite link of the group or channel on this line."
+  (interactive)
+  (pcase-let* ((`(,account . ,chat) (or (tabulated-list-get-id) (user-error "No chat here")))
+               (full (deltachat-call-sync "get_full_chat_by_id" account chat))
+               (name (alist-get 'name full)))
+    ;; core still makes a link for a group I left, which could let nobody in
+    (when (and (equal (alist-get 'chatType full) "Group") (not (alist-get 'selfInGroup full)))
+      (user-error "You left %s, so you cannot invite to it" name))
+    ;; which chats have a link at all, core knows: it refuses the others
+    (let ((link (condition-case nil
+                    (deltachat-call-sync "get_chat_securejoin_qr_code" account chat)
+                  (error nil))))
+      (when (or (null link) (string-empty-p link))
+        (user-error "%s has no invite link; groups and your own channels have one" name))
+      (kill-new link)
+      (message "Copied invite link of %s: %s" name link))))
 
 (defun deltachat-list-mute ()
   "Mute the chat on this line, for a time asked for with one key.

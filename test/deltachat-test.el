@@ -1033,6 +1033,48 @@ Timers are not started; BODY calls `deltachat--flush' itself."
                 (should-not (assoc "set_chat_mute_duration" calls)))
             (kill-buffer buf)))))))
 
+(ert-deftest deltachat-test-chat-invite-link ()
+  (let ((chats '((10 . ((name . "Trip") (chatType . "Group") (selfInGroup . t)))
+                 (11 . ((name . "Old club") (chatType . "Group") (selfInGroup . nil)))
+                 (12 . ((name . "Alice") (chatType . "Single"))))))
+    (deltachat-test--with-server
+        (lambda (method params)
+          (pcase method
+            ("get_all_account_ids" '(1))
+            ("get_account_info" '((kind . "Configured") (displayName . "me")))
+            ("get_chatlist_entries" (mapcar #'car chats))
+            ("get_chatlist_items_by_entries"
+             (cl-loop for id across (nth 1 params)
+                      collect (cons (intern (number-to-string id))
+                                    `((kind . "ChatListItem") (id . ,id) (freshMessageCounter . 0)
+                                      ,@(alist-get id chats)))))
+            ("get_full_chat_by_id" (alist-get (nth 1 params) chats))
+            ("get_chat_securejoin_qr_code"
+             ;; core refuses chats that have no invite, like one-to-one chats
+             (if (equal (alist-get 'chatType (alist-get (nth 1 params) chats)) "Group")
+                 (format "https://i.delta.chat/#chat%d" (nth 1 params))
+               (error "Delta Chat get_chat_securejoin_qr_code: Can't generate SecureJoin QR code")))))
+      (let ((buf (get-buffer-create "*deltachat*")) (kill-ring nil))
+        (unwind-protect
+            (with-current-buffer buf
+              (deltachat-list-mode)
+              (set-window-buffer (selected-window) buf)
+              (deltachat-list-refresh)
+              (should (eq (lookup-key deltachat-list-mode-map "I") #'deltachat-list-chat-invite-link))
+              (goto-char (point-min))
+              (deltachat-list-chat-invite-link)
+              (should (equal (car kill-ring) "https://i.delta.chat/#chat10"))
+              ;; a group I left: core would still give a link, which can let nobody in
+              (forward-line 1)
+              (should-error (deltachat-list-chat-invite-link) :type 'user-error)
+              (should-not (equal (nth 2 (assoc "get_chat_securejoin_qr_code" calls)) 11))
+              ;; core's refusal becomes a plain answer
+              (forward-line 1)
+              (let ((err (should-error (deltachat-list-chat-invite-link) :type 'user-error)))
+                (should (string-match-p "Alice has no invite link" (error-message-string err))))
+              (should (equal (length kill-ring) 1)))
+          (kill-buffer buf))))))
+
 (ert-deftest deltachat-test-events-never-wait-for-the-server ()
   (defvar deltachat-test--msgs)
   (let ((deltachat-test--msgs (list (deltachat-test--msg 1))))

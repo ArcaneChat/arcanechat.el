@@ -279,6 +279,28 @@
       (should (eq (window-buffer) (deltachat--chat-buffer bob bob-chat)))
       (kill-buffer "*deltachat contacts*"))))
 
+(ert-deftest deltachat-e2e-join-a-group-with-its-copied-link ()
+  (deltachat-e2e--with-dir
+    (deltachat-start)
+    (pcase-let* ((`(,alice ,bob ,_ ,_) (deltachat-e2e--pair))
+                 (group (deltachat-call-sync "create_group_chat" alice "Hiking" :false))
+                 (kill-ring nil))
+      (deltachat-call-sync "misc_send_text_message" alice group "trail maps here")
+      (let ((list (deltachat-list)))
+        (deltachat-e2e--wait "the group in the list" (lambda () (deltachat-e2e--has list "Alice +[0-9]* *Hiking")))
+        (with-current-buffer list
+          (goto-char (point-min))
+          (re-search-forward "Alice +[0-9]* *Hiking")
+          (deltachat-list-chat-invite-link)
+          ;; a one-to-one chat has none
+          (goto-char (point-min))
+          (re-search-forward "Alice +[0-9]* *Bob ")
+          (should-error (deltachat-list-chat-invite-link) :type 'user-error)))
+      (deltachat-join bob (car kill-ring))
+      (deltachat-e2e--wait "Bob in the group"
+                           (lambda () (= 2 (length (deltachat-call-sync "get_chat_contacts" alice group))))
+                           60))))
+
 (ert-deftest deltachat-e2e-two-profiles-chat ()
   (deltachat-e2e--with-dir
     (deltachat-start)
