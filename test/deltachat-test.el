@@ -617,6 +617,47 @@ Timers are not started; BODY calls `deltachat--flush' itself."
           (kill-buffer buf)
           (delete-file file))))))
 
+(defun deltachat-test--request (type button &optional answer)
+  "Open a contact request chat of TYPE, push BUTTON in it; return the calls, the text and whether it lives."
+  (let ((request t))
+    (deltachat-test--with-server
+        (lambda (method _params)
+          (pcase method
+            ("get_full_chat_by_id" `((name . "Stranger") (id . 10) (chatType . ,type) (canSend . t)
+                                     (isContactRequest . ,request) (contactIds . (11))))
+            ("get_message_ids" nil)
+            ("accept_chat" (setq request nil) nil)))
+      (cl-letf (((symbol-function 'y-or-n-p) (lambda (_) answer)))
+        (let ((buf (deltachat--chat-buffer 1 10 t)) before)
+          (with-current-buffer buf
+            (setq before (buffer-string))
+            (should-not (string-match-p "request" (deltachat--header-line 200)))
+            (goto-char (point-min))
+            (search-forward button)
+            (push-button (1- (point))))
+          (prog1 (list (mapcar #'car calls) before
+                       (and (buffer-live-p buf) (with-current-buffer buf (buffer-string))))
+            (when (buffer-live-p buf) (let ((deltachat--process nil)) (kill-buffer buf)))))))))
+
+(ert-deftest deltachat-test-contact-request-above-the-prompt ()
+  ;; a one-to-one request: accept or block
+  (pcase-let ((`(,calls ,before ,after) (deltachat-test--request "Single" "[Accept]")))
+    (should (string-match-p "Contact Request \\[Accept\\] \\[Block\\]\n> \\'" before))
+    (should (member "accept_chat" calls))
+    (should (string-match-p "\\`> \\'" after)))
+  (pcase-let ((`(,calls ,_ ,after) (deltachat-test--request "Single" "[Block]" t)))
+    (should (member "block_chat" calls))
+    (should-not after))
+  ;; a group request: accept or delete, and no answer keeps it
+  (pcase-let ((`(,_ ,before ,_) (deltachat-test--request "Group" "[Accept]")))
+    (should (string-match-p "Contact Request \\[Accept\\] \\[Delete\\]\n> \\'" before)))
+  (pcase-let ((`(,calls ,_ ,after) (deltachat-test--request "Group" "[Delete]" t)))
+    (should (member "delete_chat" calls))
+    (should-not after))
+  (pcase-let ((`(,calls ,_ ,after) (deltachat-test--request "Group" "[Delete]" nil)))
+    (should-not (member "delete_chat" calls))
+    (should after)))
+
 (ert-deftest deltachat-test-drafts-are-kept-in-core ()
   (defvar deltachat-test--msgs)
   (let* ((deltachat-test--msgs (list (deltachat-test--msg 1)))

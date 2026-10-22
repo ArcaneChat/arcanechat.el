@@ -698,6 +698,8 @@ The plist has :info, the full chat, :description, :subtitle and :avatar."
           deltachat--subtitle (plist-get header :subtitle)
           deltachat--avatar (plist-get header :avatar))
     (puthash (cons deltachat--account deltachat--chat) (alist-get 'name info) deltachat--chat-names)
+    ;; a contact request shows above the prompt
+    (when deltachat--input-marker (deltachat--draw-prompt))
     (force-mode-line-update)))
 
 (defun deltachat--load-info ()
@@ -757,17 +759,11 @@ CONTACT is the other side of a one-to-one chat, NOW the time to count from."
       text
     (concat (string-trim-right (truncate-string-to-width text (max 0 (1- room)))) "…")))
 
-(defun deltachat--header-notes ()
-  (if (alist-get 'isContactRequest deltachat--info)
-      (propertize "  contact request: C-c C-y accepts" 'face 'warning)
-    ""))
-
 (defun deltachat--header-line (&optional width)
   "Return the one line over a chat, cut to fit WIDTH.
-It holds the chat's name, notes, the subtitle and the description of
-a group or channel.  WIDTH is the window's width by default."
-  (let* ((head (concat (propertize (or (alist-get 'name deltachat--info) "") 'face 'bold)
-                       (deltachat--header-notes)))
+It holds the chat's name, the subtitle and the description of a group
+or channel.  WIDTH is the window's width by default."
+  (let* ((head (propertize (or (alist-get 'name deltachat--info) "") 'face 'bold))
          (room (- (or width (window-width)) (string-width head) 2))
          (rest (string-join (seq-remove #'string-empty-p
                                         (delq nil (list deltachat--subtitle
@@ -889,14 +885,12 @@ It shows the avatar, the name with the description, and the subtitle under them.
          (side (- height 4))
          (left (if (or avatar letter) (+ height 6) 4))
          (room (max 4 (/ (- width left 4) char)))
-         (notes (substring-no-properties (deltachat--header-notes)))
          (description (deltachat--one-line deltachat--description))
-         (title-room (max 1 (- room (string-width notes))))
+         (title-room room)
          (title (deltachat--fit name title-room))
          (after (and description (not (string-empty-p description))
                      (> (- title-room (string-width title) 2) 1)
                      (deltachat--fit description (- title-room (string-width title) 2))))
-         (notes (if (string-empty-p notes) nil notes))
          (subtitle (and deltachat--subtitle (deltachat--fit deltachat--subtitle room)))
          (fg (deltachat--color 'header-line :foreground))
          (bg (deltachat--color 'header-line :background))
@@ -908,7 +902,7 @@ It shows the avatar, the name with the description, and the subtitle under them.
                              (ignore-errors (aref (funcall #'font-info (face-font 'default)) 2)))
                         (round (* 0.8 line)))
                     (floor char 0.6)))
-         (key (list width height avatar color letter title notes after subtitle fg bg gray family)))
+         (key (list width height avatar color letter title after subtitle fg bg gray family)))
     (if (equal key (car deltachat--header-cache))
         (cdr deltachat--header-cache)
       (let ((svg (svg-create width height)))
@@ -927,8 +921,7 @@ It shows the avatar, the name with the description, and the subtitle under them.
                                      (deltachat--svg-text text))))))
           (let ((y1 (round (* 0.78 line))) (y2 (+ line (round (* 0.78 line)))))
             (put title 0 y1 fg t)
-            (put notes (string-width title) y1 fg)
-            (put after (+ (string-width title) (string-width (or notes "")) 2) y1 gray)
+            (put after (+ (string-width title) 2) y1 gray)
             (put subtitle 0 y2 gray)))
         (let ((image (svg-image svg :ascent 'center :scale 1)))
           (setq deltachat--header-cache (cons key (propertize " " 'display image)))
@@ -1001,6 +994,8 @@ That is the file waiting to be sent, if any, and the prompt."
     (save-excursion
       (delete-region start deltachat--input-marker)
       (goto-char start)
+      (when (alist-get 'isContactRequest deltachat--info)
+        (insert (deltachat--request-line)))
       (when deltachat--quote
         (insert (apply #'deltachat--reply-line deltachat--quote-info)))
       (when deltachat--attachment
@@ -1011,6 +1006,30 @@ That is the file waiting to be sent, if any, and the prompt."
       (set-marker deltachat--prompt-marker start)
       (set-marker deltachat--input-marker (point)))
     (set-buffer-modified-p nil)))
+
+(defun deltachat--request-line ()
+  "Return the line offering to accept a contact request.
+Its other button blocks a one-to-one request or deletes a group one."
+  (concat (propertize "Contact Request " 'face 'warning)
+          (make-text-button "[Accept]" nil 'action (lambda (_) (deltachat-accept)))
+          " "
+          (if (equal (alist-get 'chatType deltachat--info) "Single")
+              (make-text-button "[Block]" nil 'action (lambda (_) (deltachat--refuse-request)))
+            (make-text-button "[Delete]" nil 'action (lambda (_) (deltachat--refuse-request))))
+          "\n"))
+
+(defun deltachat--refuse-request ()
+  "Refuse a contact request after asking.
+A one-to-one request is blocked with its contact, a group one deleted."
+  (let ((name (alist-get 'name deltachat--info))
+        (single (equal (alist-get 'chatType deltachat--info) "Single"))
+        (account deltachat--account) (chat deltachat--chat))
+    (when (y-or-n-p (if single (format "Block %s? No messages from them will reach you. " name)
+                      (format "Delete the chat %s and its messages? " name)))
+      (deltachat-call-sync (if single "block_chat" "delete_chat") account chat)
+      (setq deltachat--deleted t)
+      (kill-buffer)
+      (deltachat--chatlist-changed))))
 
 (defun deltachat--reply-line (author color text)
   "Return the line showing the message the next one replies to.

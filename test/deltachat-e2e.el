@@ -301,6 +301,37 @@
                            (lambda () (= 2 (length (deltachat-call-sync "get_chat_contacts" alice group))))
                            60))))
 
+(ert-deftest deltachat-e2e-accept-and-block-contact-requests ()
+  (deltachat-e2e--with-dir
+    (deltachat-start)
+    (let* ((bob (deltachat-create-profile deltachat-e2e-relay "Bob"))
+           (bob-card (deltachat-call-sync "make_vcard" bob [1]))
+           (request-from
+            (lambda (name)
+              ;; a stranger who got Bob's contact writes to him
+              (let* ((stranger (deltachat-create-profile deltachat-e2e-relay name))
+                     (contact (car (deltachat-call-sync "import_vcard_contents" stranger bob-card))))
+                (deltachat-call-sync "misc_send_text_message" stranger
+                                     (deltachat-call-sync "create_chat_by_contact_id" stranger contact)
+                                     (format "hello from %s" name))
+                (deltachat-e2e--wait (format "%s's request at Bob" name)
+                                     (lambda () (deltachat-e2e--chat-named bob name)))))))
+      (cl-letf (((symbol-function 'y-or-n-p) #'always))
+        (let ((buf (deltachat-open-chat bob (funcall request-from "Carol"))))
+          (should (deltachat-e2e--has buf "Contact Request \\[Accept\\] \\[Block\\]\n> "))
+          (deltachat-e2e--goto buf "\\[Accept\\]")
+          (with-current-buffer buf (push-button))
+          (should-not (deltachat-e2e--has buf "Contact Request"))
+          (should-not (alist-get 'isContactRequest (deltachat-call-sync "get_basic_chat_info" bob
+                                                                       (with-current-buffer buf deltachat--chat)))))
+        (let* ((chat (funcall request-from "Dave"))
+               (buf (deltachat-open-chat bob chat)))
+          (deltachat-e2e--goto buf "\\[Block\\]")
+          (with-current-buffer buf (push-button))
+          (should-not (buffer-live-p buf))
+          (should (member "Dave" (mapcar (lambda (c) (alist-get 'displayName c))
+                                         (deltachat-call-sync "get_blocked_contacts" bob)))))))))
+
 (ert-deftest deltachat-e2e-two-profiles-chat ()
   (deltachat-e2e--with-dir
     (deltachat-start)

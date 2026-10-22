@@ -130,6 +130,8 @@ its name, and a `[Start Chat]` button that adds the contact and opens the chat.
 Leaving asks with one key: `l` leave, `d` leave & delete, `c` cancel;
 a chat that cannot be left, like a one-to-one chat, offers only delete and cancel.
 
+A contact request shows above the prompt as `Contact Request [Accept] [Block]`,
+or `[Delete]` for a group; `C-c C-y` accepts too.
 A reply shows above the prompt as the quoted message with a `[Discard]` button
 (or `C-c C-u`), and a waiting file under it.
 An attached file waits above the prompt, an image with a small preview,
