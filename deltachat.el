@@ -29,6 +29,12 @@
 (require 'button)
 (require 'tabulated-list)
 (require 'text-property-search)
+(require 'dom)
+(declare-function svg-create "svg")
+(declare-function svg-rectangle "svg")
+(declare-function svg-embed "svg")
+(declare-function svg-text "svg")
+(declare-function svg-image "svg")
 
 (defgroup deltachat nil
   "Delta Chat in Emacs."
@@ -298,11 +304,10 @@ Maps (ACCOUNT . CHAT) to message ids, or to t for all of them.")
     (pcase (alist-get 'kind event)
       ("IncomingMsg"
        (push (list account chat msg) deltachat--arrived)
-       ;; ChatModified can come before core stored a new description,
-       ;; the info message saying so comes after
-       (when-let* ((buf (deltachat--chat-buffer account chat)))
-         (when (deltachat--described-p (buffer-local-value 'deltachat--info buf))
-           (cl-pushnew (cons account chat) deltachat--dirty-info :test #'equal)))
+       ;; the line over the chat changes too: when the contact was seen, and
+       ;; a new description, which core can store after its ChatModified
+       (when (deltachat--chat-buffer account chat)
+         (cl-pushnew (cons account chat) deltachat--dirty-info :test #'equal))
        (deltachat--dirty-message account chat msg)
        (setq deltachat--list-stale t)
        (deltachat--schedule))
@@ -317,6 +322,11 @@ Maps (ACCOUNT . CHAT) to message ids, or to t for all of them.")
        (deltachat--schedule))
       ((or "ChatlistChanged" "ChatlistItemChanged" "MsgsNoticed" "ChatDeleted")
        (setq deltachat--list-stale t)
+       (deltachat--schedule))
+      ("ContactsChanged"
+       (maphash (lambda (key _) (when (eql (car key) account)
+                                  (cl-pushnew key deltachat--dirty-info :test #'equal)))
+                deltachat--buffers)
        (deltachat--schedule))
       ("AccountsChanged"
        (setq deltachat--accounts nil deltachat--list-stale t)
@@ -522,7 +532,7 @@ On the other device choose \"Add Second Device\" and copy the QR code text."
 
 (defvar-local deltachat--account nil)
 (defvar-local deltachat--chat nil)
-(defvar-local deltachat--info nil "The basic chat info of the buffer's chat.")
+(defvar-local deltachat--info nil "The full chat info of the buffer's chat.")
 (defvar-local deltachat--prompt-marker nil)
 (defvar-local deltachat--input-marker nil)
 (defvar-local deltachat--quote nil "The message id the next message replies to.")
@@ -553,7 +563,7 @@ On the other device choose \"Add Second Device\" and copy the QR code text."
 Type after the prompt and press RET to send.
 \\{deltachat-chat-mode-map}"
   ;; % in a chat name or description is no mode line escape
-  (setq-local header-line-format '(:eval (string-replace "%" "%%" (deltachat--header-line))))
+  (setq-local header-line-format '(:eval (deltachat--header-display)))
   (visual-line-mode 1)
   (add-hook 'window-buffer-change-functions #'deltachat--shown nil t)
   (add-hook 'kill-buffer-hook #'deltachat--forget nil t))
@@ -566,16 +576,16 @@ Type after the prompt and press RET to send.
   (let ((buf (gethash (cons account chat) deltachat--buffers)))
     (cond ((buffer-live-p buf) buf)
           (create
-           (let* ((info (deltachat-call-sync "get_basic_chat_info" account chat))
-                  (buf (generate-new-buffer (format "*dc: %s*" (alist-get 'name info)))))
+           (let* ((header (deltachat--wait-for
+                           (lambda (k) (deltachat--fetch-header account chat k))))
+                  (buf (generate-new-buffer
+                        (format "*dc: %s*" (alist-get 'name (plist-get header :info))))))
              (puthash (cons account chat) buf deltachat--buffers)
              (with-current-buffer buf
                (deltachat-chat-mode)
                (setq deltachat--account account deltachat--chat chat
-                     deltachat--info info deltachat--count deltachat-history
-                     deltachat--description
-                     (and (deltachat--described-p info)
-                          (deltachat-call-sync "get_chat_description" account chat)))
+                     deltachat--count deltachat-history)
+               (deltachat--set-header header)
                (deltachat--render))
              buf)))))
 
@@ -586,58 +596,226 @@ Type after the prompt and press RET to send.
     (deltachat--seen buf)
     buf))
 
-(defun deltachat--load-info ()
-  (setq deltachat--info (deltachat-call-sync "get_basic_chat_info" deltachat--account deltachat--chat))
-  (setq deltachat--description
-        (and (deltachat--described-p deltachat--info)
-             (deltachat-call-sync "get_chat_description" deltachat--account deltachat--chat)))
-  (force-mode-line-update))
+(defun deltachat--wait-for (start)
+  "Call START with a continuation, wait until it is called, return its value.
+Not for use in callbacks of `deltachat-call'."
+  (let (done value (deadline (+ (float-time) deltachat-timeout)))
+    (funcall start (lambda (v) (setq value v done t)))
+    (while (and (not done) (process-live-p deltachat--process) (< (float-time) deadline))
+      (accept-process-output deltachat--process 0.05))
+    (unless done (error "Delta Chat: no answer in %s seconds" deltachat-timeout))
+    value))
 
-(defun deltachat--load-info-async (buf)
-  (with-current-buffer buf
-    (deltachat--call-k "get_basic_chat_info" (list deltachat--account deltachat--chat)
-                       (lambda (info)
-                         (deltachat--in buf
-                           (when info
-                             (setq deltachat--info info)
-                             (puthash (cons deltachat--account deltachat--chat)
-                                      (alist-get 'name info) deltachat--chat-names)
-                             (force-mode-line-update)
-                             (if (not (deltachat--described-p info))
-                                 (setq deltachat--description nil)
-                               (deltachat--call-k "get_chat_description"
-                                                  (list deltachat--account deltachat--chat)
-                                                  (lambda (description)
-                                                    (deltachat--in buf
-                                                      (setq deltachat--description description)
-                                                      (force-mode-line-update)))))))))))
+;;;; The line over a chat
 
-(defun deltachat--header-line (&optional width)
-  "Return the one line over a chat, cut to fit WIDTH.
-It holds the chat's name, notes, and the description of a group or
-channel.  WIDTH is the window's width by default."
-  (let* ((head (concat
-                (propertize (or (alist-get 'name deltachat--info) "") 'face 'bold)
-                (when (alist-get 'isContactRequest deltachat--info)
-                  (propertize "  contact request: C-c C-y accepts" 'face 'warning))
-                (when deltachat--quote
-                  (format "  replying to #%d, C-c C-u cancels" deltachat--quote))))
-         (room (- (or width (window-width)) (string-width head) 2))
-         (description (and deltachat--description
-                           (string-trim (replace-regexp-in-string "[ \t]*\n[ \t\n]*" " "
-                                                                  deltachat--description)))))
-    (if (or (null description) (string-empty-p description) (< room 2))
-        head
-      (concat head "  "
-              (propertize (if (<= (string-width description) room)
-                              description
-                            (concat (string-trim-right (truncate-string-to-width description (1- room)))
-                                    "…"))
-                          'face 'shadow)))))
+(defvar-local deltachat--subtitle nil
+  "What the line over a chat says under its name, like \"3 members\".")
+(defvar-local deltachat--avatar nil "The image file of the chat, if it has one.")
+(defvar-local deltachat--header-cache nil "The last drawn header as (KEY . IMAGE).")
 
 (defun deltachat--described-p (info)
   "Whether the chat of INFO can have a description: groups and channels."
   (member (alist-get 'chatType info) '("Group" "OutBroadcast" "InBroadcast")))
+
+(defun deltachat--fetch-header (account chat k)
+  "Fetch what the line over CHAT shows, then call K with it as a plist.
+The plist has :info, the full chat, :description, :subtitle and :avatar."
+  (deltachat--call-k
+   "get_full_chat_by_id" (list account chat)
+   (lambda (full)
+     (let* ((members (alist-get 'contactIds full))
+            (single (and full (equal (alist-get 'chatType full) "Single")
+                         (not (alist-get 'isSelfTalk full)) (not (alist-get 'isDeviceChat full))
+                         members)))
+       (deltachat--gather
+        (list (lambda (k2) (if single
+                               (deltachat--call-k "get_contact" (list account (car members)) k2)
+                             (funcall k2 nil)))
+              (lambda (k2) (if (deltachat--described-p full)
+                               (deltachat--call-k "get_chat_description" (list account chat) k2)
+                             (funcall k2 nil))))
+        (lambda (results)
+          (funcall k (list :info full :description (cadr results)
+                           :subtitle (and full (deltachat--subtitle full (car results)))
+                           :avatar (alist-get 'profileImage full)))))))))
+
+(defun deltachat--set-header (header)
+  "Take HEADER from `deltachat--fetch-header' for this buffer."
+  (when-let* ((info (plist-get header :info)))
+    (setq deltachat--info info
+          deltachat--description (plist-get header :description)
+          deltachat--subtitle (plist-get header :subtitle)
+          deltachat--avatar (plist-get header :avatar))
+    (puthash (cons deltachat--account deltachat--chat) (alist-get 'name info) deltachat--chat-names)
+    (force-mode-line-update)))
+
+(defun deltachat--load-info ()
+  (deltachat--set-header (deltachat--wait-for
+                          (lambda (k) (deltachat--fetch-header deltachat--account deltachat--chat k)))))
+
+(defun deltachat--load-info-async (buf)
+  (with-current-buffer buf
+    (deltachat--fetch-header deltachat--account deltachat--chat
+                             (lambda (header) (deltachat--in buf (deltachat--set-header header))))))
+
+(defun deltachat--count-of (n one other)
+  (format (if (= n 1) one other) n))
+
+(defun deltachat--last-seen (seen &optional now)
+  "Say when a contact was last SEEN, in seconds since the epoch, as of NOW."
+  (let* ((now (or now (float-time)))
+         (age (- now seen))
+         (day (lambda (time) (format-time-string "%F" time))))
+    (cond ((zerop seen) "Never seen")
+          ((equal (funcall day seen) (funcall day now)) "Seen today")
+          ((equal (funcall day seen) (funcall day (- now 86400))) "Seen yesterday")
+          ((< age (* 7 86400)) "Seen within a week")
+          ((<= age (* 31 86400)) "Seen within a month")
+          ((< age (* 365 86400))
+           (deltachat--count-of (floor age (* 31 86400)) "Seen %d month ago" "Seen %d months ago"))
+          (t "Seen a long time ago"))))
+
+(defun deltachat--subtitle (full contact &optional now)
+  "Return the line under the name of the chat FULL, as ArcaneChat words it.
+CONTACT is the other side of a one-to-one chat, NOW the time to count from."
+  (let ((members (alist-get 'contactIds full)))
+    (pcase (alist-get 'chatType full)
+      ("Mailinglist" "Mailing list")
+      ("InBroadcast" "Channel")
+      ("OutBroadcast" (deltachat--count-of (length members) "%d subscriber" "%d subscribers"))
+      ("Group" (if (or (cdr members) (memql 1 members))
+                   (deltachat--count-of (length members) "%d member" "%d members")
+                 "…"))
+      (_ (cond ((alist-get 'isSelfTalk full) "Messages to Self")
+               ((alist-get 'isDeviceChat full) "Locally generated messages")
+               ;; an invitation still on its way
+               ((and (not (alist-get 'canSend full)) (not (alist-get 'isContactRequest full))) nil)
+               ((or (null contact) (eql (alist-get 'id contact) 1)) nil)
+               ((alist-get 'isBlocked contact) "You blocked the contact")
+               ((not (alist-get 'isKeyContact contact)) (alist-get 'address contact))
+               ((alist-get 'isBot contact) "bot")
+               ((equal (alist-get 'freshness contact) "RecentlySeen") "Seen recently")
+               (t (deltachat--last-seen (or (alist-get 'lastSeen contact) 0) now)))))))
+
+(defun deltachat--one-line (text)
+  (and text (string-trim (replace-regexp-in-string "[ \t]*\n[ \t\n]*" " " text))))
+
+(defun deltachat--fit (text room)
+  "Cut TEXT to ROOM columns, ending it in … when cut."
+  (if (<= (string-width text) room)
+      text
+    (concat (string-trim-right (truncate-string-to-width text (max 0 (1- room)))) "…")))
+
+(defun deltachat--header-notes ()
+  (concat (when (alist-get 'isContactRequest deltachat--info)
+            (propertize "  contact request: C-c C-y accepts" 'face 'warning))
+          (when deltachat--quote
+            (format "  replying to #%d, C-c C-u cancels" deltachat--quote))))
+
+(defun deltachat--header-line (&optional width)
+  "Return the one line over a chat, cut to fit WIDTH.
+It holds the chat's name, notes, the subtitle and the description of
+a group or channel.  WIDTH is the window's width by default."
+  (let* ((head (concat (propertize (or (alist-get 'name deltachat--info) "") 'face 'bold)
+                       (deltachat--header-notes)))
+         (room (- (or width (window-width)) (string-width head) 2))
+         (rest (string-join (seq-remove #'string-empty-p
+                                        (delq nil (list deltachat--subtitle
+                                                        (deltachat--one-line deltachat--description))))
+                            " · ")))
+    (if (or (string-empty-p rest) (< room 2))
+        head
+      (concat head "  " (propertize (deltachat--fit rest room) 'face 'shadow)))))
+
+(defun deltachat--header-display ()
+  "Return what the header line shows: a drawn header or the text line."
+  (or (and (display-images-p) (image-type-available-p 'svg)
+           (ignore-errors (deltachat--header-image)))
+      (string-replace "%" "%%" (deltachat--header-line))))
+
+(defun deltachat--mime (file)
+  (pcase (downcase (or (file-name-extension file) ""))
+    ((or "jpg" "jpeg") "image/jpeg") ("gif" "image/gif") ("webp" "image/webp") (_ "image/png")))
+
+(defun deltachat--color (face attribute)
+  "Return ATTRIBUTE of FACE, a color as #rrggbb since SVG knows few color names."
+  (let* ((value (face-attribute face attribute nil t))
+         (value (if (or (null value) (memq value '(unspecified unspecified-fg unspecified-bg))
+                        (and (stringp value) (string-prefix-p "unspecified" value)))
+                    (face-attribute 'default attribute nil t)
+                  value)))
+    (if-let* (((memq attribute '(:foreground :background)))
+              ((stringp value))
+              (rgb (color-values value)))
+        (apply #'format "#%02x%02x%02x" (mapcar (lambda (c) (/ c 256)) rgb))
+      value)))
+
+(defun deltachat--svg-text (text)
+  "Encode TEXT for an SVG text node, non-ASCII characters as references."
+  (mapconcat (lambda (c)
+               (pcase c (?& "&amp;") (?< "&lt;") (?> "&gt;")
+                      (_ (if (< c 128) (string c) (format "&#%d;" c)))))
+             text ""))
+
+(defun deltachat--header-image ()
+  "Return the header drawn two lines high.
+It shows the avatar, the name with the description, and the subtitle under them."
+  (require 'svg)
+  (let* ((line (frame-char-height))
+         (char (frame-char-width))
+         (height (* 2 line))
+         (width (window-body-width nil t))
+         (avatar (and deltachat--avatar (file-readable-p deltachat--avatar) deltachat--avatar))
+         (left (if avatar (+ height 6) 4))
+         (room (max 4 (/ (- width left 4) char)))
+         (name (or (alist-get 'name deltachat--info) ""))
+         (notes (substring-no-properties (deltachat--header-notes)))
+         (description (deltachat--one-line deltachat--description))
+         (title-room (max 1 (- room (string-width notes))))
+         (title (deltachat--fit name title-room))
+         (after (and description (not (string-empty-p description))
+                     (> (- title-room (string-width title) 2) 1)
+                     (deltachat--fit description (- title-room (string-width title) 2))))
+         (notes (if (string-empty-p notes) nil notes))
+         (subtitle (and deltachat--subtitle (deltachat--fit deltachat--subtitle room)))
+         (fg (deltachat--color 'header-line :foreground))
+         (bg (deltachat--color 'header-line :background))
+         (gray (deltachat--color 'shadow :foreground))
+         (family (deltachat--color 'default :family))
+         ;; a monospace glyph is about 0.6 of the font size wide; older SVG
+         ;; renderers ignore textLength, so the size alone has to fit the columns
+         (size (min (or (and (fboundp 'font-info)
+                             (ignore-errors (aref (funcall #'font-info (face-font 'default)) 2)))
+                        (round (* 0.8 line)))
+                    (floor char 0.6)))
+         (key (list width height avatar title notes after subtitle fg bg gray family)))
+    (if (equal key (car deltachat--header-cache))
+        (cdr deltachat--header-cache)
+      (let ((svg (svg-create width height)))
+        (svg-rectangle svg 0 0 width height :fill bg)
+        (when avatar
+          (svg-embed svg avatar (deltachat--mime avatar) nil
+                     :x 3 :y 2 :width (- height 4) :height (- height 4)
+                     :preserveAspectRatio "xMidYMid slice"))
+        ;; each piece at its column and stretched to its width in columns,
+        ;; so that it fits however the SVG renderer measures the font
+        (cl-flet ((put (text column y fill &optional bold)
+                    (when (and text (not (string-empty-p text)))
+                      (dom-append-child
+                       svg (dom-node 'text `((x . ,(+ left (* column char))) (y . ,y)
+                                             (textLength . ,(* (string-width text) char))
+                                             (lengthAdjust . "spacingAndGlyphs")
+                                             (font-family . ,family) (font-size . ,size) (fill . ,fill)
+                                             ,@(when bold '((font-weight . "bold"))))
+                                     (deltachat--svg-text text))))))
+          (let ((y1 (round (* 0.78 line))) (y2 (+ line (round (* 0.78 line)))))
+            (put title 0 y1 fg t)
+            (put notes (string-width title) y1 fg)
+            (put after (+ (string-width title) (string-width (or notes "")) 2) y1 gray)
+            (put subtitle 0 y2 gray)))
+        (let ((image (svg-image svg :ascent 'center :scale 1)))
+          (setq deltachat--header-cache (cons key (propertize " " 'display image)))
+          (cdr deltachat--header-cache))))))
 
 (defun deltachat--render ()
   "Fill the buffer with the last messages of its chat, waiting for them."

@@ -136,14 +136,16 @@
           (deltachat-e2e--wait "the description at Bob"
                                (lambda () (string-match-p "Where we go and who brings what"
                                                           (deltachat--header-line 100))))
-          (should (equal (substring-no-properties (deltachat--header-line 30)) "Summer trip  Where we go and…"))
+          (let ((line (substring-no-properties (deltachat--header-line 40))))
+            (should (string-match-p "\\`Summer trip  2 members · Where we go.*…\\'" line))
+            (should (<= (string-width line) 40)))
           ;; core orders group changes by their timestamps, which are in seconds
           ;; and run ahead for messages sent in a row, so a change right after
           ;; them can lose against the earlier one
           (sleep-for 3)
           (deltachat-call-sync "set_chat_description" alice group "Changed plans")
           (deltachat-e2e--wait "the new description at Bob"
-                               (lambda () (string-match-p "Summer trip  Changed plans"
+                               (lambda () (string-match-p "Summer trip  2 members · Changed plans"
                                                           (deltachat--header-line 100)))))))))
 
 (ert-deftest deltachat-e2e-two-profiles-chat ()
@@ -159,6 +161,8 @@
            (alice-buf (deltachat--chat-buffer alice alice-chat t))
            (bob-buf (deltachat-open-chat bob bob-chat)))
       (should (equal (sort (mapcar #'cdr (deltachat--accounts)) #'string<) '("Alice" "Bob")))
+      ;; a one-to-one chat says when the other side was seen
+      (should (string-match-p "\\`Alice  Seen " (with-current-buffer bob-buf (deltachat--header-line 80))))
       (should (eq (window-buffer) bob-buf))
       ;; Bob can write once he has Alice's key
       (let ((contact (car (deltachat-call-sync "get_chat_contacts" bob bob-chat))))

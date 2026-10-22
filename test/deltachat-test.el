@@ -9,6 +9,7 @@
 
 (require 'ert)
 (require 'deltachat)
+(require 'svg)
 
 (defun deltachat-test--msg (id &rest fields)
   "Return a message alist like core's, with ID and FIELDS overriding defaults."
@@ -56,7 +57,7 @@ Timers are not started; BODY calls `deltachat--flush' itself."
   "Answer like a server holding the messages MSGS of chat 10 of account 1."
   (lambda (method params)
     (pcase method
-      ("get_basic_chat_info" '((name . "Alice") (id . 10)))
+      ((or "get_basic_chat_info" "get_full_chat_by_id") '((name . "Alice") (id . 10)))
       ("get_message_ids" (mapcar (lambda (m) (alist-get 'id m)) (symbol-value msgs)))
       ("get_messages"
        (cl-loop for id across (nth 1 params)
@@ -230,14 +231,14 @@ Timers are not started; BODY calls `deltachat--flush' itself."
     (deltachat-test--with-server
         (lambda (method _params)
           (pcase method
-            ("get_basic_chat_info" '((name . "Trip") (id . 10) (chatType . "Group")))
+            ("get_full_chat_by_id" '((name . "Trip") (id . 10) (chatType . "Group") (contactIds . (1 11 12))))
             ("get_chat_description" description)
             ("get_message_ids" nil)))
       (let ((buf (deltachat--chat-buffer 1 10 t)))
         (unwind-protect
             (with-current-buffer buf
               (let ((line (deltachat--header-line 50)))
-                (should (string-prefix-p "Trip  Plans for the summer trip with a second" line))
+                (should (string-prefix-p "Trip  3 members · Plans for the summer trip" line))
                 (should (string-suffix-p "…" line))
                 (should-not (string-match-p "\n" line))
                 (should (<= (string-width line) 50)))
@@ -247,21 +248,82 @@ Timers are not started; BODY calls `deltachat--flush' itself."
               (setq description "New plans")
               (deltachat-test--event "ChatModified" 'chatId 10)
               (deltachat--flush)
-              (should (equal (deltachat--header-line 50) "Trip  New plans")))
+              (should (equal (deltachat--header-line 50) "Trip  3 members · New plans")))
           (kill-buffer buf))))))
 
-(ert-deftest deltachat-test-one-to-one-chats-have-no-description ()
+(ert-deftest deltachat-test-one-to-one-header-says-when-seen ()
   (deltachat-test--with-server
       (lambda (method _params)
         (pcase method
-          ("get_basic_chat_info" '((name . "Alice") (id . 10) (chatType . "Single")))
+          ("get_full_chat_by_id" '((name . "Alice") (id . 10) (chatType . "Single") (contactIds . (11))
+                                   (canSend . t)))
+          ("get_contact" `((id . 11) (isKeyContact . t) (freshness . "Normal")
+                           (lastSeen . ,(truncate (float-time)))))
           ("get_message_ids" nil)))
     (let ((buf (deltachat--chat-buffer 1 10 t)))
       (unwind-protect
           (with-current-buffer buf
-            (should (equal (deltachat--header-line 50) "Alice"))
+            (should (equal (deltachat--header-line 50) "Alice  Seen today"))
             (should-not (assoc "get_chat_description" calls)))
         (kill-buffer buf)))))
+
+(ert-deftest deltachat-test-subtitles-as-arcanechat-has-them ()
+  (let* ((now (float-time (encode-time (list 0 0 12 15 6 2026 nil -1 nil))))
+         (contact (lambda (&rest fields)
+                    (let ((c (list (cons 'id 11) (cons 'isKeyContact t) (cons 'freshness "Normal")
+                                   (cons 'lastSeen 0) (cons 'address "a@example.org"))))
+                      (while fields (setf (alist-get (pop fields) c) (pop fields)))
+                      c)))
+         (single '((chatType . "Single") (canSend . t) (contactIds . (11))))
+         (sub (lambda (full &optional c) (deltachat--subtitle full c now))))
+    (should (equal (funcall sub '((chatType . "Group") (contactIds . (1 11 12)))) "3 members"))
+    (should (equal (funcall sub '((chatType . "Group") (contactIds . (1)))) "1 member"))
+    (should (equal (funcall sub '((chatType . "Group") (contactIds . (11)))) "…"))
+    (should (equal (funcall sub '((chatType . "OutBroadcast") (contactIds . (11 12)))) "2 subscribers"))
+    (should (equal (funcall sub '((chatType . "OutBroadcast") (contactIds . (11)))) "1 subscriber"))
+    (should (equal (funcall sub '((chatType . "InBroadcast") (contactIds . (11)))) "Channel"))
+    (should (equal (funcall sub '((chatType . "Mailinglist"))) "Mailing list"))
+    (should (equal (funcall sub '((chatType . "Single") (isSelfTalk . t))) "Messages to Self"))
+    (should (equal (funcall sub '((chatType . "Single") (isDeviceChat . t))) "Locally generated messages"))
+    (should-not (funcall sub '((chatType . "Single") (contactIds . (11))) (funcall contact)))
+    (should (equal (funcall sub single (funcall contact 'isBlocked t)) "You blocked the contact"))
+    (should (equal (funcall sub single (funcall contact 'isKeyContact nil)) "a@example.org"))
+    (should (equal (funcall sub single (funcall contact 'isBot t)) "bot"))
+    (should (equal (funcall sub single (funcall contact 'freshness "RecentlySeen")) "Seen recently"))
+    (should (equal (funcall sub single (funcall contact)) "Never seen"))
+    (cl-flet ((ago (days) (funcall sub single (funcall contact 'lastSeen (truncate (- now (* days 86400)))))))
+      (should (equal (ago 0.1) "Seen today"))
+      (should (equal (ago 1) "Seen yesterday"))
+      (should (equal (ago 4) "Seen within a week"))
+      (should (equal (ago 20) "Seen within a month"))
+      (should (equal (ago 40) "Seen 1 month ago"))
+      (should (equal (ago 100) "Seen 3 months ago"))
+      (should (equal (ago 400) "Seen a long time ago")))))
+
+(ert-deftest deltachat-test-drawn-header ()
+  (let ((avatar (make-temp-file "avatar" nil ".png" "not really a png"))
+        drawn)
+    (unwind-protect
+        (with-temp-buffer
+          (setq deltachat--info '((name . "Trip & Co") (chatType . "Group"))
+                deltachat--subtitle "3 members" deltachat--description "Where we go"
+                deltachat--avatar avatar)
+          (cl-letf (((symbol-function 'svg-image) (lambda (svg &rest _) (setq drawn svg) 'image)))
+            (deltachat--header-image)
+            (let ((text (with-temp-buffer (svg-print drawn) (buffer-string))))
+              (should (string-match-p "<image [^>]*data:image/png;base64," text))
+              (should (string-match-p "preserveAspectRatio=\"xMidYMid slice\"" text))
+              (should (string-match-p "Trip &amp; Co" text))
+              (should (string-match-p "Where we go" text))
+              (should (string-match-p "3 members" text)))
+            ;; drawn once, then taken from the cache
+            (setq drawn nil)
+            (deltachat--header-image)
+            (should-not drawn)
+            (setq deltachat--avatar nil)
+            (deltachat--header-image)
+            (should-not (string-match-p "<image" (with-temp-buffer (svg-print drawn) (buffer-string))))))
+      (delete-file avatar))))
 
 (ert-deftest deltachat-test-message-updates-in-place ()
   (defvar deltachat-test--msgs)

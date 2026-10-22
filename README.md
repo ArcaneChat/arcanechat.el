@@ -90,7 +90,11 @@ In a chat:
 | C-c C-SPC  | go to the chat with new messages                      |
 
 The line over a chat shows its name and, for groups and channels, the description,
-cut with `…` to fit the window.
+cut with `…` to fit the window. Under the name it says what ArcaneChat says there:
+"N members" for a group, "Channel" or "N subscribers" for a channel,
+and for a one-to-one chat when the contact was seen, or "bot", or the address.
+In a graphical Emacs with SVG support it is drawn two lines high,
+with the chat's image in front as a square; in a terminal it is one line.
 
 Outgoing messages end in `…` while sending, `✓` once delivered,
 `✓✓` once read, and `✗` when they failed.
