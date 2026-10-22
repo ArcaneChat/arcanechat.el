@@ -89,6 +89,9 @@ In a chat:
 
 Outgoing messages end in `…` while sending, `✓` once delivered,
 `✓✓` once read, and `✗` when they failed.
+Names and message text show in the color core gives each contact, as in other
+Delta Chat clients, and a quote in the color of its author;
+`deltachat-color-text` set to nil keeps the text in the default color.
 Chats with new messages not on screen show in the mode line as `dc[Alice:2]`.
 `deltachat-notify` turns on desktop notifications for them,
 and `deltachat-incoming-message-functions` runs for every arriving message.

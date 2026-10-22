@@ -56,6 +56,12 @@ It holds the profiles, and only one process at a time can use it."
   "Whether a message arriving in a chat not on screen shows a desktop notification."
   :type 'boolean)
 
+(defcustom deltachat-color-text t
+  "Whether message text is drawn in the color of its sender.
+Quotes then take the color of their author.  Names are always
+in their contact color."
+  :type 'boolean)
+
 (defcustom deltachat-show-images t
   "Whether images show inline, where Emacs can display them."
   :type 'boolean)
@@ -702,6 +708,12 @@ The input stays as it is."
 Without COLOR, NAME gets the face `deltachat-self'."
   (propertize name 'face (if color `(:foreground ,color :weight bold) 'deltachat-self)))
 
+(defun deltachat--tint (text color &optional face)
+  "Return TEXT in COLOR if `deltachat-color-text' is on, else in FACE."
+  (cond ((and deltachat-color-text color) (propertize text 'face `(:foreground ,color)))
+        (face (propertize text 'face face))
+        (t text)))
+
 (defun deltachat--lock-faces (string)
   "Copy the faces in STRING to `font-lock-face' and return STRING.
 Font lock removes plain faces when it is on, for example because a
@@ -726,7 +738,9 @@ Font lock removes plain faces when it is on, for example because a
          (quoted (alist-get 'quote msg))
          (reactions (alist-get 'reactions (alist-get 'reactions msg)))
          (file (deltachat--attachment msg))
-         (body (string-join (delq nil (list (unless (string-empty-p text) text) file)) "\n"))
+         (body (string-join (delq nil (list (unless (string-empty-p text) (deltachat--tint text color))
+                                            file))
+                            "\n"))
          (head (propertize (concat (deltachat--time (alist-get 'timestamp msg)) " ")
                            'face 'deltachat-time))
          (out
@@ -737,13 +751,14 @@ Font lock removes plain faces when it is on, for example because a
              (deltachat--name name color)
              ": "
              (when quoted
-               (concat
-                (propertize "\n  > " 'face 'deltachat-quote)
-                (when-let* ((author (alist-get 'authorDisplayName quoted)))
-                  (concat (deltachat--name author (alist-get 'authorDisplayColor quoted))
-                          (propertize ": " 'face 'deltachat-quote)))
-                (propertize (concat (deltachat--first-line (alist-get 'text quoted) 60) "\n  ")
-                            'face 'deltachat-quote)))
+               (let ((qcolor (alist-get 'authorDisplayColor quoted)))
+                 (concat
+                  "\n  "
+                  (deltachat--tint "> " qcolor 'deltachat-quote)
+                  (when-let* ((author (alist-get 'authorDisplayName quoted)))
+                    (concat (deltachat--name author qcolor) (deltachat--tint ": " qcolor 'deltachat-quote)))
+                  (deltachat--tint (deltachat--first-line (alist-get 'text quoted) 60) qcolor 'deltachat-quote)
+                  "\n  ")))
              (replace-regexp-in-string "\n" "\n  " body)
              (when (alist-get 'isEdited msg) (propertize " (edited)" 'face 'deltachat-time))
              (when reactions

@@ -134,6 +134,22 @@ Timers are not started; BODY calls `deltachat--flush' itself."
     (should (equal (deltachat-test--color-at text "Alice") "#aa3300"))
     (should (equal (deltachat-test--color-at text "Bob") "#0a6b3c"))))
 
+(ert-deftest deltachat-test-text-and-quote-in-the-contact-colors ()
+  (let ((text (deltachat--format-message
+               (deltachat-test--msg 5 'text "first\nsecond" 'file "/tmp/x/a.pdf" 'fileName "a.pdf"
+                                    'viewType "File"
+                                    'quote '((kind . "WithMessage") (authorDisplayName . "Bob")
+                                             (authorDisplayColor . "#0a6b3c") (text . "earlier"))))))
+    (should (equal (deltachat-test--color-at text "first") "#aa3300"))
+    (should (equal (deltachat-test--color-at text "second") "#aa3300"))
+    (should (equal (deltachat-test--color-at text "> ") "#0a6b3c"))
+    (should (equal (deltachat-test--color-at text "earlier") "#0a6b3c"))
+    ;; the file stays a button
+    (should (get-text-property (string-match "\\[file" text) 'button text)))
+  (let ((deltachat-color-text nil))
+    (should-not (deltachat-test--color-at
+                 (deltachat--format-message (deltachat-test--msg 5 'text "plain")) "plain"))))
+
 (ert-deftest deltachat-test-me-in-my-contact-color ()
   (let ((text (deltachat--format-message
                (deltachat-test--msg 6 'fromId 1 'state 26
