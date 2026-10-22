@@ -1495,6 +1495,7 @@ The file is copied under its real name first, since core keeps it under another.
   (define-key map (kbd "u") #'deltachat-list-toggle-unread)
   (define-key map (kbd "l") #'deltachat-list-leave)
   (define-key map (kbd "A") #'deltachat-list-toggle-archived)
+  (define-key map (kbd "c") #'deltachat-contacts)
   (define-key map (kbd "e") #'deltachat-list-archive)
   (define-key map (kbd "/") #'deltachat-list-search)
   (define-key map (kbd "C-c C-SPC") #'deltachat-next-unread))
@@ -1668,6 +1669,81 @@ With SEVERAL profiles, the first column names the profile."
   (pcase-let ((`(,account . ,chat) (or (tabulated-list-get-id) (user-error "No chat here"))))
     (deltachat-call-sync "accept_chat" account chat)
     (deltachat-list-refresh)))
+
+;;;; The contact list
+
+(defvar deltachat-contacts-mode-map (make-sparse-keymap) "Keymap of `deltachat-contacts-mode'.")
+
+(let ((map deltachat-contacts-mode-map))
+  (set-keymap-parent map tabulated-list-mode-map)
+  (define-key map (kbd "RET") #'deltachat-contacts-open)
+  (define-key map (kbd "g") #'deltachat-contacts-refresh)
+  (define-key map (kbd "/") #'deltachat-contacts-search))
+
+(defvar-local deltachat--contacts-query nil "What the contact list is narrowed to.")
+
+(define-derived-mode deltachat-contacts-mode tabulated-list-mode "Delta Chat contacts"
+  "The contacts of all Delta Chat profiles; RET opens the chat with one.
+\\{deltachat-contacts-mode-map}"
+  (setq tabulated-list-padding 1)
+  (setq-local revert-buffer-function (lambda (&rest _) (deltachat-contacts-refresh))))
+
+(defun deltachat--contact-entries (several)
+  "Return the tabulated list entries of the contacts.
+With SEVERAL profiles, the first column names the profile."
+  (let (entries)
+    (dolist (account (deltachat--accounts))
+      (dolist (contact (deltachat-call-sync "get_contacts" (car account) 0
+                                            (or deltachat--contacts-query :null)))
+        (let ((name (alist-get 'displayName contact))
+              (color (alist-get 'color contact)))
+          (push (list (cons (car account) (alist-get 'id contact))
+                      (vconcat
+                       (when several (list (cdr account)))
+                       (list (if color (propertize name 'face `(:foreground ,color :weight bold)) name)
+                             (propertize (or (deltachat--subtitle '((chatType . "Single") (canSend . t))
+                                                                  contact)
+                                             "")
+                                         'face 'shadow))))
+                entries))))
+    (nreverse entries)))
+
+(defun deltachat-contacts-refresh ()
+  "Load the contact list again."
+  (interactive)
+  (let ((several (cdr (deltachat--accounts))))
+    (setq tabulated-list-format
+          (vconcat (when several '(("Profile" 12 nil)))
+                   '(("Contact" 30 nil) ("Seen" 0 nil))))
+    (setq tabulated-list-entries (deltachat--contact-entries several))
+    (tabulated-list-init-header)
+    (tabulated-list-print t)))
+
+(defun deltachat-contacts ()
+  "Show the contacts of all profiles; RET on one opens the chat with it."
+  (interactive)
+  (deltachat-start)
+  (let ((buf (get-buffer-create "*deltachat contacts*")))
+    (with-current-buffer buf
+      (unless (derived-mode-p 'deltachat-contacts-mode) (deltachat-contacts-mode))
+      (deltachat-contacts-refresh))
+    (pop-to-buffer-same-window buf)
+    buf))
+
+(defun deltachat-contacts-search (query)
+  "Show only the contacts matching QUERY; an empty QUERY shows all."
+  (interactive (list (read-string "Search contacts (empty shows all): ")))
+  (setq deltachat--contacts-query (unless (string-empty-p (string-trim query)) (string-trim query)))
+  (setq mode-name (if deltachat--contacts-query
+                      (format "Delta Chat contacts[%s]" deltachat--contacts-query)
+                    "Delta Chat contacts"))
+  (deltachat-contacts-refresh))
+
+(defun deltachat-contacts-open ()
+  "Open the chat with the contact on this line, making it if needed."
+  (interactive)
+  (pcase-let ((`(,account . ,contact) (or (tabulated-list-get-id) (user-error "No contact here"))))
+    (deltachat-open-chat account (deltachat-call-sync "create_chat_by_contact_id" account contact))))
 
 ;;;###autoload
 (defun deltachat ()

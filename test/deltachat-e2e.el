@@ -260,6 +260,18 @@
           (should-not (deltachat-e2e--chat-named bob "Book club"))
           (should-not (deltachat--chat-buffer bob bob-group)))))))
 
+(ert-deftest deltachat-e2e-open-a-chat-from-the-contact-list ()
+  (deltachat-e2e--with-dir
+    (deltachat-start)
+    (pcase-let ((`(,_alice ,bob ,_ ,bob-chat) (deltachat-e2e--pair)))
+      (with-current-buffer (deltachat-contacts)
+        (goto-char (point-min))
+        (re-search-forward "^ *Bob +Alice ")
+        (deltachat-contacts-open))
+      ;; the chat Bob already has with Alice, not a new one
+      (should (eq (window-buffer) (deltachat--chat-buffer bob bob-chat)))
+      (kill-buffer "*deltachat contacts*"))))
+
 (ert-deftest deltachat-e2e-two-profiles-chat ()
   (deltachat-e2e--with-dir
     (deltachat-start)

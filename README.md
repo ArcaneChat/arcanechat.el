@@ -76,6 +76,7 @@ In the chat list:
 | l         | leave the group on the line, or delete the chat |
 | e         | archive the chat on the line, or unarchive it    |
 | A         | only the archived chats, again for the others    |
+| c         | the contacts, RET on one opens the chat with it; / searches |
 | /         | only chats matching a search, empty for all    |
 | a         | accept the contact request on the line |
 | j         | open an invite link                    |

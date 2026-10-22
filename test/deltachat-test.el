@@ -795,6 +795,44 @@ Timers are not started; BODY calls `deltachat--flush' itself."
               (should-not deltachat--list-query))
           (kill-buffer buf))))))
 
+(ert-deftest deltachat-test-contact-list ()
+  (deltachat-test--with-server
+      (lambda (method params)
+        (pcase method
+          ("get_all_account_ids" '(1))
+          ("get_account_info" '((kind . "Configured") (displayName . "me")))
+          ("get_contacts"
+           (let ((all `(((id . 11) (displayName . "Alice") (color . "#aa3300") (isKeyContact . t)
+                         (freshness . "Normal") (lastSeen . ,(truncate (float-time))) (address . "a@x"))
+                        ((id . 12) (displayName . "Robo") (color . "#0033aa") (isKeyContact . t)
+                         (isBot . t) (address . "r@x")))))
+             (if (equal (nth 2 params) "rob") (cdr all) all)))
+          ("create_chat_by_contact_id" (should (equal params '(1 11))) 33)))
+    (let (opened)
+      (cl-letf (((symbol-function 'deltachat-start) #'ignore)
+                ((symbol-function 'deltachat-open-chat) (lambda (a c) (setq opened (list a c)))))
+        (should (eq (lookup-key deltachat-list-mode-map "c") #'deltachat-contacts))
+        (let ((buf (deltachat-contacts)))
+          (unwind-protect
+              (with-current-buffer buf
+                (should (equal (buffer-name) "*deltachat contacts*"))
+                (should (eq (window-buffer) buf))
+                (should (equal (nthcdr 1 (assoc "get_contacts" calls)) '(1 0 :null)))
+                (should (equal (mapcar #'car tabulated-list-entries) '((1 . 11) (1 . 12))))
+                (should (string-match-p "Alice +Seen today" (buffer-string)))
+                (should (string-match-p "Robo +bot" (buffer-string)))
+                (goto-char (point-min))
+                (search-forward "Alice")
+                (should (equal (plist-get (get-text-property (1- (point)) 'face) :foreground) "#aa3300"))
+                ;; RET opens the chat with the contact
+                (deltachat-contacts-open)
+                (should (equal opened '(1 33)))
+                ;; / searches
+                (deltachat-contacts-search "rob")
+                (should (equal (mapcar #'car tabulated-list-entries) '((1 . 12))))
+                (should (string-match-p "rob" mode-name)))
+            (kill-buffer buf)))))))
+
 (ert-deftest deltachat-test-events-never-wait-for-the-server ()
   (defvar deltachat-test--msgs)
   (let ((deltachat-test--msgs (list (deltachat-test--msg 1))))
