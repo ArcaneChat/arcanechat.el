@@ -174,6 +174,32 @@
                                (lambda () (string-match-p "Summer trip  2 members · Changed plans"
                                                           (deltachat--header-line 100)))))))))
 
+(ert-deftest deltachat-e2e-draft-with-a-file-survives-closing-the-chat ()
+  (deltachat-e2e--with-dir
+    (deltachat-start)
+    (pcase-let* ((`(,alice ,bob ,alice-chat ,bob-chat) (deltachat-e2e--pair))
+                 (file (make-temp-file "plan" nil ".txt" "the plan\n"))
+                 (bob-buf (deltachat--chat-buffer bob bob-chat t)))
+      (with-current-buffer (deltachat--chat-buffer alice alice-chat t)
+        (goto-char (point-max))
+        (insert "not finished yet")
+        (deltachat-attach file)
+        (kill-buffer))
+      ;; core holds the draft, with its own copy of the file
+      (let ((draft (deltachat-call-sync "get_draft" alice alice-chat)))
+        (should (equal (alist-get 'text draft) "not finished yet"))
+        (should (equal (alist-get 'fileName draft) (file-name-nondirectory file))))
+      (delete-file file)
+      ;; reopening brings text and file back, and RET sends them
+      (with-current-buffer (deltachat--chat-buffer alice alice-chat t)
+        (should (equal (buffer-substring deltachat--input-marker (point-max)) "not finished yet"))
+        (should (string-match-p "to send: \\[file plan" (buffer-string)))
+        (goto-char (point-max))
+        (deltachat-return))
+      (should-not (deltachat-call-sync "get_draft" alice alice-chat))
+      (deltachat-e2e--wait "the file at Bob"
+                           (lambda () (deltachat-e2e--has bob-buf "not finished yet\n  \\[file plan.*\\.txt "))))))
+
 (ert-deftest deltachat-e2e-two-profiles-chat ()
   (deltachat-e2e--with-dir
     (deltachat-start)
@@ -229,7 +255,8 @@
         (with-current-buffer bob-buf
           (goto-char (point-max))
           (insert "see the notes")
-          (deltachat-attach file))
+          (deltachat-attach file)
+          (deltachat-return))
         (deltachat-e2e--wait "the file at Alice"
                              (lambda () (deltachat-e2e--has alice-buf "see the notes\n  \\[file notes.*\\.txt ")))
         (deltachat-e2e--goto alice-buf "see the notes")

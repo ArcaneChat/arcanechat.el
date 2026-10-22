@@ -413,6 +413,9 @@ Maps (ACCOUNT . CHAT) to message ids, or to t for all of them.")
   "Stop deltachat-rpc-server, which closes the profiles cleanly."
   (interactive)
   (when (process-live-p deltachat--process)
+    (maphash (lambda (_key buf) (when (buffer-live-p buf)
+                                  (with-current-buffer buf (deltachat--save-draft))))
+             deltachat--buffers)
     (setq deltachat--quitting t)
     (ignore-errors
       (let ((deltachat-timeout 5))
@@ -546,6 +549,9 @@ On the other device choose \"Add Second Device\" and copy the QR code text."
 (defvar-local deltachat--info nil "The full chat info of the buffer's chat.")
 (defvar-local deltachat--prompt-marker nil)
 (defvar-local deltachat--input-marker nil)
+(defvar-local deltachat--attachment nil
+  "The file to send with the next message, as (FILE . NAME).
+It shows above the prompt.")
 (defvar-local deltachat--quote nil "The message id the next message replies to.")
 (defvar-local deltachat--count nil)
 (defvar-local deltachat--description nil "The description of a group or channel.")
@@ -581,6 +587,7 @@ Type after the prompt and press RET to send.
   (add-hook 'kill-buffer-hook #'deltachat--forget nil t))
 
 (defun deltachat--forget ()
+  (deltachat--save-draft)
   (remhash (cons deltachat--account deltachat--chat) deltachat--buffers))
 
 (defun deltachat--chat-buffer (account chat &optional create)
@@ -598,7 +605,8 @@ Type after the prompt and press RET to send.
                (setq deltachat--account account deltachat--chat chat
                      deltachat--count deltachat-history)
                (deltachat--set-header header)
-               (deltachat--render))
+               (deltachat--render)
+               (deltachat--load-draft))
              buf)))))
 
 (defun deltachat-open-chat (account chat)
@@ -878,16 +886,60 @@ The input stays as it is."
       (let ((msg (deltachat--lookup msgs id)))
         (when (equal (alist-get 'kind msg) "message")
           (insert (deltachat--format-message msg)))))
-    (setq deltachat--prompt-marker (point-marker))
-    (insert (propertize deltachat-prompt 'face 'deltachat-prompt 'font-lock-face 'deltachat-prompt 'read-only t
-                        'front-sticky '(read-only) 'rear-nonsticky t 'field 'prompt))
+    (setq deltachat--prompt-marker (point-marker)
+          deltachat--input-marker (point-marker))
     (set-marker-insertion-type deltachat--prompt-marker t)
-    (setq deltachat--input-marker (point-marker))
-    (insert input)
+    (deltachat--draw-prompt)
+    (save-excursion (goto-char (point-max)) (insert input))
     (goto-char (if here (+ deltachat--input-marker here) (point-max)))
     (dolist (w windows)
       (set-window-point (car w) (if (cdr w) (+ deltachat--input-marker (cdr w)) (point-max))))
     (set-buffer-modified-p nil)))
+
+(defun deltachat--draw-prompt ()
+  "Draw what is between the messages and the input.
+That is the file waiting to be sent, if any, and the prompt."
+  (let ((inhibit-read-only t)
+        (start (marker-position deltachat--prompt-marker)))
+    (save-excursion
+      (delete-region start deltachat--input-marker)
+      (goto-char start)
+      (when deltachat--attachment
+        (insert (deltachat--attachment-line (car deltachat--attachment) (cdr deltachat--attachment))))
+      (insert (propertize deltachat-prompt 'face 'deltachat-prompt 'font-lock-face 'deltachat-prompt
+                          'field 'prompt))
+      (add-text-properties start (point) '(read-only t front-sticky (read-only) rear-nonsticky t))
+      (set-marker deltachat--prompt-marker start)
+      (set-marker deltachat--input-marker (point)))
+    (set-buffer-modified-p nil)))
+
+(defun deltachat--image-file-p (file)
+  (member (downcase (or (file-name-extension file) "")) '("png" "jpg" "jpeg" "gif" "webp")))
+
+(defun deltachat--attachment-line (file name)
+  "Return the lines showing FILE, called NAME, as waiting to be sent."
+  (let* ((size (if (file-exists-p file) (file-size-human-readable (file-attribute-size (file-attributes file))) "?"))
+         (thumb (and deltachat-show-images (display-images-p) (deltachat--image-file-p file)
+                     (ignore-errors
+                       (create-image file nil nil :max-height (* 4 (frame-char-height))
+                                     :max-width (* 12 (frame-char-width)))))))
+    (concat
+     (when thumb (concat (propertize " " 'display thumb) "\n"))
+     (propertize "to send: " 'face 'deltachat-time)
+     (make-text-button (format "[file %s %s]" name size) nil
+                       'action (lambda (_) (funcall deltachat-open-file-function file)))
+     " "
+     (make-text-button "[Discard]" nil 'action (lambda (_) (deltachat-discard-attachment)))
+     "\n")))
+
+(defun deltachat--set-attachment (attachment)
+  (setq deltachat--attachment attachment)
+  (deltachat--draw-prompt))
+
+(defun deltachat-discard-attachment ()
+  "Do not send the file waiting above the prompt."
+  (interactive)
+  (deltachat--set-attachment nil))
 
 (defun deltachat-load-more ()
   "Show more of the older messages."
@@ -1145,10 +1197,18 @@ Without IDS, all messages in the buffer count."
       (user-error "No message here")))
 
 (defun deltachat--send (data)
-  "Send the MessageData alist DATA to this buffer's chat and show it."
+  "Send the MessageData alist DATA to this buffer's chat and show it.
+The quote and the waiting file go with it, and the draft is gone."
   (let* ((data (if deltachat--quote (cons `(quotedMessageId . ,deltachat--quote) data) data))
+         (data (if deltachat--attachment
+                   (append `((file . ,(car deltachat--attachment))
+                             (filename . ,(cdr deltachat--attachment)))
+                           data)
+                 data))
          (id (deltachat-call-sync "send_msg" deltachat--account deltachat--chat data)))
     (setq deltachat--quote nil)
+    (deltachat--set-attachment nil)
+    (deltachat-call "remove_draft" (list deltachat--account deltachat--chat))
     (deltachat--put-message id (deltachat--fetch deltachat--account id))
     id))
 
@@ -1167,18 +1227,50 @@ Without IDS, all messages in the buffer count."
   "Send what is typed after the prompt."
   (interactive)
   (let ((text (string-trim (buffer-substring-no-properties deltachat--input-marker (point-max)))))
-    (when (string-empty-p text) (user-error "Nothing to send"))
-    (deltachat--send `((text . ,text)))
+    (when (and (string-empty-p text) (not deltachat--attachment)) (user-error "Nothing to send"))
+    (deltachat--send (unless (string-empty-p text) `((text . ,text))))
     (deltachat--take-input)))
 
 (defun deltachat-attach (file)
-  "Send FILE, with the input as its text."
-  (interactive "fSend file: ")
-  (let ((text (string-trim (buffer-substring-no-properties deltachat--input-marker (point-max))))
-        (file (expand-file-name file)))
-    (deltachat--send `((file . ,file) (filename . ,(file-name-nondirectory file))
-                       ,@(unless (string-empty-p text) `((text . ,text)))))
-    (deltachat--take-input)))
+  "Put FILE above the prompt, to be sent with the next message.
+RET sends it with the text typed; its [Discard] button takes it back."
+  (interactive "fAttach file: ")
+  (let ((file (expand-file-name file)))
+    (unless (file-readable-p file) (user-error "Cannot read %s" file))
+    (deltachat--set-attachment (cons file (file-name-nondirectory file)))))
+
+;;;; Drafts
+
+(defun deltachat--save-draft ()
+  "Keep the input, the quote and the waiting file as the chat's draft in core.
+Without any of them, the chat has no draft."
+  (when (and deltachat--chat deltachat--input-marker (process-live-p deltachat--process))
+    (let ((text (string-trim (buffer-substring-no-properties deltachat--input-marker (point-max)))))
+      (ignore-errors
+        (let ((deltachat-timeout 5))
+          (if (and (string-empty-p text) (not deltachat--attachment) (not deltachat--quote))
+              (deltachat-call-sync "remove_draft" deltachat--account deltachat--chat)
+            (deltachat-call-sync "misc_set_draft" deltachat--account deltachat--chat
+                                 (if (string-empty-p text) :null text)
+                                 (or (car deltachat--attachment) :null)
+                                 (or (cdr deltachat--attachment) :null)
+                                 (or deltachat--quote :null) :null)))))))
+
+(defun deltachat--load-draft ()
+  "Put the chat's draft from core into the input.
+Its quote and file become the reply and the waiting file."
+  (when-let* ((draft (deltachat-call-sync "get_draft" deltachat--account deltachat--chat)))
+    (let ((quoted (alist-get 'quote draft)))
+      (setq deltachat--quote (and (equal (alist-get 'kind quoted) "WithMessage")
+                                  (alist-get 'messageId quoted))))
+    (let ((file (alist-get 'file draft)))
+      (deltachat--set-attachment (and file (cons file (or (alist-get 'fileName draft)
+                                                          (file-name-nondirectory file))))))
+    (let ((inhibit-read-only t))
+      (delete-region deltachat--input-marker (point-max))
+      (save-excursion (goto-char (point-max)) (insert (or (alist-get 'text draft) ""))))
+    (goto-char (point-max))
+    (set-buffer-modified-p nil)))
 
 (defun deltachat-reply ()
   "Make the next message a reply to the message at point."

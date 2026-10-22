@@ -80,7 +80,7 @@ In a chat:
 | M-RET      | new line in the input                                 |
 | C-c C-r    | reply to the message at point, quoting it             |
 | C-c C-u    | cancel the reply                                      |
-| C-c C-a    | send a file, with the input as its text               |
+| C-c C-a    | attach a file; RET sends it with the input text       |
 | C-c C-e    | react to the message at point; empty takes it back    |
 | C-c C-w    | edit my message at point                              |
 | C-c C-k    | delete the message at point; with C-u for everyone    |
@@ -99,6 +99,12 @@ cut with `…` to fit the window. Under the name it says what ArcaneChat says th
 and for a one-to-one chat when the contact was seen, or "bot", or the address.
 In a graphical Emacs with SVG support it is drawn two lines high,
 with the chat's image in front as a square; in a terminal it is one line.
+
+An attached file waits above the prompt, an image with a small preview,
+until RET sends it with the text; its `[Discard]` button takes it back.
+Closing a chat keeps what was typed, the file and the reply as the chat's draft in core,
+as other Delta Chat clients do, and opening the chat brings them back;
+stopping Delta Chat or Emacs keeps the drafts of the open chats too.
 
 Outgoing messages end in `…` while sending, `✓` once delivered,
 `✓✓` once read, and `✗` when they failed.

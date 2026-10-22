@@ -351,6 +351,93 @@ Timers are not started; BODY calls `deltachat--flush' itself."
             (should-not (string-match-p "<image" (with-temp-buffer (svg-print drawn) (buffer-string))))))
       (delete-file avatar))))
 
+(ert-deftest deltachat-test-a-file-waits-above-the-prompt ()
+  (defvar deltachat-test--msgs)
+  (let ((deltachat-test--msgs (list (deltachat-test--msg 1)))
+        (file (make-temp-file "notes" nil ".txt" "the notes")))
+    (deltachat-test--with-server (deltachat-test--answers 'deltachat-test--msgs)
+      (let ((buf (deltachat--chat-buffer 1 10 t)))
+        (unwind-protect
+            (with-current-buffer buf
+              (goto-char (point-max))
+              (insert "see this")
+              (deltachat-attach file)
+              ;; nothing is sent yet, the file waits between messages and prompt
+              (should-not (assoc "send_msg" calls))
+              (should (string-match-p "message 1\nto send: \\[file notes.*\\.txt 9\\] \\[Discard\\]\n> see this\\'"
+                                      (buffer-string)))
+              (should (equal (buffer-substring (point) (point-max)) ""))
+              ;; the waiting file cannot be edited, a new message comes above it
+              (goto-char (point-min))
+              (search-forward "to send")
+              (should-error (insert "x") :type 'text-read-only)
+              (setq deltachat-test--msgs (append deltachat-test--msgs (list (deltachat-test--msg 2))))
+              (deltachat--put-message 2 (deltachat-test--msg 2))
+              (should (string-match-p "message 2\nto send: " (buffer-string)))
+              ;; RET sends text and file together
+              (goto-char (point-max))
+              (deltachat-return)
+              (let ((data (nth 3 (assoc "send_msg" calls))))
+                (should (equal (alist-get 'file data) file))
+                (should (equal (alist-get 'filename data) (file-name-nondirectory file)))
+                (should (equal (alist-get 'text data) "see this")))
+              (should-not deltachat--attachment)
+              (should-not (string-match-p "to send" (buffer-string)))
+              (should (assoc "remove_draft" calls))
+              ;; [Discard] takes a file back, and then there is nothing to send
+              (deltachat-attach file)
+              (goto-char (point-min))
+              (search-forward "[Discard]")
+              (push-button (match-beginning 0))
+              (should-not deltachat--attachment)
+              (should-not (string-match-p "to send" (buffer-string)))
+              (goto-char (point-max))
+              (should-error (deltachat-return) :type 'user-error))
+          (kill-buffer buf)
+          (delete-file file))))))
+
+(ert-deftest deltachat-test-drafts-are-kept-in-core ()
+  (defvar deltachat-test--msgs)
+  (let* ((deltachat-test--msgs (list (deltachat-test--msg 1)))
+         (answers (deltachat-test--answers 'deltachat-test--msgs))
+         (file (make-temp-file "plan" nil ".txt" "x"))
+         draft)
+    (deltachat-test--with-server
+        (lambda (method params)
+          (pcase method
+            ("get_draft" draft)
+            (_ (funcall answers method params))))
+      (unwind-protect
+          (progn
+            ;; closing a chat keeps what was typed, the reply and the file
+            (with-current-buffer (deltachat--chat-buffer 1 10 t)
+              (goto-char (point-max))
+              (insert "half written")
+              (search-backward "message 1")
+              (deltachat-reply)
+              (deltachat-attach file)
+              (kill-buffer))
+            (should (equal (cdr (assoc "misc_set_draft" calls))
+                           (list 1 10 "half written" file (file-name-nondirectory file) 1 :null)))
+            ;; opening it brings them back
+            (setq draft `((text . "half written") (file . ,file) (fileName . "plan.txt")
+                          (quote . ((kind . "WithMessage") (messageId . 1)))))
+            (with-current-buffer (deltachat--chat-buffer 1 10 t)
+              (should (equal (buffer-substring deltachat--input-marker (point-max)) "half written"))
+              (should (eql (point) (point-max)))
+              (should (equal deltachat--attachment (cons file "plan.txt")))
+              (should (eql deltachat--quote 1))
+              (should (string-match-p "to send: \\[file plan.txt" (buffer-string)))
+              ;; an empty chat leaves no draft
+              (deltachat--set-attachment nil)
+              (setq deltachat--quote nil)
+              (let ((inhibit-read-only t)) (delete-region deltachat--input-marker (point-max)))
+              (setq calls nil)
+              (kill-buffer))
+            (should (assoc "remove_draft" calls))
+            (should-not (assoc "misc_set_draft" calls)))
+        (delete-file file)))))
+
 (ert-deftest deltachat-test-message-updates-in-place ()
   (defvar deltachat-test--msgs)
   (let ((deltachat-test--msgs (list (deltachat-test--msg 1 'fromId 1 'state 20) (deltachat-test--msg 2))))
