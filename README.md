@@ -1,0 +1,119 @@
+# deltachat.el: Delta Chat in Emacs
+
+`deltachat.el` is a [Delta Chat](https://delta.chat) client for Emacs 28.1 or later.
+It starts `deltachat-rpc-server` from [chatmail/core](https://github.com/chatmail/core)
+as a subprocess on an accounts directory, shows the chats of its profiles in a list,
+and opens one buffer per chat: type after the prompt, RET sends.
+It is one file and needs no other Emacs packages.
+
+
+## Install
+
+1.  Install `deltachat-rpc-server`, for example with
+
+        uv tool install deltachat-rpc-server     # or: pipx install deltachat-rpc-server
+
+    or take a binary from the [core releases](https://github.com/chatmail/core/releases).
+    Tested with core 2.62.0.
+
+2.  Install the package from the file:
+
+        M-x package-install-file RET /path/to/deltachat.el RET
+
+    or put the file on the `load-path` and `(require 'deltachat)`.
+
+3.  Configure where the server and the profiles are:
+
+    ```elisp
+    (setq deltachat-rpc-server "~/.local/bin/deltachat-rpc-server"
+          deltachat-accounts-dir "~/.local/share/deltachat-emacs")
+    ```
+
+    An accounts directory can be open in one process only,
+    so Emacs needs one of its own, not the one Delta Chat Desktop uses.
+    The default is `~/.emacs.d/deltachat`.
+
+`M-x deltachat` starts the server and shows the chat list.
+Killing Emacs or `M-x deltachat-quit` stops the server cleanly.
+
+
+## A profile for Emacs
+
+Emacs works with the profiles already in `deltachat-accounts-dir`.
+To put one there:
+
+- `M-x deltachat-import-backup`: a backup file exported on another device
+  (Settings, Chats, Export Backup). Emacs becomes a second device of that profile,
+  and messages show on both.
+- `M-x deltachat-add-second-device`: the text of the QR code that
+  "Add Second Device" on another device shows; the profile comes over the network.
+- `M-x deltachat-create-profile`: a new profile on a chatmail relay,
+  for example `nine.testrun.org`.
+
+Then `i` in the chat list copies the profile's invite link to send to someone,
+and `j` opens someone else's invite link to start a chat.
+
+
+## Keys
+
+In the chat list:
+
+| Key       | Does                                   |
+|-----------|----------------------------------------|
+| RET       | open the chat                          |
+| g         | refresh                                |
+| a         | accept the contact request on the line |
+| j         | open an invite link                    |
+| i         | copy my invite link                    |
+| C-c C-SPC | go to the chat with new messages       |
+
+In a chat:
+
+| Key        | Does                                                  |
+|------------|-------------------------------------------------------|
+| RET        | send the input; above the prompt, go to the input    |
+| M-RET      | new line in the input                                 |
+| C-c C-r    | reply to the message at point, quoting it             |
+| C-c C-u    | cancel the reply                                      |
+| C-c C-a    | send a file, with the input as its text               |
+| C-c C-e    | react to the message at point; empty takes it back    |
+| C-c C-w    | edit my message at point                              |
+| C-c C-k    | delete the message at point; with C-u for everyone    |
+| C-c C-o    | open the file of the message at point (RET on it too) |
+| C-c C-s    | save the file of the message at point                 |
+| C-c C-d    | download a message not downloaded yet                 |
+| C-c C-p    | show older messages                                   |
+| C-c C-y    | accept the contact request                            |
+| C-c C-l    | the chat list                                         |
+| C-c C-SPC  | go to the chat with new messages                      |
+
+Outgoing messages end in `…` while sending, `✓` once delivered,
+`✓✓` once read, and `✗` when they failed.
+Chats with new messages not on screen show in the mode line as `dc[Alice:2]`.
+`deltachat-notify` turns on desktop notifications for them,
+and `deltachat-incoming-message-functions` runs for every arriving message.
+`M-x customize-group RET deltachat` lists all options.
+
+
+## How it works
+
+`deltachat-rpc-server` speaks JSON-RPC 2.0 on stdin and stdout, one object per line.
+`deltachat-call` sends a request with a callback, `deltachat-call-sync` waits for the answer.
+One `get_next_event_batch` request is always waiting. Events only note what changed;
+50 ms after a burst of them, one batch of requests fetches the changed messages,
+and their answers update the buffers as they come, so Emacs never waits for the
+server while messages arrive and typing stays responsive.
+The chat list loads again only while it is on screen, or when it shows next.
+The server's stderr goes to the buffer ` *deltachat-stderr*`, notes to `*deltachat-log*`.
+
+
+## Tests
+
+    make test                    # unit tests, no server needed
+    make e2e RPC_SERVER=/path/to/deltachat-rpc-server RELAY=_cm2.localchat
+
+The end-to-end tests make two fresh profiles on the relay and let them chat
+through the buffers: messages both ways, delivery and read marks, quoted replies,
+reactions, files, edits, deletion for everyone and the chat list,
+and that a locked accounts directory gives a clear error.
+`RELAY` can be any chatmail relay, `ci-chatmail.testrun.org` for example.

@@ -1,0 +1,295 @@
+;;; deltachat-test.el --- Tests of deltachat.el without a server  -*- lexical-binding: t; -*-
+
+;;; Commentary:
+
+;; The transport is fed lines by hand, and the buffers get their answers
+;; from a stand-in for `deltachat-call-sync'.
+
+;;; Code:
+
+(require 'ert)
+(require 'deltachat)
+
+(defun deltachat-test--msg (id &rest fields)
+  "Return a message alist like core's, with ID and FIELDS overriding defaults."
+  (let ((msg (copy-tree `((kind . "message") (id . ,id) (chatId . 10) (fromId . 11)
+               (sender . ((displayName . "Alice") (color . "#aa3300")))
+               (text . ,(format "message %d" id)) (timestamp . 1791381820)
+               (viewType . "Text") (state . 10) (downloadState . "Done")))))
+    (while fields
+      (setf (alist-get (pop fields) msg) (pop fields)))
+    msg))
+
+(defmacro deltachat-test--with-server (answers &rest body)
+  "Run BODY with the server answering from the function ANSWERS.
+ANSWERS gets the method and the parameters.  Every call is recorded in
+`calls', and those that wait for the answer are counted in `waits'.
+Timers are not started; BODY calls `deltachat--flush' itself."
+  (declare (indent 1))
+  `(let ((calls nil) (waits 0)
+         (deltachat--buffers (make-hash-table :test #'equal))
+         (deltachat--chat-names (make-hash-table :test #'equal))
+         (deltachat--dirty (make-hash-table :test #'equal))
+         (deltachat--activity nil) (deltachat--arrived nil) (deltachat--dirty-info nil)
+         (deltachat--list-stale nil) (deltachat--flush-timer nil) (deltachat--accounts nil))
+     (cl-letf (((symbol-function 'deltachat-call-sync)
+                (lambda (method &rest params)
+                  (push (cons method params) calls)
+                  (cl-incf waits)
+                  (funcall ,answers method params)))
+               ((symbol-function 'deltachat-call)
+                (lambda (method params &optional callback _errback)
+                  (push (cons method params) calls)
+                  (when callback (funcall callback (funcall ,answers method params)))))
+               ((symbol-function 'process-live-p) #'always)
+               ((symbol-function 'run-at-time) (lambda (&rest _) 'timer)))
+       (ignore waits)
+       ,@body)))
+
+(defun deltachat-test--event (kind &rest fields)
+  "Hand an event of KIND with FIELDS for account 1 to deltachat.el."
+  (let ((event (list (cons 'kind kind))))
+    (while fields (push (cons (pop fields) (pop fields)) event))
+    (deltachat--handle-event 1 event)))
+
+(defun deltachat-test--answers (msgs)
+  "Answer like a server holding the messages MSGS of chat 10 of account 1."
+  (lambda (method params)
+    (pcase method
+      ("get_basic_chat_info" '((name . "Alice") (id . 10)))
+      ("get_message_ids" (mapcar (lambda (m) (alist-get 'id m)) (symbol-value msgs)))
+      ("get_messages"
+       (cl-loop for id across (nth 1 params)
+                for msg = (seq-find (lambda (m) (eql (alist-get 'id m) id)) (symbol-value msgs))
+                when msg collect (cons (intern (number-to-string id)) msg)))
+      ("send_msg"
+       (let ((id (1+ (length (symbol-value msgs)))))
+         (set msgs (append (symbol-value msgs)
+                           (list (deltachat-test--msg id 'fromId 1 'state 20
+                                                      'text (alist-get 'text (nth 2 params))))))
+         id)))))
+
+;;;; transport
+
+(ert-deftest deltachat-test-lines-split-across-chunks ()
+  (let ((deltachat--pending (make-hash-table)) (deltachat--partial nil) got)
+    (puthash 7 (cons (lambda (r) (push r got)) #'ignore) deltachat--pending)
+    (puthash 8 (cons (lambda (r) (push r got)) #'ignore) deltachat--pending)
+    (deltachat--filter nil "{\"jsonrpc\":\"2.0\",\"id\":7,\"res")
+    (should-not got)
+    (deltachat--filter nil "ult\":{\"text\":\"grüß 👋\"}}\n{\"jsonrpc\":\"2.0\",\"id\":8,\"result\":[1,2]}\n")
+    (should (equal got '((1 2) ((text . "grüß 👋")))))
+    (should-not deltachat--partial)
+    (should (zerop (hash-table-count deltachat--pending)))))
+
+(ert-deftest deltachat-test-error-goes-to-errback ()
+  (let ((deltachat--pending (make-hash-table)) (deltachat--partial nil) failure)
+    (puthash 3 (cons #'ignore (lambda (e) (setq failure e))) deltachat--pending)
+    (deltachat--filter nil "{\"jsonrpc\":\"2.0\",\"id\":3,\"error\":{\"code\":-1,\"message\":\"nope\"}}\n")
+    (should (equal (alist-get 'message failure) "nope"))))
+
+(ert-deftest deltachat-test-a-failing-callback-does-not-break-the-filter ()
+  (let ((deltachat--pending (make-hash-table)) (deltachat--partial nil) got)
+    (puthash 1 (cons (lambda (_) (error "Boom")) #'ignore) deltachat--pending)
+    (puthash 2 (cons (lambda (r) (setq got r)) #'ignore) deltachat--pending)
+    (deltachat--filter nil "{\"id\":1,\"result\":1}\n{\"id\":2,\"result\":2}\n")
+    (should (eql got 2))))
+
+(ert-deftest deltachat-test-requests-are-one-json-line ()
+  (let (sent (deltachat--pending (make-hash-table)))
+    (cl-letf (((symbol-function 'process-live-p) #'always)
+              ((symbol-function 'process-send-string) (lambda (_p s) (setq sent s))))
+      (deltachat-call "get_chatlist_entries" '(1 :null :null :null))
+      (should (string-suffix-p "}\n" sent))
+      (should (= 1 (cl-count ?\n sent)))
+      (let ((req (deltachat--parse sent)))
+        (should (equal (alist-get 'method req) "get_chatlist_entries"))
+        (should (equal (alist-get 'params req) '(1 nil nil nil)))))))
+
+;;;; formatting
+
+(ert-deftest deltachat-test-format-incoming ()
+  (let ((text (deltachat--format-message
+               (deltachat-test--msg 5 'text "two\nlines"
+                                    'quote '((kind . "WithMessage") (authorDisplayName . "Bob")
+                                             (text . "what was said"))
+                                    'reactions '((reactions . (((emoji . "👍") (count . 2)))))))))
+    (should (string-match-p "Alice: " text))
+    (should (string-match-p "> Bob: what was said" text))
+    (should (string-match-p "two\n  lines" text))
+    (should (string-match-p "\\[👍 2\\]" text))
+    (should (eql (get-text-property 0 'deltachat-msg text) 5))
+    (should (get-text-property 0 'read-only text))))
+
+(ert-deftest deltachat-test-format-outgoing-states ()
+  (cl-flet ((mark (state) (deltachat--state-mark (deltachat-test--msg 1 'fromId 1 'state state))))
+    (should (equal (mark 20) " …"))
+    (should (equal (mark 26) " ✓"))
+    (should (equal (mark 28) " ✓✓"))
+    (should (string= (mark 24) " ✗")))
+  (should-not (deltachat--state-mark (deltachat-test--msg 1 'state 26))))
+
+(ert-deftest deltachat-test-format-file-and-info ()
+  (let ((text (deltachat--format-message
+               (deltachat-test--msg 6 'text "" 'file "/tmp/x/report.pdf" 'fileName "report.pdf"
+                                    'fileBytes 48213 'viewType "File"))))
+    (should (string-match-p "\\[file report.pdf 47[.0-9]*k\\]" text))
+    (should (equal (get-text-property 0 'deltachat-file text) "/tmp/x/report.pdf")))
+  (should (string-match-p "-- Bob joined"
+                          (deltachat--format-message (deltachat-test--msg 7 'isInfo t 'text "Bob joined"))))
+  (should (string-match-p "not downloaded"
+                          (deltachat--format-message
+                           (deltachat-test--msg 8 'downloadState "Available" 'fileName "big.mp4")))))
+
+;;;; chat buffers
+
+(ert-deftest deltachat-test-chat-buffer-shows-history-and-sends ()
+  (defvar deltachat-test--msgs)
+  (let ((deltachat-test--msgs (list (deltachat-test--msg 1) (deltachat-test--msg 2))))
+    (deltachat-test--with-server (deltachat-test--answers 'deltachat-test--msgs)
+      (let ((buf (deltachat--chat-buffer 1 10 t)))
+        (unwind-protect
+            (with-current-buffer buf
+              (should (string-match-p "message 1\n.*message 2\n> \\'" (buffer-string)))
+              ;; the history is read-only, the input is not
+              (goto-char (point-min))
+              (should-error (insert "x") :type 'text-read-only)
+              (goto-char (point-max))
+              (insert "hello there")
+              (deltachat-return)
+              (should (equal (assoc "send_msg" calls) '("send_msg" 1 10 ((text . "hello there")))))
+              (should (string-match-p "me: hello there …\n> \\'" (buffer-string)))
+              ;; a reply quotes the message at point
+              (goto-char (point-min))
+              (search-forward "message 2")
+              (deltachat-reply)
+              (should (eql deltachat--quote 2))
+              (insert "answer")
+              (deltachat-return)
+              (should (equal (alist-get 'quotedMessageId (nth 3 (assoc "send_msg" calls))) 2))
+              (should-not deltachat--quote))
+          (kill-buffer buf))))))
+
+(ert-deftest deltachat-test-message-updates-in-place ()
+  (defvar deltachat-test--msgs)
+  (let ((deltachat-test--msgs (list (deltachat-test--msg 1 'fromId 1 'state 20) (deltachat-test--msg 2))))
+    (deltachat-test--with-server (deltachat-test--answers 'deltachat-test--msgs)
+      (let ((buf (deltachat--chat-buffer 1 10 t)))
+        (unwind-protect
+            (with-current-buffer buf
+              (goto-char (point-max))
+              (insert "draft")
+              (setf (alist-get 'state (car deltachat-test--msgs)) 28)
+              (deltachat-test--event "MsgRead" 'chatId 10 'msgId 1)
+              (deltachat--flush)
+              (should (string-match-p "\\`.*me: message 1 ✓✓\n.*message 2\n> draft\\'" (buffer-string)))
+              ;; a deleted message goes away
+              (deltachat--put-message 2 nil)
+              (should-not (string-match-p "message 2" (buffer-string)))
+              ;; a hidden one, like a reaction, does not show; a new one appears
+              ;; above the prompt, and the input stays
+              (deltachat--put-message 3 (deltachat-test--msg 3))
+              (should (string-match-p "message 1 ✓✓\n> draft\\'" (buffer-string)))
+              (setq deltachat-test--msgs (append deltachat-test--msgs (list (deltachat-test--msg 3))))
+              (deltachat--put-message 3 (deltachat-test--msg 3))
+              (should (string-match-p "message 3\n> draft\\'" (buffer-string))))
+          (kill-buffer buf))))))
+
+(ert-deftest deltachat-test-incoming-elsewhere-is-tracked ()
+  (defvar deltachat-test--msgs)
+  (let ((deltachat-test--msgs (list (deltachat-test--msg 1))) seen)
+    (deltachat-test--with-server (deltachat-test--answers 'deltachat-test--msgs)
+      (let ((deltachat-incoming-message-functions (list (lambda (_a _c m) (setq seen m)))))
+        (deltachat-test--event "IncomingMsg" 'chatId 10 'msgId 1)
+        (deltachat--flush)
+        (deltachat-test--event "IncomingMsg" 'chatId 10 'msgId 1)
+        (deltachat--flush)
+        (should (equal (deltachat--mode-line) " dc[Alice:2]"))
+        (should (eql (alist-get 'id seen) 1))
+        (let ((buf (deltachat--chat-buffer 1 10 t)))
+          (unwind-protect
+              (progn
+                (deltachat--seen buf)
+                (should-not (deltachat--mode-line))
+                (should (equal (assoc "markseen_msgs" calls) '("markseen_msgs" 1 [1]))))
+            (kill-buffer buf)))))))
+
+(ert-deftest deltachat-test-showing-another-buffer-marks-nothing ()
+  (deltachat-test--with-server #'ignore
+    (with-current-buffer (window-buffer)
+      (deltachat--shown (selected-window))
+      (should-not calls))))
+
+(ert-deftest deltachat-test-chat-list ()
+  (deltachat-test--with-server
+      (lambda (method _params)
+        (pcase method
+          ("get_all_account_ids" '(1))
+          ("get_account_info" '((kind . "Configured") (displayName . "me")))
+          ("get_chatlist_entries" '(10 11))
+          ("get_chatlist_items_by_entries"
+           '((\10 . ((kind . "ChatListItem") (id . 10) (name . "Alice") (freshMessageCounter . 2)
+                     (summaryText1 . "Alice") (summaryText2 . "hi\nthere")))
+             (\11 . ((kind . "ChatListItem") (id . 11) (name . "Bob") (isContactRequest . t)
+                     (freshMessageCounter . 0) (summaryText2 . "hello")))))))
+    (let ((buf (get-buffer-create "*deltachat*")))
+      (unwind-protect
+          (with-current-buffer buf
+            (deltachat-list-mode)
+            (set-window-buffer (selected-window) buf)
+            (deltachat-list-refresh)
+            (should (equal (mapcar #'car tabulated-list-entries) '((1 . 10) (1 . 11))))
+            (should (string-match-p "2 Alice +Alice: hi there" (buffer-string)))
+            (should (string-match-p "Bob (request)" (buffer-string)))
+            (should (equal (gethash '(1 . 11) deltachat--chat-names) "Bob"))
+            ;; not on screen, it loads only when shown again
+            (set-window-buffer (selected-window) (get-buffer-create "*scratch*"))
+            (setq calls nil)
+            (deltachat-test--event "ChatlistChanged")
+            (deltachat--flush)
+            (should-not calls)
+            (should deltachat--list-stale)
+            (set-window-buffer (selected-window) buf)
+            (deltachat--list-shown (selected-window))
+            (should (assoc "get_chatlist_entries" calls))
+            (should-not deltachat--list-stale))
+        (kill-buffer buf)))))
+
+(ert-deftest deltachat-test-events-never-wait-for-the-server ()
+  (defvar deltachat-test--msgs)
+  (let ((deltachat-test--msgs (list (deltachat-test--msg 1))))
+    (deltachat-test--with-server (deltachat-test--answers 'deltachat-test--msgs)
+      (let ((buf (deltachat--chat-buffer 1 10 t)))
+        (unwind-protect
+            (with-current-buffer buf
+              (goto-char (point-max))
+              (insert "typing")
+              (backward-char 3)
+              (setq waits 0 calls nil)
+              ;; a burst of events is fetched in one go, after the burst
+              (dotimes (i 20)
+                (let ((id (+ i 2)))
+                  (setq deltachat-test--msgs (append deltachat-test--msgs (list (deltachat-test--msg id))))
+                  (deltachat-test--event "IncomingMsg" 'chatId 10 'msgId id)
+                  (deltachat-test--event "MsgsChanged" 'chatId 10 'msgId id)
+                  (deltachat-test--event "ChatlistItemChanged" 'chatId 10)))
+              (deltachat-test--event "ChatModified" 'chatId 10)
+              (should-not calls)
+              (deltachat--flush)
+              (should (= waits 0))
+              ;; one fetch for the buffer, one for the arrivals
+              (should (= 2 (cl-count "get_messages" calls :key #'car :test #'equal)))
+              (should (string-match-p "message 21\n> typing\\'" (buffer-string)))
+              ;; point stays where it was in the input
+              (should (equal (buffer-substring (point) (point-max)) "ing"))
+              ;; a change of all messages loads the buffer anew, keeping the input
+              (setq calls nil)
+              (deltachat-test--event "MsgsChanged" 'chatId 0 'msgId 0)
+              (deltachat--flush)
+              (should (= waits 0))
+              (should (string-match-p "message 21\n> typing\\'" (buffer-string)))
+              (should (equal (buffer-substring (point) (point-max)) "ing")))
+          (kill-buffer buf))))))
+
+(provide 'deltachat-test)
+;;; deltachat-test.el ends here

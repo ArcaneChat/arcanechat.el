@@ -1,0 +1,207 @@
+;;; deltachat-e2e.el --- deltachat.el against a real server and relay  -*- lexical-binding: t; -*-
+
+;;; Commentary:
+
+;; Two fresh profiles in one accounts directory chat with each other
+;; through a chatmail relay, everything driven through the buffers.
+;; DELTACHAT_RPC_SERVER names the server, DELTACHAT_TEST_RELAY the relay.
+
+;;; Code:
+
+(require 'ert)
+(require 'deltachat)
+
+(defvar deltachat-e2e-relay (or (getenv "DELTACHAT_TEST_RELAY") "_cm2.localchat"))
+
+(defun deltachat-e2e--server ()
+  (or (getenv "DELTACHAT_RPC_SERVER") "deltachat-rpc-server"))
+
+(defun deltachat-e2e--wait (what pred &optional seconds)
+  "Wait up to SECONDS for PRED to return non-nil, failing with WHAT."
+  (let ((deadline (+ (float-time) (or seconds 60))) value)
+    (while (and (not (setq value (funcall pred))) (< (float-time) deadline))
+      (accept-process-output nil 0.1))
+    (unless value (ert-fail (format "timed out waiting for %s" what)))
+    value))
+
+(defun deltachat-e2e--has (buf regexp)
+  (with-current-buffer buf
+    (save-excursion (goto-char (point-min)) (re-search-forward regexp nil t))))
+
+(defun deltachat-e2e--chat-named (account name)
+  (let* ((ids (deltachat-call-sync "get_chatlist_entries" account :null :null :null))
+         (items (and ids (deltachat-call-sync "get_chatlist_items_by_entries" account (vconcat ids)))))
+    (cl-loop for id in ids
+             for item = (deltachat--lookup items id)
+             when (equal (alist-get 'name item) name) return id)))
+
+(defun deltachat-e2e--goto (buf regexp)
+  "Put point of BUF on the message matching REGEXP."
+  (with-current-buffer buf
+    (goto-char (point-min))
+    (re-search-forward regexp)
+    (goto-char (match-beginning 0))))
+
+(defmacro deltachat-e2e--with-dir (&rest body)
+  (declare (indent 0))
+  `(let* ((dir (make-temp-file "deltachat-e2e" t))
+          (deltachat-accounts-dir (expand-file-name "accounts" dir))
+          (deltachat-rpc-server (deltachat-e2e--server)))
+     (unwind-protect (progn ,@body)
+       (deltachat-quit)
+       (dolist (buf (buffer-list))
+         (when (string-prefix-p "*dc: " (buffer-name buf)) (kill-buffer buf)))
+       (delete-directory dir t))))
+
+(ert-deftest deltachat-e2e-a-locked-directory-says-so ()
+  (deltachat-e2e--with-dir
+    (let* ((process-environment (cons (concat "DC_ACCOUNTS_PATH=" deltachat-accounts-dir)
+                                      process-environment))
+           (other (make-process :name "other" :command (list (deltachat-e2e--server))
+                                :connection-type 'pipe :noquery t)))
+      (unwind-protect
+          (progn
+            (deltachat-e2e--wait "the lock" (lambda () (file-exists-p (expand-file-name "accounts.lock" deltachat-accounts-dir))))
+            (accept-process-output nil 0.5)
+            (let ((err (should-error (deltachat-start))))
+              (should (string-match-p "already running" (error-message-string err)))))
+        (delete-process other)))))
+
+;; set while the test body itself calls the server, so its own waiting is not counted
+(defvar deltachat-e2e--driving nil)
+
+(defun deltachat-e2e--pair ()
+  "Make Alice and Bob, connected, and return (ALICE BOB ALICE-CHAT BOB-CHAT)."
+  (let* ((alice (deltachat-create-profile deltachat-e2e-relay "Alice"))
+         (bob (deltachat-create-profile deltachat-e2e-relay "Bob"))
+         (bob-chat (deltachat-join bob (deltachat-invite-link alice)))
+         (alice-chat (deltachat-e2e--wait "the handshake"
+                                          (lambda () (deltachat-e2e--chat-named alice "Bob"))
+                                          120))
+         (contact (car (deltachat-call-sync "get_chat_contacts" bob bob-chat))))
+    (deltachat-e2e--wait "Alice's key at Bob"
+                         (lambda () (alist-get 'e2eeAvail (deltachat-call-sync "get_contact" bob contact))))
+    (list alice bob alice-chat bob-chat)))
+
+(ert-deftest deltachat-e2e-stays-responsive-while-messages-arrive ()
+  (deltachat-e2e--with-dir
+    (deltachat-start)
+    (pcase-let* ((`(,alice ,bob ,alice-chat ,bob-chat) (deltachat-e2e--pair))
+                 (alice-buf (deltachat--chat-buffer alice alice-chat t))
+                 (bob-buf (deltachat--chat-buffer bob bob-chat t))
+                 (waited 0) (longest 0)
+                 (count (lambda (&rest _) (unless deltachat-e2e--driving (cl-incf waited))))
+                 ;; keys wait while Emacs runs a process filter or a timer
+                 (timed (lambda (orig &rest args)
+                          (let ((start (float-time)))
+                            (prog1 (apply orig args)
+                              (setq longest (max longest (- (float-time) start))))))))
+      (ignore bob-buf)
+      (deltachat-list)
+      (advice-add 'deltachat-call-sync :before count)
+      (advice-add 'deltachat--filter :around timed)
+      (advice-add 'deltachat--drain-events :around timed)
+      (advice-add 'deltachat--flush :around timed)
+      (unwind-protect
+          (progn
+            (dotimes (i 30)
+              (let ((deltachat-e2e--driving t))
+                (deltachat-call-sync "misc_send_text_message" bob bob-chat (format "burst %d" i))))
+            (deltachat-e2e--wait "the burst at Alice"
+                                 (lambda () (deltachat-e2e--has alice-buf "Bob: burst 29")))
+            (deltachat-e2e--wait "the list" (lambda () (deltachat-e2e--has (get-buffer "*deltachat*") "burst 29")))
+            (accept-process-output nil 1))
+        (advice-remove 'deltachat-call-sync count)
+        (advice-remove 'deltachat--filter timed)
+        (advice-remove 'deltachat--drain-events timed)
+        (advice-remove 'deltachat--flush timed))
+      (message "longest stretch without reading keys %.4fs, %d waits for the server" longest waited)
+      (should (= waited 0))
+      (should (< longest 0.05))
+      (should (string-match-p "Bob:30" (or (deltachat--mode-line) ""))))))
+
+(ert-deftest deltachat-e2e-two-profiles-chat ()
+  (deltachat-e2e--with-dir
+    (deltachat-start)
+    (should (string-prefix-p "v" deltachat--core-version))
+    (let* ((alice (deltachat-create-profile deltachat-e2e-relay "Alice"))
+           (bob (deltachat-create-profile deltachat-e2e-relay "Bob"))
+           (bob-chat (deltachat-join bob (deltachat-invite-link alice)))
+           (alice-chat (deltachat-e2e--wait "the handshake"
+                                            (lambda () (deltachat-e2e--chat-named alice "Bob"))
+                                            120))
+           (alice-buf (deltachat--chat-buffer alice alice-chat t))
+           (bob-buf (deltachat-open-chat bob bob-chat)))
+      (should (equal (sort (mapcar #'cdr (deltachat--accounts)) #'string<) '("Alice" "Bob")))
+      (should (eq (window-buffer) bob-buf))
+      ;; Bob can write once he has Alice's key
+      (let ((contact (car (deltachat-call-sync "get_chat_contacts" bob bob-chat))))
+        (deltachat-e2e--wait "Alice's key at Bob"
+                             (lambda () (alist-get 'e2eeAvail (deltachat-call-sync "get_contact" bob contact)))))
+
+      ;; Bob types and sends, Alice's buffer, not on screen, gets it and counts it
+      (with-current-buffer bob-buf
+        (goto-char (point-max))
+        (insert "hallo Alice, grüße 👋")
+        (deltachat-return)
+        (should (deltachat-e2e--has bob-buf "me: hallo Alice, grüße 👋")))
+      (deltachat-e2e--wait "Bob's message at Alice"
+                           (lambda () (deltachat-e2e--has alice-buf "Bob: hallo Alice, grüße 👋")))
+      (should (string-match-p "Bob:1" (or (deltachat--mode-line) "")))
+      (deltachat-e2e--wait "the delivery mark" (lambda () (deltachat-e2e--has bob-buf "👋 ✓")))
+
+      ;; Alice looks, and Bob sees it read
+      (should (eq (deltachat-next-unread) alice-buf))
+      (should-not (deltachat--mode-line))
+      (deltachat-e2e--wait "the read mark" (lambda () (deltachat-e2e--has bob-buf "👋 ✓✓")))
+
+      ;; Alice replies quoting Bob and reacts to his message
+      (deltachat-e2e--goto alice-buf "Bob: hallo")
+      (with-current-buffer alice-buf
+        (deltachat-reply)
+        (insert "hi Bob")
+        (deltachat-return)
+        (deltachat-e2e--goto alice-buf "Bob: hallo")
+        (deltachat-react "👍"))
+      (deltachat-e2e--wait "the quoted reply at Bob"
+                           (lambda () (deltachat-e2e--has bob-buf "> .*hallo Alice.*\n  hi Bob")))
+      (deltachat-e2e--wait "the reaction at Bob" (lambda () (deltachat-e2e--has bob-buf "\\[👍 1\\]")))
+      (should-not (deltachat-e2e--has alice-buf "me: 👍"))
+
+      ;; Bob sends a file with a text, Alice opens it
+      (let ((file (make-temp-file "notes" nil ".txt" "the notes\n")))
+        (with-current-buffer bob-buf
+          (goto-char (point-max))
+          (insert "see the notes")
+          (deltachat-attach file))
+        (deltachat-e2e--wait "the file at Alice"
+                             (lambda () (deltachat-e2e--has alice-buf "see the notes\n  \\[file notes.*\\.txt ")))
+        (deltachat-e2e--goto alice-buf "see the notes")
+        (with-current-buffer alice-buf
+          (let (opened)
+            (let ((deltachat-open-file-function (lambda (f) (setq opened f))))
+              (deltachat-open-attachment))
+            (should (equal (with-temp-buffer (insert-file-contents opened) (buffer-string))
+                           "the notes\n")))))
+
+      ;; Bob edits his first message and deletes the file for everyone
+      (deltachat-e2e--goto bob-buf "me: hallo")
+      (with-current-buffer bob-buf
+        (deltachat-edit "hallo Alice, edited")
+        (deltachat-e2e--goto bob-buf "me: see the notes")
+        (cl-letf (((symbol-function 'yes-or-no-p) #'always))
+          (deltachat-delete t))
+        (should-not (deltachat-e2e--has bob-buf "see the notes")))
+      (deltachat-e2e--wait "the edit at Alice"
+                           (lambda () (deltachat-e2e--has alice-buf "hallo Alice, edited (edited)")))
+      (deltachat-e2e--wait "the deletion at Alice"
+                           (lambda () (not (deltachat-e2e--has alice-buf "see the notes"))))
+
+      ;; the chat list shows both profiles' chats
+      (let ((list (deltachat-list)))
+        (deltachat-e2e--wait "the chat list" (lambda () (deltachat-e2e--has list "Alice +[0-9]* *Bob ")))
+        (should (deltachat-e2e--has list "Bob +[0-9]* *Alice ")))))
+  (should-not (process-live-p deltachat--process)))
+
+(provide 'deltachat-e2e)
+;;; deltachat-e2e.el ends here
