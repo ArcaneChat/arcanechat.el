@@ -556,25 +556,26 @@ It shows above the prompt.")
 (defvar-local deltachat--count nil)
 (defvar-local deltachat--description nil "The description of a group or channel.")
 
-(defvar deltachat-chat-mode-map
-  (let ((map (make-sparse-keymap)))
-    (define-key map (kbd "RET") #'deltachat-return)
-    (define-key map (kbd "M-RET") #'newline)
-    (define-key map (kbd "C-c C-r") #'deltachat-reply)
-    (define-key map (kbd "C-c C-u") #'deltachat-cancel-reply)
-    (define-key map (kbd "C-c C-a") #'deltachat-attach)
-    (define-key map (kbd "C-c C-e") #'deltachat-react)
-    (define-key map (kbd "C-c C-w") #'deltachat-edit)
-    (define-key map (kbd "C-c C-k") #'deltachat-delete)
-    (define-key map (kbd "C-c C-o") #'deltachat-open-attachment)
-    (define-key map (kbd "C-c C-s") #'deltachat-save-attachment)
-    (define-key map (kbd "C-c C-x") #'deltachat-open-attachment-externally)
-    (define-key map (kbd "C-c C-d") #'deltachat-download)
-    (define-key map (kbd "C-c C-p") #'deltachat-load-more)
-    (define-key map (kbd "C-c C-y") #'deltachat-accept)
-    (define-key map (kbd "C-c C-l") #'deltachat-list)
-    (define-key map (kbd "C-c C-SPC") #'deltachat-next-unread)
-    map))
+(defvar deltachat-chat-mode-map (make-sparse-keymap) "Keymap of `deltachat-chat-mode'.")
+
+;; bound outside the defvar, so that loading a new version updates them
+(let ((map deltachat-chat-mode-map))
+  (define-key map (kbd "RET") #'deltachat-return)
+  (define-key map (kbd "M-RET") #'newline)
+  (define-key map (kbd "C-c C-r") #'deltachat-reply)
+  (define-key map (kbd "C-c C-u") #'deltachat-cancel-reply)
+  (define-key map (kbd "C-c C-a") #'deltachat-attach)
+  (define-key map (kbd "C-c C-e") #'deltachat-react)
+  (define-key map (kbd "C-c C-w") #'deltachat-edit)
+  (define-key map (kbd "C-c C-k") #'deltachat-delete)
+  (define-key map (kbd "C-c C-o") #'deltachat-open-attachment)
+  (define-key map (kbd "C-c C-s") #'deltachat-save-attachment)
+  (define-key map (kbd "C-c C-x") #'deltachat-open-attachment-externally)
+  (define-key map (kbd "C-c C-d") #'deltachat-download)
+  (define-key map (kbd "C-c C-p") #'deltachat-load-more)
+  (define-key map (kbd "C-c C-y") #'deltachat-accept)
+  (define-key map (kbd "C-c C-l") #'deltachat-list)
+  (define-key map (kbd "C-c C-SPC") #'deltachat-next-unread))
 
 (define-derived-mode deltachat-chat-mode text-mode "DC"
   "Major mode of a Delta Chat chat.
@@ -582,6 +583,8 @@ Type after the prompt and press RET to send.
 \\{deltachat-chat-mode-map}"
   ;; % in a chat name or description is no mode line escape
   (setq-local header-line-format '(:eval (deltachat--header-display)))
+  ;; revert-buffer draws the chat anew, keeping the input
+  (setq-local revert-buffer-function (lambda (&rest _) (deltachat--load-info) (deltachat--render)))
   (visual-line-mode 1)
   (add-hook 'window-buffer-change-functions #'deltachat--shown nil t)
   (add-hook 'kill-buffer-hook #'deltachat--forget nil t))
@@ -1357,18 +1360,19 @@ The file is copied under its real name first, since core keeps it under another.
 
 ;;;; The chat list
 
-(defvar deltachat-list-mode-map
-  (let ((map (make-sparse-keymap)))
-    (set-keymap-parent map tabulated-list-mode-map)
-    (define-key map (kbd "RET") #'deltachat-list-open)
-    (define-key map (kbd "g") #'deltachat-list-refresh)
-    (define-key map (kbd "a") #'deltachat-list-accept)
-    (define-key map (kbd "j") #'deltachat-join)
-    (define-key map (kbd "i") #'deltachat-invite-link)
-    (define-key map (kbd "u") #'deltachat-list-toggle-unread)
-    (define-key map (kbd "/") #'deltachat-list-search)
-    (define-key map (kbd "C-c C-SPC") #'deltachat-next-unread)
-    map))
+(defvar deltachat-list-mode-map (make-sparse-keymap) "Keymap of `deltachat-list-mode'.")
+
+;; bound outside the defvar, so that loading a new version updates them
+(let ((map deltachat-list-mode-map))
+  (set-keymap-parent map tabulated-list-mode-map)
+  (define-key map (kbd "RET") #'deltachat-list-open)
+  (define-key map (kbd "g") #'deltachat-list-refresh)
+  (define-key map (kbd "a") #'deltachat-list-accept)
+  (define-key map (kbd "j") #'deltachat-join)
+  (define-key map (kbd "i") #'deltachat-invite-link)
+  (define-key map (kbd "u") #'deltachat-list-toggle-unread)
+  (define-key map (kbd "/") #'deltachat-list-search)
+  (define-key map (kbd "C-c C-SPC") #'deltachat-next-unread))
 
 (define-derived-mode deltachat-list-mode tabulated-list-mode "Delta Chat"
   "The chats of all Delta Chat profiles.

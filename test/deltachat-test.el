@@ -438,6 +438,20 @@ Timers are not started; BODY calls `deltachat--flush' itself."
             (should-not (assoc "misc_set_draft" calls)))
         (delete-file file)))))
 
+(ert-deftest deltachat-test-revert-draws-the-chat-anew ()
+  (defvar deltachat-test--msgs)
+  (let ((deltachat-test--msgs (list (deltachat-test--msg 1))))
+    (deltachat-test--with-server (deltachat-test--answers 'deltachat-test--msgs)
+      (let ((buf (deltachat--chat-buffer 1 10 t)))
+        (unwind-protect
+            (with-current-buffer buf
+              (goto-char (point-max))
+              (insert "typing")
+              (setf (alist-get 'text (car deltachat-test--msgs)) "changed")
+              (revert-buffer nil t)
+              (should (string-match-p "Alice: changed\n> typing\\'" (buffer-string))))
+          (kill-buffer buf))))))
+
 (ert-deftest deltachat-test-message-updates-in-place ()
   (defvar deltachat-test--msgs)
   (let ((deltachat-test--msgs (list (deltachat-test--msg 1 'fromId 1 'state 20) (deltachat-test--msg 2))))

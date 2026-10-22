@@ -40,6 +40,13 @@ Either, or `M-x deltachat-quit`, stops the server cleanly;
 the chat list then says `stopped` in its mode line, and `M-x deltachat` starts it again.
 
 
+## Updating
+
+`M-x package-install-file` on a newer `deltachat.el` replaces the running code in place:
+Delta Chat keeps running, open chats stay, and new commands and keys work at once.
+`M-x revert-buffer` in a chat draws it anew with the new code, keeping what is typed;
+new chats are drawn with it anyway.
+
 ## A profile for Emacs
 
 Emacs works with the profiles already in `deltachat-accounts-dir`.
