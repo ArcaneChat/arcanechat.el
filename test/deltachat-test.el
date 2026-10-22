@@ -96,6 +96,26 @@ Timers are not started; BODY calls `deltachat--flush' itself."
     (deltachat--filter nil "{\"id\":1,\"result\":1}\n{\"id\":2,\"result\":2}\n")
     (should (eql got 2))))
 
+(ert-deftest deltachat-test-a-late-exit-of-the-old-server-leaves-the-new-alone ()
+  ;; the end of the server before a restart can be reported after the new one started
+  (let* ((old (make-process :name "old-server" :command '("true") :noquery t))
+         (new (make-process :name "new-server" :command '("sleep" "30") :noquery t))
+         (deltachat--process new)
+         (deltachat--pending (make-hash-table))
+         failed)
+    (unwind-protect
+        (progn
+          (while (process-live-p old) (accept-process-output old 0.05))
+          (puthash 1 (cons #'ignore (lambda (e) (setq failed e))) deltachat--pending)
+          (deltachat--sentinel old "finished\n")
+          (should-not failed)
+          (should (= 1 (hash-table-count deltachat--pending)))
+          ;; the current server ending does fail what waits for it
+          (delete-process new)
+          (deltachat--sentinel new "killed\n")
+          (should failed))
+      (when (process-live-p new) (delete-process new)))))
+
 (ert-deftest deltachat-test-requests-are-one-json-line ()
   (let (sent (deltachat--pending (make-hash-table)))
     (cl-letf (((symbol-function 'process-live-p) #'always)
@@ -551,6 +571,49 @@ Timers are not started; BODY calls `deltachat--flush' itself."
               (should-not (string-match-p "to send" (buffer-string)))
               (goto-char (point-max))
               (should-error (deltachat-return) :type 'user-error))
+          (kill-buffer buf)
+          (delete-file file))))))
+
+(ert-deftest deltachat-test-the-reply-waits-above-the-prompt ()
+  (defvar deltachat-test--msgs)
+  (let ((deltachat-test--msgs (list (deltachat-test--msg 1) (deltachat-test--msg 2 'text "the plan\nin detail")))
+        (file (make-temp-file "notes" nil ".txt" "x")))
+    (deltachat-test--with-server (deltachat-test--answers 'deltachat-test--msgs)
+      (let ((buf (deltachat--chat-buffer 1 10 t)))
+        (unwind-protect
+            (with-current-buffer buf
+              (goto-char (point-max))
+              (insert "agreed")
+              (goto-char (point-min))
+              (search-forward "the plan")
+              (deltachat-reply)
+              ;; above the prompt, not in the title bar, in the author's color
+              (should-not (string-match-p "repl" (deltachat--header-line 200)))
+              (should (string-match-p "message 1\n\\(.*\n\\)+> Alice: the plan \\[Discard\\]\n> agreed\\'"
+                                      (buffer-string)))
+              (goto-char (point-min))
+              (search-forward "> Alice")
+              (should (equal (plist-get (get-text-property (1- (point)) 'face) :foreground) "#aa3300"))
+              ;; a file waits below the reply
+              (deltachat-attach file)
+              (should (string-match-p "> Alice: the plan \\[Discard\\]\nto send: \\[file notes.*\\[Discard\\]\n> agreed\\'"
+                                      (buffer-string)))
+              ;; the reply's [Discard] cancels only the reply
+              (goto-char (point-min))
+              (search-forward "the plan [Discard]")
+              (push-button (1- (point)))
+              (should-not deltachat--quote)
+              (should deltachat--attachment)
+              (should-not (string-match-p "> Alice: the plan \\[" (buffer-string)))
+              ;; sending takes reply and file along and clears both
+              (goto-char (point-min))
+              (search-forward "the plan")
+              (deltachat-reply)
+              (goto-char (point-max))
+              (deltachat-return)
+              (should (eql (alist-get 'quotedMessageId (nth 3 (assoc "send_msg" calls))) 2))
+              (should (string-match-p "\n> \\'" (buffer-string)))
+              (should-not (string-match-p "\\[Discard\\]" (buffer-string))))
           (kill-buffer buf)
           (delete-file file))))))
 

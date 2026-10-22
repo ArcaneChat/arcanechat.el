@@ -250,8 +250,10 @@ Once all continued, call DONE with their values in order."
   (alist-get (intern (number-to-string id)) map))
 
 (defun deltachat--sentinel (proc event)
-  (unless (process-live-p proc)
-    (deltachat--log "deltachat-rpc-server: %s" (string-trim event))
+  (deltachat--log "deltachat-rpc-server: %s" (string-trim event))
+  ;; the end of a server is reported late at times, when a new one already
+  ;; runs and has requests waiting; those are none of the old one's business
+  (when (and (eq proc deltachat--process) (not (process-live-p proc)))
     (let ((failure `((message . ,(format "deltachat-rpc-server exited: %s"
                                          (deltachat--stderr-tail))))))
       ;; on a deliberate quit nobody waits for the requests still open
@@ -553,6 +555,8 @@ On the other device choose \"Add Second Device\" and copy the QR code text."
   "The file to send with the next message, as (FILE . NAME).
 It shows above the prompt.")
 (defvar-local deltachat--quote nil "The message id the next message replies to.")
+(defvar-local deltachat--quote-info nil
+  "What the reply above the prompt shows, as (AUTHOR COLOR TEXT).")
 (defvar-local deltachat--count nil)
 (defvar-local deltachat--description nil "The description of a group or channel.")
 
@@ -733,10 +737,9 @@ CONTACT is the other side of a one-to-one chat, NOW the time to count from."
     (concat (string-trim-right (truncate-string-to-width text (max 0 (1- room)))) "…")))
 
 (defun deltachat--header-notes ()
-  (concat (when (alist-get 'isContactRequest deltachat--info)
-            (propertize "  contact request: C-c C-y accepts" 'face 'warning))
-          (when deltachat--quote
-            (format "  replying to #%d, C-c C-u cancels" deltachat--quote))))
+  (if (alist-get 'isContactRequest deltachat--info)
+      (propertize "  contact request: C-c C-y accepts" 'face 'warning)
+    ""))
 
 (defun deltachat--header-line (&optional width)
   "Return the one line over a chat, cut to fit WIDTH.
@@ -977,6 +980,8 @@ That is the file waiting to be sent, if any, and the prompt."
     (save-excursion
       (delete-region start deltachat--input-marker)
       (goto-char start)
+      (when deltachat--quote
+        (insert (apply #'deltachat--reply-line deltachat--quote-info)))
       (when deltachat--attachment
         (insert (deltachat--attachment-line (car deltachat--attachment) (cdr deltachat--attachment))))
       (insert (propertize deltachat-prompt 'face 'deltachat-prompt 'font-lock-face 'deltachat-prompt
@@ -985,6 +990,34 @@ That is the file waiting to be sent, if any, and the prompt."
       (set-marker deltachat--prompt-marker start)
       (set-marker deltachat--input-marker (point)))
     (set-buffer-modified-p nil)))
+
+(defun deltachat--reply-line (author color text)
+  "Return the line showing the message the next one replies to.
+AUTHOR, COLOR and TEXT describe it; [Discard] after it cancels the reply."
+  (concat (deltachat--tint "> " color 'deltachat-quote)
+          (when author
+            (concat (deltachat--name author color) (deltachat--tint ": " color 'deltachat-quote)))
+          (deltachat--tint (deltachat--first-line text 60) color 'deltachat-quote)
+          " "
+          (make-text-button "[Discard]" nil 'action (lambda (_) (deltachat-cancel-reply)))
+          "\n"))
+
+(defun deltachat--set-quote (id &optional info)
+  "Make the next message a reply to message ID, shown above the prompt.
+nil ID means no reply.  INFO is (AUTHOR COLOR TEXT); without it, the
+message is fetched for them."
+  (setq deltachat--quote id
+        deltachat--quote-info
+        (and id (or info
+                    (let* ((msg (deltachat--fetch deltachat--account id))
+                           (sender (alist-get 'sender msg))
+                           (text (alist-get 'text msg)))
+                      (list (if (eql (alist-get 'fromId msg) 1) "me"
+                              (or (alist-get 'overrideSenderName msg) (alist-get 'displayName sender)))
+                            (alist-get 'color sender)
+                            (if (and text (not (string-empty-p text))) text
+                              (or (alist-get 'fileName msg) "")))))))
+  (deltachat--draw-prompt))
 
 (defun deltachat--image-file-p (file)
   (member (downcase (or (file-name-extension file) "")) '("png" "jpg" "jpeg" "gif" "webp")))
@@ -1291,7 +1324,7 @@ The quote and the waiting file go with it, and the draft is gone."
                            data)
                  data))
          (id (deltachat-call-sync "send_msg" deltachat--account deltachat--chat data)))
-    (setq deltachat--quote nil)
+    (setq deltachat--quote nil deltachat--quote-info nil)
     (deltachat--set-attachment nil)
     (deltachat-call "remove_draft" (list deltachat--account deltachat--chat))
     (deltachat--put-message id (deltachat--fetch deltachat--account id))
@@ -1386,8 +1419,11 @@ Without any of them, the chat has no draft."
 Its quote and file become the reply and the waiting file."
   (when-let* ((draft (deltachat-call-sync "get_draft" deltachat--account deltachat--chat)))
     (let ((quoted (alist-get 'quote draft)))
-      (setq deltachat--quote (and (equal (alist-get 'kind quoted) "WithMessage")
-                                  (alist-get 'messageId quoted))))
+      (when (equal (alist-get 'kind quoted) "WithMessage")
+        (deltachat--set-quote (alist-get 'messageId quoted)
+                              (list (alist-get 'authorDisplayName quoted)
+                                    (alist-get 'authorDisplayColor quoted)
+                                    (or (alist-get 'text quoted) "")))))
     (let ((file (alist-get 'file draft)))
       (deltachat--set-attachment (and file (cons file (or (alist-get 'fileName draft)
                                                           (file-name-nondirectory file))))))
@@ -1400,15 +1436,13 @@ Its quote and file become the reply and the waiting file."
 (defun deltachat-reply ()
   "Make the next message a reply to the message at point."
   (interactive)
-  (setq deltachat--quote (deltachat--msg-at-point))
-  (goto-char (point-max))
-  (force-mode-line-update))
+  (deltachat--set-quote (deltachat--msg-at-point))
+  (goto-char (point-max)))
 
 (defun deltachat-cancel-reply ()
   "Send the next message without quote."
   (interactive)
-  (setq deltachat--quote nil)
-  (force-mode-line-update))
+  (deltachat--set-quote nil))
 
 (defun deltachat-react (reaction)
   "React with REACTION to the message at point; an empty one takes mine back."
