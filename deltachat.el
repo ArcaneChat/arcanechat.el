@@ -382,8 +382,10 @@ Maps (ACCOUNT . CHAT) to message ids, or to t for all of them.")
       (setq deltachat--partial nil deltachat--events nil deltachat--accounts nil)
       (clrhash deltachat--pending)
       (setq deltachat--process
+            ;; the chat list holds the connection, so killing it or Emacs asks first
             (make-process :name "deltachat-rpc-server" :command (list program)
-                          :connection-type 'pipe :coding 'utf-8-unix :noquery t
+                          :buffer (deltachat--list-buffer)
+                          :connection-type 'pipe :coding 'utf-8-unix
                           :stderr stderr :filter #'deltachat--filter
                           :sentinel #'deltachat--sentinel))
       (when-let* ((errproc (get-buffer-process stderr)))
@@ -1255,7 +1257,9 @@ Without IDS, all messages in the buffer count."
 \\{deltachat-list-mode-map}"
   (setq tabulated-list-padding 1)
   (setq-local revert-buffer-function (lambda (&rest _) (deltachat-list-refresh)))
-  (add-hook 'window-buffer-change-functions #'deltachat--list-shown nil t))
+  (add-hook 'window-buffer-change-functions #'deltachat--list-shown nil t)
+  (add-hook 'kill-buffer-hook #'deltachat--list-killed nil t)
+  (setq mode-line-process '(:eval (unless (process-live-p deltachat--process) " stopped"))))
 
 (defun deltachat--chatlist-changed ()
   "Load the chat list again soon."
@@ -1357,13 +1361,24 @@ With SEVERAL profiles, the first column names the profile."
   (setq deltachat--list-stale t)
   (deltachat--refresh-list-async))
 
+(defun deltachat--list-buffer ()
+  "Return the chat list buffer, which holds the connection to the server."
+  (let ((buf (get-buffer-create "*deltachat*")))
+    (with-current-buffer buf
+      (unless (derived-mode-p 'deltachat-list-mode) (deltachat-list-mode)))
+    buf))
+
+(defun deltachat--list-killed ()
+  "Stop the server cleanly when the buffer holding it goes."
+  (when (and (processp deltachat--process) (process-live-p deltachat--process)
+             (eq (process-buffer deltachat--process) (current-buffer)))
+    (deltachat-quit)))
+
 (defun deltachat-list ()
   "Show the chats of all profiles."
   (interactive)
   (deltachat-start)
-  (let ((buf (get-buffer-create "*deltachat*")))
-    (with-current-buffer buf
-      (unless (derived-mode-p 'deltachat-list-mode) (deltachat-list-mode)))
+  (let ((buf (deltachat--list-buffer)))
     (pop-to-buffer-same-window buf)
     (deltachat-list-refresh)
     (unless (deltachat--accounts)

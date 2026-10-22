@@ -53,6 +53,32 @@
          (when (string-prefix-p "*dc: " (buffer-name buf)) (kill-buffer buf)))
        (delete-directory dir t))))
 
+(ert-deftest deltachat-e2e-the-chat-list-holds-the-connection ()
+  (deltachat-e2e--with-dir
+    (deltachat-start)
+    (let ((proc deltachat--process) (list (get-buffer "*deltachat*")) asked answer)
+      (should (eq (process-buffer proc) list))
+      (should (process-query-on-exit-flag proc))
+      (cl-letf (((symbol-function 'yes-or-no-p) (lambda (prompt) (push prompt asked) answer)))
+        ;; killing Emacs asks about it
+        (should-not (save-buffers-kill-emacs))
+        (should (string-match-p "Active processes exist" (car asked)))
+        ;; killing the list asks, and no keeps both
+        (setq asked nil)
+        (should-not (kill-buffer list))
+        (should (string-match-p "running process" (car asked)))
+        (should (buffer-live-p list))
+        (should (process-live-p proc))
+        ;; yes stops the server cleanly, so it releases the accounts directory
+        (setq answer t)
+        (should (kill-buffer list))
+        (should-not (process-live-p proc))
+        (should (eq (process-status proc) 'exit))
+        (should (= (process-exit-status proc) 0)))
+      ;; and it starts again
+      (deltachat-start)
+      (should (process-live-p deltachat--process)))))
+
 (ert-deftest deltachat-e2e-a-locked-directory-says-so ()
   (deltachat-e2e--with-dir
     (let* ((process-environment (cons (concat "DC_ACCOUNTS_PATH=" deltachat-accounts-dir)

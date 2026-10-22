@@ -34,7 +34,10 @@ It is one file and needs no other Emacs packages.
     The default is `~/.emacs.d/deltachat`.
 
 `M-x deltachat` starts the server and shows the chat list.
-Killing Emacs or `M-x deltachat-quit` stops the server cleanly.
+The chat list buffer `*deltachat*` holds the connection, as ERC's server buffer does:
+killing it asks whether to stop the running server, and so does killing Emacs.
+Either, or `M-x deltachat-quit`, stops the server cleanly;
+the chat list then says `stopped` in its mode line, and `M-x deltachat` starts it again.
 
 
 ## A profile for Emacs
