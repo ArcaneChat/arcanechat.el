@@ -738,6 +738,63 @@ Timers are not started; BODY calls `deltachat--flush' itself."
             (should (eq (nth 3 (assoc "get_chatlist_entries" calls)) :null)))
         (kill-buffer buf)))))
 
+(ert-deftest deltachat-test-archived-chats ()
+  (let ((archived '(12)))
+    (deltachat-test--with-server
+        (lambda (method params)
+          (pcase method
+            ("get_all_account_ids" '(1))
+            ("get_account_info" '((kind . "Configured") (displayName . "me")))
+            ("get_chatlist_entries" (if (eql (nth 1 params) 1)
+                                        archived
+                                      (seq-difference '(10 11 12) archived)))
+            ("get_chatlist_items_by_entries"
+             (cl-loop for id across (nth 1 params)
+                      collect (cons (intern (number-to-string id))
+                                    `((kind . "ChatListItem") (id . ,id) (name . ,(format "chat %d" id))
+                                      (freshMessageCounter . 0)))))
+            ("get_basic_chat_info" `((id . ,(nth 1 params)) (archived . ,(and (memql (nth 1 params) archived) t))
+                                     (name . ,(format "chat %d" (nth 1 params)))))
+            ("set_chat_visibility"
+             (setq archived (if (equal (nth 2 params) "Archived")
+                                (cons (nth 1 params) archived)
+                              (delete (nth 1 params) archived)))
+             nil)))
+      (let ((buf (get-buffer-create "*deltachat*")))
+        (unwind-protect
+            (with-current-buffer buf
+              (deltachat-list-mode)
+              (set-window-buffer (selected-window) buf)
+              (deltachat-list-refresh)
+              (should (equal (mapcar #'car tabulated-list-entries) '((1 . 10) (1 . 11))))
+              ;; A shows the archived chats only, and back
+              (should (eq (lookup-key deltachat-list-mode-map "A") #'deltachat-list-toggle-archived))
+              (deltachat-list-toggle-archived)
+              (should (equal (mapcar #'car tabulated-list-entries) '((1 . 12))))
+              (should (string-match-p "archived" mode-name))
+              ;; e on a line unarchives there
+              (goto-char (point-min))
+              (deltachat-list-archive)
+              (should (equal (nthcdr 1 (assoc "set_chat_visibility" calls)) '(1 12 "Normal")))
+              (should-not tabulated-list-entries)
+              (deltachat-list-toggle-archived)
+              (should (equal (mapcar #'car tabulated-list-entries) '((1 . 10) (1 . 11) (1 . 12))))
+              (should-not (string-match-p "archived" mode-name))
+              ;; and archives in the normal list
+              (goto-char (point-min))
+              (deltachat-list-archive)
+              (should (equal (nthcdr 1 (assoc "set_chat_visibility" calls)) '(1 10 "Archived")))
+              (should (equal (mapcar #'car tabulated-list-entries) '((1 . 11) (1 . 12))))
+              ;; core does not combine the archived view with a query, so one replaces the other
+              (deltachat-list-toggle-archived)
+              (deltachat-list-toggle-unread)
+              (should-not deltachat--list-archived)
+              (should (equal (nth 3 (assoc "get_chatlist_entries" calls)) "is:unread"))
+              (should (eq (nth 2 (assoc "get_chatlist_entries" calls)) :null))
+              (deltachat-list-toggle-archived)
+              (should-not deltachat--list-query))
+          (kill-buffer buf))))))
+
 (ert-deftest deltachat-test-events-never-wait-for-the-server ()
   (defvar deltachat-test--msgs)
   (let ((deltachat-test--msgs (list (deltachat-test--msg 1))))

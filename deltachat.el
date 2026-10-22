@@ -1494,6 +1494,8 @@ The file is copied under its real name first, since core keeps it under another.
   (define-key map (kbd "i") #'deltachat-invite-link)
   (define-key map (kbd "u") #'deltachat-list-toggle-unread)
   (define-key map (kbd "l") #'deltachat-list-leave)
+  (define-key map (kbd "A") #'deltachat-list-toggle-archived)
+  (define-key map (kbd "e") #'deltachat-list-archive)
   (define-key map (kbd "/") #'deltachat-list-search)
   (define-key map (kbd "C-c C-SPC") #'deltachat-next-unread))
 
@@ -1524,14 +1526,35 @@ The file is copied under its real name first, since core keeps it under another.
   (interactive (list (read-string "Search chats (empty shows all): ")))
   (deltachat--set-list-query (unless (string-empty-p (string-trim query)) (string-trim query))))
 
-(defun deltachat--set-list-query (query)
+(defvar-local deltachat--list-archived nil
+  "Whether the chat list shows the archived chats instead of the others.")
+
+;; core ignores the archived flag when there is a query, so the archived
+;; view and a query replace each other instead of adding up
+(defun deltachat--set-list-query (query &optional archived)
   (with-current-buffer (get-buffer-create "*deltachat*")
-    (setq deltachat--list-query query)
-    (setq mode-name (pcase query
-                      ('nil "Delta Chat")
-                      ("is:unread" "Delta Chat[unread]")
-                      (_ (format "Delta Chat[%s]" query))))
+    (setq deltachat--list-query query
+          deltachat--list-archived (and archived (not query)))
+    (setq mode-name (cond (deltachat--list-archived "Delta Chat[archived]")
+                          ((null query) "Delta Chat")
+                          ((equal query "is:unread") "Delta Chat[unread]")
+                          (t (format "Delta Chat[%s]" query))))
     (force-mode-line-update)
+    (deltachat-list-refresh)))
+
+(defun deltachat-list-toggle-archived ()
+  "Show only the archived chats, or the other chats again."
+  (interactive)
+  (deltachat--set-list-query nil (not deltachat--list-archived)))
+
+(defun deltachat-list-archive ()
+  "Archive the chat on this line, or unarchive it if it is archived."
+  (interactive)
+  (pcase-let* ((`(,account . ,chat) (or (tabulated-list-get-id) (user-error "No chat here")))
+               (info (deltachat-call-sync "get_basic_chat_info" account chat))
+               (archived (alist-get 'archived info)))
+    (deltachat-call-sync "set_chat_visibility" account chat (if archived "Normal" "Archived"))
+    (message "%s %s" (if archived "Unarchived" "Archived") (alist-get 'name info))
     (deltachat-list-refresh)))
 
 (defun deltachat--refresh-list-async ()
@@ -1539,14 +1562,16 @@ The file is copied under its real name first, since core keeps it under another.
   (let ((buf (get-buffer "*deltachat*")))
     (setq deltachat--list-stale (and buf (not (deltachat--visible-p buf))))
     (when (and buf (not deltachat--list-stale))
-      (let ((query (or (buffer-local-value 'deltachat--list-query buf) :null)))
+      (let ((query (or (buffer-local-value 'deltachat--list-query buf) :null))
+            ;; DC_GCL_ARCHIVED_ONLY
+            (flags (if (buffer-local-value 'deltachat--list-archived buf) 1 :null)))
       (deltachat--with-accounts
        (lambda (accounts)
          (deltachat--gather
           (mapcar (lambda (account)
                     (lambda (k)
                       (deltachat--call-k
-                       "get_chatlist_entries" (list (car account) :null query :null)
+                       "get_chatlist_entries" (list (car account) flags query :null)
                        (lambda (ids)
                          (if (null ids)
                              (funcall k (list account nil nil))

@@ -74,6 +74,8 @@ In the chat list:
 | g         | refresh                                |
 | u         | only chats with unread messages, again for all |
 | l         | leave the group on the line, or delete the chat |
+| e         | archive the chat on the line, or unarchive it    |
+| A         | only the archived chats, again for the others    |
 | /         | only chats matching a search, empty for all    |
 | a         | accept the contact request on the line |
 | j         | open an invite link                    |
