@@ -418,7 +418,7 @@ Timers are not started; BODY calls `deltachat--flush' itself."
         (unwind-protect
             (with-current-buffer buf
               (let ((line (deltachat--header-line 50)))
-                (should (string-prefix-p "Trip  3 members · Plans for the summer trip" line))
+                (should (string-prefix-p "Trip  3 members | Plans for the summer trip" line))
                 (should (string-suffix-p "…" line))
                 (should-not (string-match-p "\n" line))
                 (should (<= (string-width line) 50)))
@@ -428,7 +428,7 @@ Timers are not started; BODY calls `deltachat--flush' itself."
               (setq description "New plans")
               (deltachat-test--event "ChatModified" 'chatId 10)
               (deltachat--flush)
-              (should (equal (deltachat--header-line 50) "Trip  3 members · New plans")))
+              (should (equal (deltachat--header-line 50) "Trip  3 members | New plans")))
           (kill-buffer buf))))))
 
 (ert-deftest deltachat-test-one-to-one-header-says-when-seen ()
@@ -479,6 +479,22 @@ Timers are not started; BODY calls `deltachat--flush' itself."
       (should (equal (ago 40) "Seen 1 month ago"))
       (should (equal (ago 100) "Seen 3 months ago"))
       (should (equal (ago 400) "Seen a long time ago")))))
+
+(ert-deftest deltachat-test-drawn-header-description-under-the-name ()
+  (let (drawn)
+    (with-temp-buffer
+      (setq deltachat--info '((name . "Trip") (chatType . "Group") (color . "#2e7d32"))
+            deltachat--subtitle "3 members" deltachat--description "Where we go\nand when")
+      (cl-letf (((symbol-function 'svg-image) (lambda (svg &rest _) (setq drawn svg) 'image))
+                ((symbol-function 'frame-char-height) (lambda (&rest _) 16))
+                ((symbol-function 'frame-char-width) (lambda (&rest _) 8))
+                ((symbol-function 'window-body-width) (lambda (&rest _) 600)))
+        (deltachat--header-image)
+        (let* ((texts (dom-by-tag drawn 'text))
+               ;; the name alone on the first line, the rest on the second
+               (lines (mapcar (lambda (node) (cons (dom-attr node 'y) (string-trim (dom-text node)))) texts)))
+          (should (equal (cdr (assoc 12 lines)) "Trip"))
+          (should (equal (cdr (assoc 28 lines)) "3 members | Where we go and when")))))))
 
 (ert-deftest deltachat-test-letter-avatar-without-an-image ()
   (let (drawn)

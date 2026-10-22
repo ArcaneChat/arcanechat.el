@@ -170,7 +170,7 @@
                                (lambda () (string-match-p "Where we go and who brings what"
                                                           (deltachat--header-line 100))))
           (let ((line (substring-no-properties (deltachat--header-line 40))))
-            (should (string-match-p "\\`Summer trip  2 members · Where we go.*…\\'" line))
+            (should (string-match-p "\\`Summer trip  2 members | Where we go.*…\\'" line))
             (should (<= (string-width line) 40)))
           ;; core orders group changes by their timestamps, which are in seconds
           ;; and run ahead for messages sent in a row, so a change right after
@@ -178,7 +178,7 @@
           (sleep-for 3)
           (deltachat-call-sync "set_chat_description" alice group "Changed plans")
           (deltachat-e2e--wait "the new description at Bob"
-                               (lambda () (string-match-p "Summer trip  2 members · Changed plans"
+                               (lambda () (string-match-p "Summer trip  2 members | Changed plans"
                                                           (deltachat--header-line 100)))))))))
 
 (ert-deftest deltachat-e2e-draft-with-a-file-survives-closing-the-chat ()

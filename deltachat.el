@@ -769,7 +769,7 @@ or channel.  WIDTH is the window's width by default."
          (rest (string-join (seq-remove #'string-empty-p
                                         (delq nil (list deltachat--subtitle
                                                         (deltachat--one-line deltachat--description))))
-                            " · ")))
+                            " | ")))
     (if (or (string-empty-p rest) (< room 2))
         head
       (concat head "  " (propertize (deltachat--fit rest room) 'face 'shadow)))))
@@ -872,7 +872,7 @@ ARGS are the keys of `deltachat--draw-avatar'."
 
 (defun deltachat--header-image ()
   "Return the header drawn two lines high.
-It shows the avatar, the name with the description, and the subtitle under them."
+It shows the avatar, the name, and under it the subtitle and description."
   (require 'svg)
   (let* ((line (frame-char-height))
          (char (frame-char-width))
@@ -886,13 +886,12 @@ It shows the avatar, the name with the description, and the subtitle under them.
          (side (- height 4))
          (left (if (or avatar letter) (+ height 6) 4))
          (room (max 4 (/ (- width left 4) char)))
-         (description (deltachat--one-line deltachat--description))
-         (title-room room)
-         (title (deltachat--fit name title-room))
-         (after (and description (not (string-empty-p description))
-                     (> (- title-room (string-width title) 2) 1)
-                     (deltachat--fit description (- title-room (string-width title) 2))))
-         (subtitle (and deltachat--subtitle (deltachat--fit deltachat--subtitle room)))
+         (title (deltachat--fit name room))
+         ;; "3 members | the description", cut to the line
+         (subtitle (let ((parts (seq-remove #'string-empty-p
+                                            (delq nil (list deltachat--subtitle
+                                                            (deltachat--one-line deltachat--description))))))
+                     (and parts (deltachat--fit (string-join parts " | ") room))))
          (fg (deltachat--color 'header-line :foreground))
          (bg (deltachat--color 'header-line :background))
          (gray (deltachat--color 'shadow :foreground))
@@ -903,7 +902,7 @@ It shows the avatar, the name with the description, and the subtitle under them.
                              (ignore-errors (aref (funcall #'font-info (face-font 'default)) 2)))
                         (round (* 0.8 line)))
                     (floor char 0.6)))
-         (key (list width height avatar color letter title after subtitle fg bg gray family)))
+         (key (list width height avatar color letter title subtitle fg bg gray family)))
     (if (equal key (car deltachat--header-cache))
         (cdr deltachat--header-cache)
       (let ((svg (svg-create width height)))
@@ -922,7 +921,6 @@ It shows the avatar, the name with the description, and the subtitle under them.
                                      (deltachat--svg-text text))))))
           (let ((y1 (round (* 0.78 line))) (y2 (+ line (round (* 0.78 line)))))
             (put title 0 y1 fg t)
-            (put after (+ (string-width title) 2) y1 gray)
             (put subtitle 0 y2 gray)))
         (let ((image (svg-image svg :ascent 'center :scale 1)))
           (setq deltachat--header-cache (cons key (propertize " " 'display image)))

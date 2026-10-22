@@ -117,10 +117,11 @@ In a chat:
 | C-c C-n    | the members of this group or channel; RET opens a chat with one, d removes one, a adds |
 | C-c C-SPC  | go to the chat with new messages                      |
 
-The line over a chat shows its name and, for groups and channels, the description,
-cut with `…` to fit the window. Under the name it says what ArcaneChat says there:
+The line over a chat shows its name, and under it what ArcaneChat says there:
 "N members" for a group, "Channel" or "N subscribers" for a channel,
-and for a one-to-one chat when the contact was seen, or "bot", or the address.
+and for a one-to-one chat when the contact was seen, or "bot", or the address;
+for groups and channels the description follows, as in "3 members | the description",
+cut with `…` to fit the window.
 In a graphical Emacs with SVG support it is drawn two lines high,
 with the chat's image in front as a square, or for a chat without one,
 its first letter in white on the chat's color; in a terminal it is one line.
