@@ -332,6 +332,29 @@
           (should (member "Dave" (mapcar (lambda (c) (alist-get 'displayName c))
                                          (deltachat-call-sync "get_blocked_contacts" bob)))))))))
 
+(ert-deftest deltachat-e2e-remove-a-member-from-the-member-list ()
+  (deltachat-e2e--with-dir
+    (deltachat-start)
+    (pcase-let* ((`(,alice ,bob ,alice-chat ,_) (deltachat-e2e--pair))
+                 (group (deltachat-call-sync "create_group_chat" alice "Choir" :false)))
+      (deltachat-call-sync "add_contact_to_chat" alice group
+                           (car (deltachat-call-sync "get_chat_contacts" alice alice-chat)))
+      (deltachat-call-sync "misc_send_text_message" alice group "rehearsal at 7")
+      (let ((bob-group (deltachat-e2e--wait "the group at Bob"
+                                            (lambda () (deltachat-e2e--chat-named bob "Choir")))))
+        (cl-letf (((symbol-function 'y-or-n-p) #'always))
+          (with-current-buffer (with-current-buffer (deltachat-open-chat alice group) (deltachat-members))
+            (should (deltachat-e2e--has (current-buffer) "^ *Me "))
+            (should (deltachat-e2e--has (current-buffer) "^ *Bob +Seen"))
+            (goto-char (point-min))
+            (re-search-forward "^ *Bob ")
+            (deltachat-members-remove)
+            (should-not (deltachat-e2e--has (current-buffer) "^ *Bob "))
+            (kill-buffer)))
+        (deltachat-e2e--wait "Bob out of the group, at Bob"
+                             (lambda () (not (alist-get 'selfInGroup
+                                                        (deltachat-call-sync "get_full_chat_by_id" bob bob-group)))))))))
+
 (ert-deftest deltachat-e2e-two-profiles-chat ()
   (deltachat-e2e--with-dir
     (deltachat-start)

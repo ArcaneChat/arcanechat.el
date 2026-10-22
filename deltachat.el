@@ -601,6 +601,7 @@ It shows above the prompt.")
   (define-key map (kbd "C-c C-y") #'deltachat-accept)
   (define-key map (kbd "C-c C-l") #'deltachat-list)
   (define-key map (kbd "C-c C-q") #'deltachat-leave-chat)
+  (define-key map (kbd "C-c C-n") #'deltachat-members)
   (define-key map (kbd "C-c C-SPC") #'deltachat-next-unread))
 
 (define-derived-mode deltachat-chat-mode text-mode "DC"
@@ -1918,6 +1919,78 @@ Those are the blocked ones or the others, matching the search."
   (interactive)
   (pcase-let ((`(,account . ,contact) (or (tabulated-list-get-id) (user-error "No contact here"))))
     (deltachat-open-chat account (deltachat-call-sync "create_chat_by_contact_id" account contact))))
+
+;;;; The member list of a group or channel
+
+(defvar deltachat-members-mode-map (make-sparse-keymap) "Keymap of `deltachat-members-mode'.")
+
+(let ((map deltachat-members-mode-map))
+  (set-keymap-parent map tabulated-list-mode-map)
+  (define-key map (kbd "RET") #'deltachat-members-open)
+  (define-key map (kbd "d") #'deltachat-members-remove)
+  (define-key map (kbd "g") #'deltachat-members-refresh))
+
+(define-derived-mode deltachat-members-mode tabulated-list-mode "Delta Chat members"
+  "The members of a group or channel; RET opens the chat with one, d removes one.
+\\{deltachat-members-mode-map}"
+  (setq tabulated-list-padding 1)
+  (setq-local revert-buffer-function (lambda (&rest _) (deltachat-members-refresh))))
+
+(defun deltachat-members ()
+  "Show the members of this group or channel."
+  (interactive)
+  (unless (member (alist-get 'chatType deltachat--info) '("Group" "OutBroadcast"))
+    (user-error "Only groups and your own channels have a member list"))
+  (let ((account deltachat--account) (chat deltachat--chat)
+        (buf (get-buffer-create (format "*dc members: %s*" (alist-get 'name deltachat--info)))))
+    (with-current-buffer buf
+      (deltachat-members-mode)
+      (setq deltachat--account account deltachat--chat chat)
+      (deltachat-members-refresh))
+    (pop-to-buffer buf)
+    buf))
+
+(defun deltachat-members-refresh ()
+  "Load the member list again."
+  (interactive)
+  (let* ((full (deltachat-call-sync "get_full_chat_by_id" deltachat--account deltachat--chat))
+         (ids (alist-get 'contactIds full))
+         (contacts (and ids (deltachat-call-sync "get_contacts_by_ids" deltachat--account (vconcat ids)))))
+    (setq tabulated-list-format [("Member" 30 nil) ("Seen" 0 nil)])
+    (setq tabulated-list-entries
+          (mapcar (lambda (id)
+                    (let* ((contact (deltachat--lookup contacts id))
+                           (name (or (alist-get 'displayName contact) "?"))
+                           (color (alist-get 'color contact)))
+                      (list id (vector (if color (propertize name 'face `(:foreground ,color :weight bold)) name)
+                                       (propertize (or (deltachat--subtitle '((chatType . "Single") (canSend . t))
+                                                                            contact)
+                                                       "")
+                                                   'face 'shadow)))))
+                  ids))
+    (tabulated-list-init-header)
+    (deltachat--print-keeping-place)))
+
+(defun deltachat-members-open ()
+  "Open the chat with the member on this line."
+  (interactive)
+  (let ((contact (or (tabulated-list-get-id) (user-error "No member here"))))
+    (when (eql contact 1) (user-error "That is you"))
+    (deltachat-open-chat deltachat--account
+                         (deltachat-call-sync "create_chat_by_contact_id" deltachat--account contact))))
+
+(defun deltachat-members-remove ()
+  "Remove the member on this line from the group or channel, after asking."
+  (interactive)
+  (let* ((contact (or (tabulated-list-get-id) (user-error "No member here")))
+         (name (substring-no-properties (aref (tabulated-list-get-entry) 0))))
+    (when (eql contact 1) (user-error "That is you; C-c C-q in the chat leaves it"))
+    (when (y-or-n-p (format "Remove %s from this chat? " name))
+      (condition-case err
+          (deltachat-call-sync "remove_contact_from_chat" deltachat--account deltachat--chat contact)
+        (error (user-error "%s" (error-message-string err))))
+      (message "Removed %s" name)
+      (deltachat-members-refresh))))
 
 ;;;###autoload
 (defun deltachat ()

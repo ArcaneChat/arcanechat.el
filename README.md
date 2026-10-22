@@ -114,6 +114,7 @@ In a chat:
 | C-c C-y    | accept the contact request                            |
 | C-c C-l    | the chat list                                         |
 | C-c C-q    | leave this group, or delete this chat                 |
+| C-c C-n    | the members of this group or channel; RET opens a chat with one, d removes one |
 | C-c C-SPC  | go to the chat with new messages                      |
 
 The line over a chat shows its name and, for groups and channels, the description,

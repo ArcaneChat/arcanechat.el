@@ -658,6 +658,59 @@ Timers are not started; BODY calls `deltachat--flush' itself."
     (should-not (member "delete_chat" calls))
     (should after)))
 
+(ert-deftest deltachat-test-member-list ()
+  (let ((members '(1 11 12)) (type "Group") (answer t) opened)
+    (deltachat-test--with-server
+        (lambda (method params)
+          (pcase method
+            ("get_full_chat_by_id" `((name . "Trip") (id . 10) (chatType . ,type) (selfInGroup . t)
+                                     (contactIds . ,members)))
+            ("get_message_ids" nil)
+            ("get_contacts_by_ids"
+             (cl-loop for id across (nth 1 params)
+                      collect (cons (intern (number-to-string id))
+                                    (pcase id
+                                      (1 '((id . 1) (displayName . "Me") (color . "#123456")))
+                                      (11 `((id . 11) (displayName . "Alice") (color . "#aa3300") (isKeyContact . t)
+                                            (freshness . "Normal") (lastSeen . ,(truncate (float-time)))))
+                                      (12 '((id . 12) (displayName . "Robo") (color . "#0033aa") (isKeyContact . t)
+                                            (isBot . t)))))))
+            ("remove_contact_from_chat" (setq members (delete (nth 2 params) members)) nil)
+            ("create_chat_by_contact_id" 44)))
+      (cl-letf (((symbol-function 'y-or-n-p) (lambda (_) answer))
+                ((symbol-function 'deltachat-open-chat) (lambda (a c) (setq opened (list a c)))))
+        (let ((chat (deltachat--chat-buffer 1 10 t)))
+          (unwind-protect
+              (progn
+                (should (eq (lookup-key deltachat-chat-mode-map (kbd "C-c C-n")) #'deltachat-members))
+                (let ((buf (with-current-buffer chat (deltachat-members))))
+                  (with-current-buffer buf
+                    (should (equal (buffer-name) "*dc members: Trip*"))
+                    (should (equal (mapcar #'car tabulated-list-entries) '(1 11 12)))
+                    (should (string-match-p "Me" (buffer-string)))
+                    (should (string-match-p "Alice +Seen today" (buffer-string)))
+                    (should (string-match-p "Robo +bot" (buffer-string)))
+                    ;; RET opens the chat with the member
+                    (goto-char (point-min))
+                    (search-forward "Alice")
+                    (deltachat-members-open)
+                    (should (equal opened '(1 44)))
+                    ;; d removes, after asking, and the list follows
+                    (goto-char (point-min))
+                    (search-forward "Robo")
+                    (deltachat-members-remove)
+                    (should (equal (nthcdr 1 (assoc "remove_contact_from_chat" calls)) '(1 10 12)))
+                    (should (equal (mapcar #'car tabulated-list-entries) '(1 11)))
+                    ;; not myself: that is leaving
+                    (goto-char (point-min))
+                    (should-error (deltachat-members-remove) :type 'user-error)
+                    (kill-buffer)))
+                ;; a one-to-one chat has no member list
+                (setq type "Single")
+                (with-current-buffer chat (deltachat--load-info)
+                  (should-error (deltachat-members) :type 'user-error)))
+            (let ((deltachat--process nil)) (kill-buffer chat))))))))
+
 (ert-deftest deltachat-test-drafts-are-kept-in-core ()
   (defvar deltachat-test--msgs)
   (let* ((deltachat-test--msgs (list (deltachat-test--msg 1)))
