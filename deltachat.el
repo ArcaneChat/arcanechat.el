@@ -81,7 +81,7 @@ MESSAGE is the alist core returns for `get_message'.")
   "Face of the time in front of a message.")
 
 (defface deltachat-self '((t :inherit font-lock-keyword-face :weight bold))
-  "Face of my own name.")
+  "Face of a name that core sent no color for.")
 
 (defface deltachat-info '((t :inherit shadow :slant italic))
   "Face of info messages, like a member joining.")
@@ -643,7 +643,7 @@ The input stays as it is."
         (when (equal (alist-get 'kind msg) "message")
           (insert (deltachat--format-message msg)))))
     (setq deltachat--prompt-marker (point-marker))
-    (insert (propertize deltachat-prompt 'face 'deltachat-prompt 'read-only t
+    (insert (propertize deltachat-prompt 'face 'deltachat-prompt 'font-lock-face 'deltachat-prompt 'read-only t
                         'front-sticky '(read-only) 'rear-nonsticky t 'field 'prompt))
     (set-marker-insertion-type deltachat--prompt-marker t)
     (setq deltachat--input-marker (point-marker))
@@ -697,6 +697,23 @@ The input stays as it is."
                                                :max-height deltachat-image-max-width))))
               (concat "\n" (propertize " " 'display image)))))))))
 
+(defun deltachat--name (name color)
+  "Return NAME in the contact COLOR that core chose, like other clients show it.
+Without COLOR, NAME gets the face `deltachat-self'."
+  (propertize name 'face (if color `(:foreground ,color :weight bold) 'deltachat-self)))
+
+(defun deltachat--lock-faces (string)
+  "Copy the faces in STRING to `font-lock-face' and return STRING.
+Font lock removes plain faces when it is on, for example because a
+`text-mode-hook' adds keywords, but leaves `font-lock-face' alone."
+  (let ((pos 0) next)
+    (while (< pos (length string))
+      (setq next (next-single-property-change pos 'face string (length string)))
+      (when-let* ((face (get-text-property pos 'face string)))
+        (put-text-property pos next 'font-lock-face face string))
+      (setq pos next))
+    string))
+
 (defun deltachat--format-message (msg)
   "Return the text showing MSG, ending in a newline, with its id as property."
   (let* ((id (alist-get 'id msg))
@@ -717,15 +734,16 @@ The input stays as it is."
               (concat head (propertize (concat "-- " text) 'face 'deltachat-info))
             (concat
              head
-             (propertize name 'face (if (or self (not color)) 'deltachat-self
-                                      `(:foreground ,color :weight bold)))
+             (deltachat--name name color)
              ": "
              (when quoted
-               (propertize (format "\n  > %s%s\n  "
-                                   (if-let* ((author (alist-get 'authorDisplayName quoted)))
-                                       (concat author ": ") "")
-                                   (deltachat--first-line (alist-get 'text quoted) 60))
-                           'face 'deltachat-quote))
+               (concat
+                (propertize "\n  > " 'face 'deltachat-quote)
+                (when-let* ((author (alist-get 'authorDisplayName quoted)))
+                  (concat (deltachat--name author (alist-get 'authorDisplayColor quoted))
+                          (propertize ": " 'face 'deltachat-quote)))
+                (propertize (concat (deltachat--first-line (alist-get 'text quoted) 60) "\n  ")
+                            'face 'deltachat-quote)))
              (replace-regexp-in-string "\n" "\n  " body)
              (when (alist-get 'isEdited msg) (propertize " (edited)" 'face 'deltachat-time))
              (when reactions
@@ -736,7 +754,7 @@ The input stays as it is."
              (deltachat--state-mark msg)
              (when-let* ((err (and self (eql (alist-get 'state msg) 24) (alist-get 'error msg))))
                (propertize (concat "\n  not sent: " err) 'face 'deltachat-failed))))))
-    (setq out (concat out "\n"))
+    (setq out (deltachat--lock-faces (concat out "\n")))
     (add-text-properties 0 (length out)
                          `(deltachat-msg ,id deltachat-out ,self deltachat-file ,(alist-get 'file msg)
                                          read-only t front-sticky (read-only))

@@ -121,6 +121,45 @@ Timers are not started; BODY calls `deltachat--flush' itself."
     (should (eql (get-text-property 0 'deltachat-msg text) 5))
     (should (get-text-property 0 'read-only text))))
 
+(defun deltachat-test--color-at (string regexp)
+  "Return the foreground color of the text matching REGEXP in STRING."
+  (let* ((pos (string-match regexp string))
+         (face (or (get-text-property pos 'face string) (get-text-property pos 'font-lock-face string))))
+    (plist-get (if (keywordp (car-safe face)) face (car-safe face)) :foreground)))
+
+(ert-deftest deltachat-test-names-in-the-contact-color ()
+  (let ((text (deltachat--format-message
+               (deltachat-test--msg 5 'quote '((kind . "WithMessage") (authorDisplayName . "Bob")
+                                               (authorDisplayColor . "#0a6b3c") (text . "earlier"))))))
+    (should (equal (deltachat-test--color-at text "Alice") "#aa3300"))
+    (should (equal (deltachat-test--color-at text "Bob") "#0a6b3c"))))
+
+(ert-deftest deltachat-test-me-in-my-contact-color ()
+  (let ((text (deltachat--format-message
+               (deltachat-test--msg 6 'fromId 1 'state 26
+                                    'sender '((displayName . "Me") (color . "#005ae0"))))))
+    (should (string-match-p "me: " text))
+    (should (equal (deltachat-test--color-at text "me") "#005ae0")))
+  ;; without a color from core, my face still marks me
+  (let ((text (deltachat--format-message (deltachat-test--msg 7 'fromId 1 'sender nil))))
+    (should (eq (get-text-property (string-match "me" text) 'face text) 'deltachat-self))))
+
+(ert-deftest deltachat-test-colors-survive-font-lock ()
+  (with-current-buffer (get-buffer-create "deltachat-test-font-lock")
+    (insert (deltachat--format-message (deltachat-test--msg 5)))
+    ;; a text-mode-hook adding keywords turns font-lock on, which strips plain faces;
+    ;; in batch Emacs font-lock-mode stays off unless told otherwise
+    (setq-local font-lock-defaults '((("message" . 'bold))))
+    (let ((noninteractive nil)) (font-lock-mode 1))
+    (should font-lock-mode)
+    (font-lock-ensure)
+    (goto-char (point-min))
+    (search-forward "Alice")
+    (let ((face (get-char-property (match-beginning 0) 'face)))
+      (should (equal (plist-get (if (keywordp (car-safe face)) face (car-safe face)) :foreground)
+                     "#aa3300")))
+    (kill-buffer)))
+
 (ert-deftest deltachat-test-format-outgoing-states ()
   (cl-flet ((mark (state) (deltachat--state-mark (deltachat-test--msg 1 'fromId 1 'state state))))
     (should (equal (mark 20) " …"))
