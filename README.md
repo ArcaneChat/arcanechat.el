@@ -114,7 +114,7 @@ In a chat:
 | C-c C-y    | accept the contact request                            |
 | C-c C-l    | the chat list                                         |
 | C-c C-q    | leave this group, or delete this chat                 |
-| C-c C-n    | the members of this group or channel; RET opens a chat with one, d removes one |
+| C-c C-n    | the members of this group or channel; RET opens a chat with one, d removes one, a adds |
 | C-c C-SPC  | go to the chat with new messages                      |
 
 The line over a chat shows its name and, for groups and channels, the description,
@@ -130,6 +130,9 @@ its name, and a `[Start Chat]` button that adds the contact and opens the chat.
 
 Leaving asks with one key: `l` leave, `d` leave & delete, `c` cancel;
 a chat that cannot be left, like a one-to-one chat, offers only delete and cancel.
+
+In the member list, `a` opens the contacts not in the chat yet:
+`m` marks one, `u` unmarks it, and RET adds the marked ones, or the one at point.
 
 A contact request shows above the prompt as `Contact Request [Accept] [Block]`,
 or `[Delete]` for a group; `C-c C-y` accepts too.

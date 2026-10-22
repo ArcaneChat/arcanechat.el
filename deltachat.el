@@ -1832,17 +1832,9 @@ With SEVERAL profiles, the first column names the profile."
   (let (entries)
     (dolist (account (deltachat--accounts))
       (dolist (contact (deltachat--contacts-of (car account)))
-        (let ((name (alist-get 'displayName contact))
-              (color (alist-get 'color contact)))
-          (push (list (cons (car account) (alist-get 'id contact))
-                      (vconcat
-                       (when several (list (cdr account)))
-                       (list (if color (propertize name 'face `(:foreground ,color :weight bold)) name)
-                             (propertize (or (deltachat--subtitle '((chatType . "Single") (canSend . t))
-                                                                  contact)
-                                             "")
-                                         'face 'shadow))))
-                entries))))
+        (push (list (cons (car account) (alist-get 'id contact))
+                    (vconcat (when several (list (cdr account))) (deltachat--contact-row contact)))
+              entries)))
     (nreverse entries)))
 
 (defun deltachat--contacts-of (account)
@@ -1928,6 +1920,7 @@ Those are the blocked ones or the others, matching the search."
   (set-keymap-parent map tabulated-list-mode-map)
   (define-key map (kbd "RET") #'deltachat-members-open)
   (define-key map (kbd "d") #'deltachat-members-remove)
+  (define-key map (kbd "a") #'deltachat-members-add)
   (define-key map (kbd "g") #'deltachat-members-refresh))
 
 (define-derived-mode deltachat-members-mode tabulated-list-mode "Delta Chat members"
@@ -1958,16 +1951,7 @@ Those are the blocked ones or the others, matching the search."
          (contacts (and ids (deltachat-call-sync "get_contacts_by_ids" deltachat--account (vconcat ids)))))
     (setq tabulated-list-format [("Member" 30 nil) ("Seen" 0 nil)])
     (setq tabulated-list-entries
-          (mapcar (lambda (id)
-                    (let* ((contact (deltachat--lookup contacts id))
-                           (name (or (alist-get 'displayName contact) "?"))
-                           (color (alist-get 'color contact)))
-                      (list id (vector (if color (propertize name 'face `(:foreground ,color :weight bold)) name)
-                                       (propertize (or (deltachat--subtitle '((chatType . "Single") (canSend . t))
-                                                                            contact)
-                                                       "")
-                                                   'face 'shadow)))))
-                  ids))
+          (mapcar (lambda (id) (list id (deltachat--contact-row (deltachat--lookup contacts id)))) ids))
     (tabulated-list-init-header)
     (deltachat--print-keeping-place)))
 
@@ -1991,6 +1975,90 @@ Those are the blocked ones or the others, matching the search."
         (error (user-error "%s" (error-message-string err))))
       (message "Removed %s" name)
       (deltachat-members-refresh))))
+
+(defun deltachat--contact-row (contact)
+  "Return the name and status columns showing CONTACT."
+  (let ((name (or (alist-get 'displayName contact) "?"))
+        (color (alist-get 'color contact)))
+    (vector (if color (propertize name 'face `(:foreground ,color :weight bold)) name)
+            (propertize (or (deltachat--subtitle '((chatType . "Single") (canSend . t)) contact) "")
+                        'face 'shadow))))
+
+;;;; Picking contacts to add
+
+(defvar deltachat-picker-mode-map (make-sparse-keymap) "Keymap of `deltachat-picker-mode'.")
+
+(let ((map deltachat-picker-mode-map))
+  (set-keymap-parent map tabulated-list-mode-map)
+  (define-key map (kbd "m") #'deltachat-picker-mark)
+  (define-key map (kbd "u") #'deltachat-picker-unmark)
+  (define-key map (kbd "RET") #'deltachat-picker-add)
+  (define-key map (kbd "x") #'deltachat-picker-add))
+
+(define-derived-mode deltachat-picker-mode tabulated-list-mode "Delta Chat add"
+  "Contacts to add to a chat.
+m marks, u unmarks, RET adds the marked ones or the one at point.
+\\{deltachat-picker-mode-map}"
+  (setq tabulated-list-padding 2))
+
+(defvar-local deltachat--picker-marked nil "The contact ids marked in the picker.")
+(defvar-local deltachat--picker-members nil "The member list buffer the picker adds to.")
+
+(defun deltachat-members-add ()
+  "Pick contacts to add to this group or channel, several at once with m."
+  (interactive)
+  (let* ((account deltachat--account) (chat deltachat--chat) (members-buf (current-buffer))
+         (members (mapcar #'car tabulated-list-entries))
+         (candidates (seq-remove (lambda (c) (memql (alist-get 'id c) members))
+                                 (deltachat-call-sync "get_contacts" account 0 :null)))
+         (name (alist-get 'name (deltachat-call-sync "get_full_chat_by_id" account chat))))
+    (unless candidates (user-error "All your contacts are in this chat already"))
+    (let ((buf (get-buffer-create (format "*dc add to: %s*" name))))
+      (with-current-buffer buf
+        (deltachat-picker-mode)
+        (setq deltachat--account account deltachat--chat chat deltachat--picker-members members-buf)
+        (setq tabulated-list-format [("Contact" 30 nil) ("Seen" 0 nil)])
+        (setq tabulated-list-entries
+              (mapcar (lambda (c) (list (alist-get 'id c) (deltachat--contact-row c))) candidates))
+        (tabulated-list-init-header)
+        (tabulated-list-print))
+      (pop-to-buffer buf)
+      (message "m marks, u unmarks, RET adds")
+      buf)))
+
+(defun deltachat-picker-mark ()
+  "Mark the contact on this line to be added, and go to the next."
+  (interactive)
+  (when-let* ((id (tabulated-list-get-id)))
+    (cl-pushnew id deltachat--picker-marked)
+    (tabulated-list-put-tag "*" t)))
+
+(defun deltachat-picker-unmark ()
+  "Unmark the contact on this line, and go to the next."
+  (interactive)
+  (when-let* ((id (tabulated-list-get-id)))
+    (setq deltachat--picker-marked (delete id deltachat--picker-marked))
+    (tabulated-list-put-tag " " t)))
+
+(defun deltachat-picker-add ()
+  "Add the marked contacts to the chat, or the one at point when none is marked."
+  (interactive)
+  (let* ((ids (or (reverse deltachat--picker-marked)
+                  (list (or (tabulated-list-get-id) (user-error "No contact here")))))
+         (names (mapcar (lambda (id) (substring-no-properties (aref (cadr (assq id tabulated-list-entries)) 0)))
+                        ids))
+         (account deltachat--account) (chat deltachat--chat) (members deltachat--picker-members)
+         failed)
+    (dolist (id ids)
+      (condition-case err
+          (deltachat-call-sync "add_contact_to_chat" account chat id)
+        (error (push (error-message-string err) failed))))
+    (quit-window t)
+    (when (buffer-live-p members)
+      (with-current-buffer members (deltachat-members-refresh)))
+    (if failed
+        (message "Not all added: %s" (string-join failed "; "))
+      (message "Added %s" (string-join names ", ")))))
 
 ;;;###autoload
 (defun deltachat ()

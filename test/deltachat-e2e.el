@@ -355,6 +355,24 @@
                              (lambda () (not (alist-get 'selfInGroup
                                                         (deltachat-call-sync "get_full_chat_by_id" bob bob-group)))))))))
 
+(ert-deftest deltachat-e2e-add-members-with-the-picker ()
+  (deltachat-e2e--with-dir
+    (deltachat-start)
+    (pcase-let* ((`(,alice ,bob ,_ ,_) (deltachat-e2e--pair))
+                 (carol (deltachat-create-profile deltachat-e2e-relay "Carol"))
+                 (group (deltachat-call-sync "create_group_chat" alice "Band" :false)))
+      (deltachat-call-sync "import_vcard_contents" alice (deltachat-call-sync "make_vcard" carol [1]))
+      (let ((members (with-current-buffer (deltachat-open-chat alice group) (deltachat-members))))
+        (with-current-buffer (with-current-buffer members (deltachat-members-add))
+          (goto-char (point-min))
+          (while (tabulated-list-get-id) (deltachat-picker-mark))
+          (deltachat-picker-add))
+        (should (deltachat-e2e--has members "^ *Bob "))
+        (should (deltachat-e2e--has members "^ *Carol ")))
+      (deltachat-call-sync "misc_send_text_message" alice group "first practice on friday")
+      (deltachat-e2e--wait "the group at Bob" (lambda () (deltachat-e2e--chat-named bob "Band")))
+      (deltachat-e2e--wait "the group at Carol" (lambda () (deltachat-e2e--chat-named carol "Band"))))))
+
 (ert-deftest deltachat-e2e-two-profiles-chat ()
   (deltachat-e2e--with-dir
     (deltachat-start)

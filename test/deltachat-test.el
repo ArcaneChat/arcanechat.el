@@ -711,6 +711,55 @@ Timers are not started; BODY calls `deltachat--flush' itself."
                   (should-error (deltachat-members) :type 'user-error)))
             (let ((deltachat--process nil)) (kill-buffer chat))))))))
 
+(ert-deftest deltachat-test-add-members-with-a-picker ()
+  (let ((members '(1 11)))
+    (deltachat-test--with-server
+        (lambda (method params)
+          (let ((all '(((id . 11) (displayName . "Alice") (color . "#aa3300") (isKeyContact . t))
+                       ((id . 12) (displayName . "Bob") (color . "#0033aa") (isKeyContact . t))
+                       ((id . 13) (displayName . "Carol") (color . "#7b1fa2") (isKeyContact . t)))))
+            (pcase method
+              ("get_full_chat_by_id" `((name . "Choir") (id . 10) (chatType . "Group") (selfInGroup . t)
+                                       (contactIds . ,members)))
+              ("get_message_ids" nil)
+              ("get_contacts" all)
+              ("get_contacts_by_ids"
+               (cl-loop for id across (nth 1 params)
+                        collect (cons (intern (number-to-string id))
+                                      (or (seq-find (lambda (c) (eql (alist-get 'id c) id)) all)
+                                          '((id . 1) (displayName . "Me"))))))
+              ("add_contact_to_chat" (setq members (append members (list (nth 2 params)))) nil))))
+      (let ((chat (deltachat--chat-buffer 1 10 t)))
+        (unwind-protect
+            (let ((members-buf (with-current-buffer chat (deltachat-members))))
+              (with-current-buffer members-buf
+                (should (eq (lookup-key deltachat-members-mode-map "a") #'deltachat-members-add))
+                (let ((picker (deltachat-members-add)))
+                  (with-current-buffer picker
+                    (should (equal (buffer-name) "*dc add to: Choir*"))
+                    ;; only contacts not in the chat yet
+                    (should (equal (mapcar #'car tabulated-list-entries) '(12 13)))
+                    ;; mark both, unmark and mark again, then add them in one go
+                    (goto-char (point-min))
+                    (deltachat-picker-mark)
+                    (deltachat-picker-mark)
+                    (should (string-match-p "^\\* *Bob" (buffer-string)))
+                    (should (string-match-p "^\\* *Carol" (buffer-string)))
+                    (forward-line -1)
+                    (deltachat-picker-unmark)
+                    (should-not (string-match-p "^\\* *Carol" (buffer-string)))
+                    (forward-line -1)
+                    (deltachat-picker-mark)
+                    (deltachat-picker-add))
+                  (should-not (buffer-live-p picker)))
+                (should (equal (cl-remove-if-not (lambda (c) (equal (car c) "add_contact_to_chat")) (reverse calls))
+                               '(("add_contact_to_chat" 1 10 12) ("add_contact_to_chat" 1 10 13))))
+                (should (equal (mapcar #'car tabulated-list-entries) '(1 11 12 13)))
+                ;; without marks, RET adds the contact at point; nobody left means no picker
+                (should-error (deltachat-members-add) :type 'user-error)
+                (kill-buffer)))
+          (let ((deltachat--process nil)) (kill-buffer chat)))))))
+
 (ert-deftest deltachat-test-drafts-are-kept-in-core ()
   (defvar deltachat-test--msgs)
   (let* ((deltachat-test--msgs (list (deltachat-test--msg 1)))
