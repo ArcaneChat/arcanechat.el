@@ -261,6 +261,56 @@ Timers are not started; BODY calls `deltachat--flush' itself."
             (should (equal opened image))))
       (delete-file image))))
 
+(defun deltachat-test--leave (full key)
+  "Leave the chat FULL from its buffer answering KEY; return the calls and the offered choices."
+  (let (offered)
+    (deltachat-test--with-server
+        (lambda (method _params)
+          (pcase method
+            ("get_full_chat_by_id" full)
+            ("get_message_ids" nil)))
+      (cl-letf (((symbol-function 'read-multiple-choice)
+                 (lambda (prompt choices &rest _)
+                   (setq offered (cons prompt choices))
+                   (assq key choices))))
+        (let ((buf (deltachat--chat-buffer 1 10 t)))
+          (with-current-buffer buf
+            (goto-char (point-max))
+            (insert "a draft")
+            (setq calls nil)
+            (deltachat-leave-chat))
+          (prog1 (list (mapcar #'car (reverse calls)) offered (buffer-live-p buf))
+            (when (buffer-live-p buf) (let ((deltachat--process nil)) (kill-buffer buf)))))))))
+
+(ert-deftest deltachat-test-leave-a-group ()
+  (let ((group '((name . "Trip") (id . 10) (chatType . "Group") (selfInGroup . t) (contactIds . (1 11)))))
+    ;; one key each, no typing
+    (pcase-let ((`(,calls (,prompt . ,choices) ,live) (deltachat-test--leave group ?l)))
+      (should (string-match-p "Leave group Trip" prompt))
+      (should (equal (mapcar #'cadr choices) '("leave" "leave & delete" "cancel")))
+      (should (equal (mapcar #'car choices) '(?l ?d ?c)))
+      (should (member "leave_group" calls))
+      (should-not (member "delete_chat" calls))
+      (should live))
+    ;; leave & delete: the group is left first, then the chat goes, without saving a draft
+    (pcase-let ((`(,calls ,_ ,live) (deltachat-test--leave group ?d)))
+      (should (equal (seq-filter (lambda (m) (member m '("leave_group" "delete_chat" "misc_set_draft" "remove_draft")))
+                                 calls)
+                     '("leave_group" "delete_chat")))
+      (should-not live))
+    (pcase-let ((`(,calls ,_ ,live) (deltachat-test--leave group ?c)))
+      (should-not (seq-intersection calls '("leave_group" "delete_chat")))
+      (should live))))
+
+(ert-deftest deltachat-test-a-one-to-one-chat-can-only-be-deleted ()
+  (let ((single '((name . "Alice") (id . 10) (chatType . "Single") (contactIds . (11)) (canSend . t))))
+    (pcase-let ((`(,calls (,prompt . ,choices) ,live) (deltachat-test--leave single ?d)))
+      (should (string-match-p "Delete chat Alice" prompt))
+      (should (equal (mapcar #'cadr choices) '("delete" "cancel")))
+      (should (member "delete_chat" calls))
+      (should-not (member "leave_group" calls))
+      (should-not live))))
+
 (ert-deftest deltachat-test-me-in-my-contact-color ()
   (let ((text (deltachat--format-message
                (deltachat-test--msg 6 'fromId 1 'state 26

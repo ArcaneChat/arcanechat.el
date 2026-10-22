@@ -575,6 +575,7 @@ It shows above the prompt.")
   (define-key map (kbd "C-c C-p") #'deltachat-load-more)
   (define-key map (kbd "C-c C-y") #'deltachat-accept)
   (define-key map (kbd "C-c C-l") #'deltachat-list)
+  (define-key map (kbd "C-c C-q") #'deltachat-leave-chat)
   (define-key map (kbd "C-c C-SPC") #'deltachat-next-unread))
 
 (define-derived-mode deltachat-chat-mode text-mode "DC"
@@ -589,8 +590,10 @@ Type after the prompt and press RET to send.
   (add-hook 'window-buffer-change-functions #'deltachat--shown nil t)
   (add-hook 'kill-buffer-hook #'deltachat--forget nil t))
 
+(defvar-local deltachat--deleted nil "Whether the buffer's chat was deleted.")
+
 (defun deltachat--forget ()
-  (deltachat--save-draft)
+  (unless deltachat--deleted (deltachat--save-draft))
   (remhash (cons deltachat--account deltachat--chat) deltachat--buffers))
 
 (defun deltachat--chat-buffer (account chat &optional create)
@@ -1323,6 +1326,44 @@ RET sends it with the text typed; its [Discard] button takes it back."
     (unless (file-readable-p file) (user-error "Cannot read %s" file))
     (deltachat--set-attachment (cons file (file-name-nondirectory file)))))
 
+;;;; Leaving and deleting chats
+
+(defun deltachat--leave (account chat)
+  "Ask whether to leave CHAT of ACCOUNT, delete it too, or neither, and do it.
+A chat that cannot be left, like a one-to-one chat, can only be deleted."
+  (let* ((full (deltachat-call-sync "get_full_chat_by_id" account chat))
+         (name (alist-get 'name full))
+         (leavable (and (member (alist-get 'chatType full) '("Group" "InBroadcast"))
+                        (alist-get 'selfInGroup full)))
+         (answer (car (read-multiple-choice
+                       (if leavable (format "Leave group %s?" name) (format "Delete chat %s?" name))
+                       (if leavable
+                           '((?l "leave" "leave the group, the others are told")
+                             (?d "leave & delete" "leave, then delete the chat and its messages here")
+                             (?c "cancel" "do nothing"))
+                         '((?d "delete" "delete the chat and its messages here")
+                           (?c "cancel" "do nothing")))))))
+    (when (and leavable (memq answer '(?l ?d)))
+      (deltachat-call-sync "leave_group" account chat))
+    (when (eq answer ?d)
+      (deltachat-call-sync "delete_chat" account chat)
+      (when-let* ((buf (deltachat--chat-buffer account chat)))
+        (with-current-buffer buf (setq deltachat--deleted t))
+        (kill-buffer buf)))
+    (deltachat--chatlist-changed)
+    answer))
+
+(defun deltachat-leave-chat ()
+  "Leave this group, or delete this chat, after asking."
+  (interactive)
+  (deltachat--leave deltachat--account deltachat--chat))
+
+(defun deltachat-list-leave ()
+  "Leave the group on this line, or delete the chat, after asking."
+  (interactive)
+  (pcase-let ((`(,account . ,chat) (or (tabulated-list-get-id) (user-error "No chat here"))))
+    (deltachat--leave account chat)))
+
 ;;;; Drafts
 
 (defun deltachat--save-draft ()
@@ -1452,6 +1493,7 @@ The file is copied under its real name first, since core keeps it under another.
   (define-key map (kbd "j") #'deltachat-join)
   (define-key map (kbd "i") #'deltachat-invite-link)
   (define-key map (kbd "u") #'deltachat-list-toggle-unread)
+  (define-key map (kbd "l") #'deltachat-list-leave)
   (define-key map (kbd "/") #'deltachat-list-search)
   (define-key map (kbd "C-c C-SPC") #'deltachat-next-unread))
 

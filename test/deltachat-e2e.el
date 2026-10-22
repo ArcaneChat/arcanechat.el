@@ -228,6 +228,38 @@
                              (lambda () (deltachat-e2e--has (deltachat--chat-buffer carol at-carol t)
                                                             "Bob: hello Carol")))))))
 
+(ert-deftest deltachat-e2e-leave-a-group-then-delete-it ()
+  (deltachat-e2e--with-dir
+    (deltachat-start)
+    (pcase-let* ((`(,alice ,bob ,alice-chat ,_) (deltachat-e2e--pair))
+                 (group (deltachat-call-sync "create_group_chat" alice "Book club" :false))
+                 (answer nil) (offered nil))
+      (deltachat-call-sync "add_contact_to_chat" alice group
+                           (car (deltachat-call-sync "get_chat_contacts" alice alice-chat)))
+      (deltachat-call-sync "misc_send_text_message" alice group "welcome")
+      (cl-letf (((symbol-function 'read-multiple-choice)
+                 (lambda (_prompt choices &rest _) (setq offered (mapcar #'cadr choices))
+                   (assq answer choices))))
+        (let ((bob-group (deltachat-e2e--wait "the group at Bob"
+                                              (lambda () (deltachat-e2e--chat-named bob "Book club")))))
+          ;; Bob leaves from the open chat, and Alice's group loses him
+          (setq answer ?l)
+          (with-current-buffer (deltachat-open-chat bob bob-group) (deltachat-leave-chat))
+          (should (equal offered '("leave" "leave & delete" "cancel")))
+          (deltachat-e2e--wait "Bob gone from Alice's group"
+                               (lambda () (equal (deltachat-call-sync "get_chat_contacts" alice group) '(1))))
+          ;; left already, the chat can only be deleted; from the chat list this time
+          (setq answer ?d)
+          (let ((list (deltachat-list)))
+            (deltachat-e2e--wait "the chat list" (lambda () (deltachat-e2e--has list "Book club")))
+            (with-current-buffer list
+              (goto-char (point-min))
+              (re-search-forward "Bob .*Book club")
+              (deltachat-list-leave)))
+          (should (equal offered '("delete" "cancel")))
+          (should-not (deltachat-e2e--chat-named bob "Book club"))
+          (should-not (deltachat--chat-buffer bob bob-group)))))))
+
 (ert-deftest deltachat-e2e-two-profiles-chat ()
   (deltachat-e2e--with-dir
     (deltachat-start)

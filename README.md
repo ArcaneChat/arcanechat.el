@@ -73,6 +73,7 @@ In the chat list:
 | RET       | open the chat                          |
 | g         | refresh                                |
 | u         | only chats with unread messages, again for all |
+| l         | leave the group on the line, or delete the chat |
 | /         | only chats matching a search, empty for all    |
 | a         | accept the contact request on the line |
 | j         | open an invite link                    |
@@ -98,6 +99,7 @@ In a chat:
 | C-c C-p    | show older messages                                   |
 | C-c C-y    | accept the contact request                            |
 | C-c C-l    | the chat list                                         |
+| C-c C-q    | leave this group, or delete this chat                 |
 | C-c C-SPC  | go to the chat with new messages                      |
 
 The line over a chat shows its name and, for groups and channels, the description,
@@ -110,6 +112,9 @@ its first letter in white on the chat's color; in a terminal it is one line.
 
 A shared contact (vCard) shows with its picture, or its first letter on its color,
 its name, and a `[Start Chat]` button that adds the contact and opens the chat.
+
+Leaving asks with one key: `l` leave, `d` leave & delete, `c` cancel;
+a chat that cannot be left, like a one-to-one chat, offers only delete and cancel.
 
 An attached file waits above the prompt, an image with a small preview,
 until RET sends it with the text; its `[Discard]` button takes it back.
