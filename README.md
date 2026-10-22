@@ -86,6 +86,7 @@ In a chat:
 | C-c C-k    | delete the message at point; with C-u for everyone    |
 | C-c C-o    | open the file of the message at point (RET on it too) |
 | C-c C-s    | save the file of the message at point                 |
+| C-c C-x    | open the file of the message at point in its app      |
 | C-c C-d    | download a message not downloaded yet                 |
 | C-c C-p    | show older messages                                   |
 | C-c C-y    | accept the contact request                            |
@@ -107,6 +108,8 @@ Delta Chat clients, and a quote in the color of its author;
 Chats with new messages not on screen show in the mode line as `dc[Alice:2]`.
 `deltachat-notify` turns on desktop notifications for them,
 and `deltachat-incoming-message-functions` runs for every arriving message.
+`C-c C-x` uses `xdg-open` (on macOS `open`, on Windows the shell),
+`deltachat-external-open-command` changes it.
 `M-x customize-group RET deltachat` lists all options.
 
 

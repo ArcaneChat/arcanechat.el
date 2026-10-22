@@ -81,6 +81,15 @@ in their contact color."
 The file lives in the profile's blob directory, so it is opened for viewing."
   :type 'function)
 
+(defcustom deltachat-external-open-command
+  (pcase system-type
+    ('darwin "open")
+    ((or 'windows-nt 'ms-dos 'cygwin) nil)
+    (_ "xdg-open"))
+  "The program that opens a file in the system's application for it.
+nil uses the Windows shell's open action."
+  :type '(choice string (const :tag "Windows shell" nil)))
+
 (defcustom deltachat-timeout 60
   "Seconds to wait for an answer of deltachat-rpc-server."
   :type 'number)
@@ -553,6 +562,7 @@ On the other device choose \"Add Second Device\" and copy the QR code text."
     (define-key map (kbd "C-c C-k") #'deltachat-delete)
     (define-key map (kbd "C-c C-o") #'deltachat-open-attachment)
     (define-key map (kbd "C-c C-s") #'deltachat-save-attachment)
+    (define-key map (kbd "C-c C-x") #'deltachat-open-attachment-externally)
     (define-key map (kbd "C-c C-d") #'deltachat-download)
     (define-key map (kbd "C-c C-p") #'deltachat-load-more)
     (define-key map (kbd "C-c C-y") #'deltachat-accept)
@@ -992,6 +1002,7 @@ Font lock removes plain faces when it is on, for example because a
     (setq out (deltachat--lock-faces (concat out "\n")))
     (add-text-properties 0 (length out)
                          `(deltachat-msg ,id deltachat-out ,self deltachat-file ,(alist-get 'file msg)
+                                         deltachat-file-name ,(alist-get 'fileName msg)
                                          read-only t front-sticky (read-only))
                          out)
     out))
@@ -1213,6 +1224,21 @@ Without IDS, all messages in the buffer count."
   "Open the file of the message at point."
   (interactive)
   (funcall deltachat-open-file-function (deltachat--file-at-point)))
+
+(declare-function w32-shell-execute "w32fns.c")
+
+(defun deltachat-open-attachment-externally ()
+  "Open the file of the message at point in the system's application for it.
+The file is copied under its real name first, since core keeps it under another."
+  (interactive)
+  (let* ((blob (deltachat--file-at-point))
+         (name (or (get-text-property (point) 'deltachat-file-name) (file-name-nondirectory blob)))
+         (copy (expand-file-name (file-name-nondirectory name) (make-temp-file "deltachat-" t))))
+    (copy-file blob copy)
+    (if deltachat-external-open-command
+        (call-process deltachat-external-open-command nil 0 nil copy)
+      (w32-shell-execute "open" copy))
+    (message "Opened %s" name)))
 
 (defun deltachat-save-attachment (target)
   "Copy the file of the message at point to TARGET."

@@ -151,6 +151,32 @@ Timers are not started; BODY calls `deltachat--flush' itself."
     (should-not (deltachat-test--color-at
                  (deltachat--format-message (deltachat-test--msg 5 'text "plain")) "plain"))))
 
+(ert-deftest deltachat-test-open-a-file-externally ()
+  (let* ((blob (make-temp-file "blob" nil ".pdf" "the report"))
+         (deltachat-external-open-command "some-opener")
+         ran)
+    (unwind-protect
+        (with-temp-buffer
+          (insert (deltachat--format-message
+                   (deltachat-test--msg 6 'text "" 'file blob 'fileName "report.pdf"
+                                        'fileBytes 10 'viewType "File")))
+          (goto-char (point-min))
+          (cl-letf (((symbol-function 'call-process)
+                     (lambda (program _infile destination _display &rest args)
+                       (setq ran (list program destination args)) 0)))
+            (deltachat-open-attachment-externally))
+          (pcase-let ((`(,program ,destination (,file)) ran))
+            (should (equal program "some-opener"))
+            ;; not waited for
+            (should (eql destination 0))
+            ;; the app sees the file under its real name
+            (should (equal (file-name-nondirectory file) "report.pdf"))
+            (should (equal (with-temp-buffer (insert-file-contents file) (buffer-string)) "the report"))
+            (delete-directory (file-name-directory file) t))
+          (should (eq (lookup-key deltachat-chat-mode-map (kbd "C-c C-x"))
+                      #'deltachat-open-attachment-externally)))
+      (delete-file blob))))
+
 (ert-deftest deltachat-test-me-in-my-contact-color ()
   (let ((text (deltachat--format-message
                (deltachat-test--msg 6 'fromId 1 'state 26
