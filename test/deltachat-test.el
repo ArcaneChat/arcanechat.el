@@ -177,6 +177,90 @@ Timers are not started; BODY calls `deltachat--flush' itself."
                       #'deltachat-open-attachment-externally)))
       (delete-file blob))))
 
+(defun deltachat-test--vcard-msg (&rest contact)
+  (deltachat-test--msg 7 'text "" 'viewType "Vcard" 'file "/blobs/carol.vcf" 'fileName "Carol.vcf"
+                       'fileBytes 900
+                       'vcardContact (append contact '((displayName . "Carol") (addr . "carol@example.org")
+                                                       (color . "#7b1fa2")))))
+
+(ert-deftest deltachat-test-vcard-shows-the-contact-with-start-chat ()
+  (let ((text (deltachat--format-message (deltachat-test--vcard-msg))))
+    (should (string-match-p "Carol \\[Start Chat\\]" text))
+    (should-not (string-match-p "carol@example.org" text))
+    (should-not (string-match-p "\\[file" text))
+    (should (get-text-property (string-match "\\[Start Chat\\]" text) 'button text)))
+  ;; Start Chat imports the vCard and opens the chat with the contact
+  (deltachat-test--with-server
+      (lambda (method params)
+        (pcase method
+          ("import_vcard" (should (equal params '(1 "/blobs/carol.vcf"))) '(21))
+          ("create_chat_by_contact_id" (should (equal params '(1 21))) 33)))
+    (let (opened)
+      (cl-letf (((symbol-function 'deltachat-open-chat) (lambda (a c) (setq opened (list a c)))))
+        (with-temp-buffer
+          (setq deltachat--account 1)
+          (insert (deltachat--format-message (deltachat-test--vcard-msg)))
+          (goto-char (point-min))
+          (search-forward "[Start Chat]")
+          (push-button (match-beginning 0))))
+      (should (equal opened '(1 33))))))
+
+(ert-deftest deltachat-test-vcard-avatar-drawn ()
+  (let ((png (base64-encode-string "\x89PNG\r\n\x1a\nnot really")) drawn)
+    (cl-letf (((symbol-function 'display-images-p) #'always)
+              ((symbol-function 'image-type-available-p) #'always)
+              ((symbol-function 'svg-image) (lambda (svg &rest _) (push svg drawn) 'image))
+              ((symbol-function 'frame-char-height) (lambda (&rest _) 16)))
+      ;; the contact's own picture
+      (deltachat--format-message (deltachat-test--vcard-msg (cons 'profileImage png)))
+      (let ((text (with-temp-buffer (svg-print (car drawn)) (buffer-string))))
+        (should (string-match-p "<svg width=\"28\" height=\"28\"" text))
+        (should (string-match-p "<image [^>]*data:image/png;base64," text)))
+      ;; else the first letter on the contact's color
+      (deltachat--format-message (deltachat-test--vcard-msg))
+      (let ((text (with-temp-buffer (svg-print (car drawn)) (buffer-string))))
+        (should-not (string-match-p "<image" text))
+        (should (string-match-p "fill=\"#7b1fa2\"" text))
+        (should (string-match-p ">[ \n]*C</text>" text))))))
+
+(ert-deftest deltachat-test-return-on-a-message-opens-its-file ()
+  (let ((image (make-temp-file "sunset" nil ".png" "png")) opened)
+    (unwind-protect
+        (with-temp-buffer
+          (let ((inhibit-read-only t))
+            (insert (deltachat--format-message (deltachat-test--msg 1 'text "plain")))
+            (insert (deltachat--format-message
+                     (deltachat-test--msg 2 'text "look" 'file image 'fileName "sunset.png"
+                                          'fileBytes 3 'viewType "Image")))
+            (insert (deltachat--format-message (deltachat-test--vcard-msg))))
+          (setq deltachat--prompt-marker (point-marker) deltachat--input-marker (point-marker))
+          (deltachat--draw-prompt)
+          (let ((deltachat-open-file-function (lambda (f) (setq opened f))))
+            ;; on the time at the start of the message with the image
+            (goto-char (point-min))
+            (search-forward "look")
+            (beginning-of-line)
+            (deltachat-return)
+            (should (equal opened image))
+            ;; a message without a file takes RET to the input
+            (setq opened nil)
+            (goto-char (point-min))
+            (deltachat-return)
+            (should-not opened)
+            (should (= (point) (point-max)))
+            ;; so does a shared contact, outside its button
+            (goto-char (point-min))
+            (search-forward "Carol")
+            (deltachat-return)
+            (should-not opened)
+            (should (= (point) (point-max)))
+            ;; the preview of the file waiting to be sent opens it too
+            (deltachat--set-attachment (cons image "sunset.png"))
+            (goto-char deltachat--prompt-marker)
+            (deltachat-return)
+            (should (equal opened image))))
+      (delete-file image))))
+
 (ert-deftest deltachat-test-me-in-my-contact-color ()
   (let ((text (deltachat--format-message
                (deltachat-test--msg 6 'fromId 1 'state 26
@@ -325,6 +409,30 @@ Timers are not started; BODY calls `deltachat--flush' itself."
       (should (equal (ago 40) "Seen 1 month ago"))
       (should (equal (ago 100) "Seen 3 months ago"))
       (should (equal (ago 400) "Seen a long time ago")))))
+
+(ert-deftest deltachat-test-letter-avatar-without-an-image ()
+  (let (drawn)
+    (with-temp-buffer
+      (setq deltachat--info '((name . "émile & co") (chatType . "Single") (color . "#2e7d32"))
+            deltachat--subtitle "Seen today")
+      ;; batch Emacs has characters of one pixel; draw as with a 16 pixel font
+      (cl-letf (((symbol-function 'svg-image) (lambda (svg &rest _) (setq drawn svg) 'image))
+                ((symbol-function 'frame-char-height) (lambda (&rest _) 16))
+                ((symbol-function 'frame-char-width) (lambda (&rest _) 8))
+                ((symbol-function 'window-body-width) (lambda (&rest _) 600)))
+        (deltachat--header-image)
+        (let ((text (with-temp-buffer (svg-print drawn) (buffer-string))))
+          (should-not (string-match-p "<image" text))
+          ;; a square in the chat's color, as high as the two lines, with the letter in white
+          (should (string-match-p "<rect [^>]*width=\"\\([0-9]+\\)\" height=\"\\1\"[^>]*fill=\"#2e7d32\"" text))
+          (should (string-match-p "<text [^>]*text-anchor=\"middle\"[^>]*fill=\"#ffffff\"[^>]*>[ \n]*&#201;</text>" text))
+          ;; the name moves right of it, as with an image
+          (should (string-match-p "x=\"[1-9][0-9]+\"[^>]*font-weight=\"bold\"" text))))
+      ;; no color, no square
+      (setq deltachat--info '((name . "x")) deltachat--header-cache nil)
+      (cl-letf (((symbol-function 'svg-image) (lambda (svg &rest _) (setq drawn svg) 'image)))
+        (deltachat--header-image)
+        (should-not (string-match-p "text-anchor" (with-temp-buffer (svg-print drawn) (buffer-string))))))))
 
 (ert-deftest deltachat-test-drawn-header ()
   (let ((avatar (make-temp-file "avatar" nil ".png" "not really a png"))

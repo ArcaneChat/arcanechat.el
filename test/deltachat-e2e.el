@@ -200,6 +200,34 @@
       (deltachat-e2e--wait "the file at Bob"
                            (lambda () (deltachat-e2e--has bob-buf "not finished yet\n  \\[file plan.*\\.txt "))))))
 
+(ert-deftest deltachat-e2e-start-a-chat-from-a-shared-contact ()
+  (deltachat-e2e--with-dir
+    (deltachat-start)
+    (pcase-let* ((`(,alice ,bob ,alice-chat ,bob-chat) (deltachat-e2e--pair))
+                 (carol (deltachat-create-profile deltachat-e2e-relay "Carol"))
+                 (vcard (make-temp-file "Carol" nil ".vcf"
+                                        (deltachat-call-sync "make_vcard" carol [1])))
+                 (bob-buf (deltachat--chat-buffer bob bob-chat t)))
+      ;; Alice shares Carol's contact with Bob
+      (deltachat-call-sync "send_msg" alice alice-chat
+                           `((file . ,vcard) (filename . "Carol.vcf") (viewtype . "Vcard")))
+      (deltachat-e2e--wait "the contact at Bob"
+                           (lambda () (deltachat-e2e--has bob-buf "Carol \\[Start Chat\\]")))
+      ;; Start Chat opens Bob's chat with Carol, and she gets what he writes
+      (deltachat-e2e--goto bob-buf "\\[Start Chat\\]")
+      (with-current-buffer bob-buf (push-button))
+      (let ((carol-buf (window-buffer)))
+        (should (equal (buffer-name carol-buf) "*dc: Carol*"))
+        (with-current-buffer carol-buf
+          (goto-char (point-max))
+          (insert "hello Carol, Alice sent me your contact")
+          (deltachat-return)))
+      (let ((at-carol (deltachat-e2e--wait "Bob's chat at Carol"
+                                           (lambda () (deltachat-e2e--chat-named carol "Bob")))))
+        (deltachat-e2e--wait "Bob's message at Carol"
+                             (lambda () (deltachat-e2e--has (deltachat--chat-buffer carol at-carol t)
+                                                            "Bob: hello Carol")))))))
+
 (ert-deftest deltachat-e2e-two-profiles-chat ()
   (deltachat-e2e--with-dir
     (deltachat-start)

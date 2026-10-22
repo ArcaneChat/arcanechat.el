@@ -107,6 +107,9 @@ and for a one-to-one chat when the contact was seen, or "bot", or the address.
 In a graphical Emacs with SVG support it is drawn two lines high,
 with the chat's image in front as a square; in a terminal it is one line.
 
+A shared contact (vCard) shows with its picture, or its first letter on its color,
+its name, and a `[Start Chat]` button that adds the contact and opens the chat.
+
 An attached file waits above the prompt, an image with a small preview,
 until RET sends it with the text; its `[Discard]` button takes it back.
 Closing a chat keeps what was typed, the file and the reply as the chat's draft in core,
