@@ -1,0 +1,910 @@
+;;; deltachat.el --- Delta Chat client on top of deltachat-rpc-server  -*- lexical-binding: t; -*-
+
+;; Version: 0.1.0
+;; Package-Requires: ((emacs "28.1"))
+;; Keywords: comm, chat
+
+;;; Commentary:
+
+;; Chat with Delta Chat from Emacs.  `deltachat' starts
+;; deltachat-rpc-server as a subprocess on an accounts directory,
+;; shows the chats of all its profiles in a list, and opens one
+;; buffer per chat in which RET sends what is typed after the prompt.
+;;
+;; The profile is usually set up beforehand, for example by
+;; `deltachat-import-backup' with a backup exported from another device,
+;; `deltachat-add-second-device' with the QR code text of a phone,
+;; or `deltachat-create-profile' for a fresh profile on a chatmail relay.
+;;
+;;   (setq deltachat-rpc-server "~/.local/bin/deltachat-rpc-server"
+;;         deltachat-accounts-dir "~/.local/share/deltachat-emacs")
+;;
+;; An accounts directory can be open in one process only, so Emacs needs
+;; one of its own, not the one Delta Chat Desktop uses.
+
+;;; Code:
+
+(require 'cl-lib)
+(require 'subr-x)
+(require 'button)
+(require 'tabulated-list)
+(require 'text-property-search)
+
+(defgroup deltachat nil
+  "Delta Chat in Emacs."
+  :group 'comm
+  :prefix "deltachat-")
+
+(defcustom deltachat-rpc-server "deltachat-rpc-server"
+  "The deltachat-rpc-server program, a name on variable `exec-path' or a file name."
+  :type 'string)
+
+(defcustom deltachat-accounts-dir (locate-user-emacs-file "deltachat")
+  "The accounts directory deltachat-rpc-server opens.
+It holds the profiles, and only one process at a time can use it."
+  :type 'directory)
+
+(defcustom deltachat-history 50
+  "How many messages a chat buffer shows when it opens."
+  :type 'natnum)
+
+(defcustom deltachat-prompt "> "
+  "The prompt in front of the input in a chat buffer."
+  :type 'string)
+
+(defcustom deltachat-notify nil
+  "Whether a message arriving in a chat not on screen shows a desktop notification."
+  :type 'boolean)
+
+(defcustom deltachat-show-images t
+  "Whether images show inline, where Emacs can display them."
+  :type 'boolean)
+
+(defcustom deltachat-image-max-width 320
+  "The largest width of an inline image, in pixels."
+  :type 'natnum)
+
+(defcustom deltachat-open-file-function #'view-file-other-window
+  "The function that opens an attachment, called with its file name.
+The file lives in the profile's blob directory, so it is opened for viewing."
+  :type 'function)
+
+(defcustom deltachat-timeout 60
+  "Seconds to wait for an answer of deltachat-rpc-server."
+  :type 'number)
+
+(defvar deltachat-incoming-message-functions nil
+  "Functions called with ACCOUNT, CHAT and MESSAGE when a message arrives.
+MESSAGE is the alist core returns for `get_message'.")
+
+(defface deltachat-time '((t :inherit shadow))
+  "Face of the time in front of a message.")
+
+(defface deltachat-self '((t :inherit font-lock-keyword-face :weight bold))
+  "Face of my own name.")
+
+(defface deltachat-info '((t :inherit shadow :slant italic))
+  "Face of info messages, like a member joining.")
+
+(defface deltachat-quote '((t :inherit font-lock-comment-face))
+  "Face of a quoted message.")
+
+(defface deltachat-failed '((t :inherit error))
+  "Face of a message that could not be sent.")
+
+(defface deltachat-prompt '((t :inherit minibuffer-prompt))
+  "Face of the prompt.")
+
+(defface deltachat-fresh '((t :inherit bold))
+  "Face of chats with new messages in the chat list.")
+
+;;;; JSON-RPC over the pipes of deltachat-rpc-server
+;;
+;; One JSON object per line each way.  Callbacks run from the process
+;; filter, so they never wait for another answer; events are handled
+;; from a timer, where waiting is allowed.
+
+(defvar deltachat--process nil)
+(defvar deltachat--next-id 0)
+(defvar deltachat--pending (make-hash-table))
+(defvar deltachat--partial "")
+(defvar deltachat--events nil)
+(defvar deltachat--draining nil)
+(defvar deltachat--core-version nil)
+(defvar deltachat--quitting nil)
+(defvar deltachat--activity nil
+  "Chats with messages not seen yet, as ((ACCOUNT . CHAT) NAME . COUNT).")
+(defvar deltachat--accounts)
+
+(defun deltachat--log (format &rest args)
+  "Append a line made from FORMAT and ARGS to the *deltachat-log* buffer."
+  (with-current-buffer (get-buffer-create "*deltachat-log*")
+    (goto-char (point-max))
+    (insert (format-time-string "%T ") (apply #'format format args) "\n")))
+
+(defun deltachat--parse (line)
+  (json-parse-string line :object-type 'alist :array-type 'list
+                     :null-object nil :false-object nil))
+
+(defun deltachat--filter (_proc string)
+  "Split the server's output STRING into lines and handle each."
+  (let ((data (concat deltachat--partial string)) (start 0) end)
+    (while (setq end (string-search "\n" data start))
+      (when (> end start)
+        (deltachat--handle-line (substring data start end)))
+      (setq start (1+ end)))
+    (setq deltachat--partial (substring data start))))
+
+(defun deltachat--handle-line (line)
+  (let* ((reply (condition-case nil (deltachat--parse line)
+                  (error (deltachat--log "unparsable: %s" line) nil)))
+         (id (alist-get 'id reply))
+         (callbacks (and id (gethash id deltachat--pending))))
+    (when callbacks
+      (remhash id deltachat--pending)
+      (condition-case err
+          (if-let* ((failure (alist-get 'error reply)))
+              (funcall (cdr callbacks) failure)
+            (funcall (car callbacks) (alist-get 'result reply)))
+        (error (deltachat--log "callback of request %s failed: %S" id err))))))
+
+(defun deltachat--report (failure)
+  (message "Delta Chat: %s" (alist-get 'message failure)))
+
+(defun deltachat-call (method params &optional callback errback)
+  "Call METHOD with the list PARAMS, then CALLBACK with the result.
+ERRBACK gets the error object.  JSON arrays in PARAMS are vectors,
+null is :null and false is :false."
+  (unless (process-live-p deltachat--process)
+    (user-error "Delta Chat is not running, start it with M-x deltachat"))
+  ;; nil would go out as {}, never what a caller means
+  (when (memq nil params)
+    (error "Delta Chat %s: nil in parameters %S" method params))
+  (let ((id (cl-incf deltachat--next-id)))
+    (puthash id (cons (or callback #'ignore) (or errback #'deltachat--report))
+             deltachat--pending)
+    (process-send-string
+     deltachat--process
+     (concat (json-serialize `((jsonrpc . "2.0") (id . ,id) (method . ,method)
+                               (params . ,(vconcat params))))
+             "\n"))
+    id))
+
+(defun deltachat--stderr-tail ()
+  (if-let* ((buf (get-buffer " *deltachat-stderr*")))
+      (with-current-buffer buf
+        (string-trim (buffer-substring-no-properties
+                      (save-excursion (goto-char (point-max)) (forward-line -3) (point))
+                      (point-max))))
+    ""))
+
+(defun deltachat-call-sync (method &rest params)
+  "Call METHOD with PARAMS and return its result, waiting for it.
+Not for use in callbacks of `deltachat-call'."
+  (let (done result failure)
+    (deltachat-call method params
+                    (lambda (r) (setq result r done t))
+                    (lambda (e) (setq failure e done t)))
+    (let ((deadline (+ (float-time) deltachat-timeout)))
+      (while (and (not done) (process-live-p deltachat--process)
+                  (< (float-time) deadline))
+        (accept-process-output deltachat--process 0.05)))
+    (cond (failure (error "Delta Chat %s: %s" method (alist-get 'message failure)))
+          ((not (process-live-p deltachat--process))
+           (error "Delta Chat %s: deltachat-rpc-server exited: %s"
+                  method (deltachat--stderr-tail)))
+          ((not done) (error "Delta Chat %s: no answer in %s seconds" method deltachat-timeout)))
+    result))
+
+(defun deltachat--lookup (map id)
+  "Return the value of the numeric key ID in the JSON object MAP."
+  (alist-get (intern (number-to-string id)) map))
+
+(defun deltachat--sentinel (proc event)
+  (unless (process-live-p proc)
+    (deltachat--log "deltachat-rpc-server: %s" (string-trim event))
+    (let ((failure `((message . ,(format "deltachat-rpc-server exited: %s"
+                                         (deltachat--stderr-tail))))))
+      (maphash (lambda (_id callbacks) (ignore-errors (funcall (cdr callbacks) failure)))
+               deltachat--pending))
+    (clrhash deltachat--pending)
+    (unless deltachat--quitting
+      (message "Delta Chat stopped: %s" (deltachat--stderr-tail)))
+    (force-mode-line-update t)))
+
+;;;; Events
+
+(defun deltachat--poll-events ()
+  "Keep one get_next_event_batch request waiting for events."
+  (when (process-live-p deltachat--process)
+    (deltachat-call "get_next_event_batch" nil
+                    (lambda (events)
+                      (setq deltachat--events (append deltachat--events events))
+                      (run-at-time 0 nil #'deltachat--drain-events)
+                      (deltachat--poll-events))
+                    (lambda (failure) (deltachat--log "events: %S" failure)))))
+
+(defun deltachat--drain-events ()
+  ;; waiting for an answer runs timers, so a second drain could start inside the first
+  (unless deltachat--draining
+    (let ((deltachat--draining t))
+      (while deltachat--events
+        (let ((event (pop deltachat--events)))
+          (condition-case err
+              (deltachat--handle-event (alist-get 'contextId event) (alist-get 'event event))
+            (error (deltachat--log "event %S failed: %S" event err))))))))
+
+(defun deltachat--handle-event (account event)
+  (let ((chat (alist-get 'chatId event)) (msg (alist-get 'msgId event)))
+    (pcase (alist-get 'kind event)
+      ("IncomingMsg" (deltachat--incoming account chat msg))
+      ((or "MsgsChanged" "MsgDelivered" "MsgFailed" "MsgRead" "ReactionsChanged"
+           "IncomingReaction" "MsgDeleted")
+       (deltachat--message-changed account chat msg))
+      ("ChatModified"
+       (when-let* ((buf (deltachat--chat-buffer account chat)))
+         (with-current-buffer buf (deltachat--load-info)))
+       (deltachat--chatlist-changed))
+      ((or "ChatlistChanged" "ChatlistItemChanged" "MsgsNoticed" "ChatDeleted")
+       (deltachat--chatlist-changed))
+      ("AccountsChanged" (setq deltachat--accounts nil) (deltachat--chatlist-changed))
+      ("ConnectivityChanged" (force-mode-line-update t))
+      ((or "Error" "ErrorSelfNotInGroup")
+       (deltachat--log "error: %s" (alist-get 'msg event))
+       (message "Delta Chat: %s" (alist-get 'msg event)))
+      ("Warning" (deltachat--log "warning: %s" (alist-get 'msg event))))))
+
+;;;; Starting and stopping
+
+(defun deltachat--server-program ()
+  (let ((name (expand-file-name deltachat-rpc-server)))
+    (or (and (file-executable-p name) (not (file-directory-p name)) name)
+        (executable-find deltachat-rpc-server)
+        (user-error "Cannot find deltachat-rpc-server %S, see `deltachat-rpc-server'"
+                    deltachat-rpc-server))))
+
+(defun deltachat-start ()
+  "Start deltachat-rpc-server on `deltachat-accounts-dir', unless it runs."
+  (interactive)
+  (unless (process-live-p deltachat--process)
+    (let ((program (deltachat--server-program))
+          (process-environment
+           (cons (concat "DC_ACCOUNTS_PATH=" (expand-file-name deltachat-accounts-dir))
+                 process-environment))
+          (stderr (get-buffer-create " *deltachat-stderr*")))
+      (with-current-buffer stderr (erase-buffer))
+      (setq deltachat--partial "" deltachat--events nil deltachat--accounts nil)
+      (clrhash deltachat--pending)
+      (setq deltachat--process
+            (make-process :name "deltachat-rpc-server" :command (list program)
+                          :connection-type 'pipe :coding 'utf-8-unix :noquery t
+                          :stderr stderr :filter #'deltachat--filter
+                          :sentinel #'deltachat--sentinel))
+      (when-let* ((errproc (get-buffer-process stderr)))
+        (set-process-query-on-exit-flag errproc nil))
+      (let ((info (deltachat-call-sync "get_system_info")))
+        (setq deltachat--core-version (alist-get 'deltachat_core_version info)))
+      (deltachat-call-sync "start_io_for_all_accounts")
+      (deltachat--poll-events)
+      (add-hook 'kill-emacs-hook #'deltachat-quit)
+      (unless (member '(:eval (deltachat--mode-line)) global-mode-string)
+        (setq global-mode-string
+              (append (or global-mode-string '("")) '((:eval (deltachat--mode-line))))))))
+  deltachat--process)
+
+(defun deltachat-quit ()
+  "Stop deltachat-rpc-server, which closes the profiles cleanly."
+  (interactive)
+  (when (process-live-p deltachat--process)
+    (setq deltachat--quitting t)
+    (ignore-errors
+      (let ((deltachat-timeout 5))
+        (deltachat-call-sync "stop_io_for_all_accounts")))
+    (ignore-errors (process-send-eof deltachat--process))
+    (let ((deadline (+ (float-time) 5)))
+      (while (and (process-live-p deltachat--process) (< (float-time) deadline))
+        (accept-process-output deltachat--process 0.05)))
+    (when (process-live-p deltachat--process)
+      (delete-process deltachat--process))
+    (setq deltachat--quitting nil)))
+
+;;;; Profiles
+
+(defvar deltachat--accounts nil
+  "The configured profiles as a list of (ID . NAME), nil until loaded.")
+
+(defun deltachat--accounts ()
+  (or deltachat--accounts
+      (setq deltachat--accounts
+            (cl-loop for id in (deltachat-call-sync "get_all_account_ids")
+                     for info = (deltachat-call-sync "get_account_info" id)
+                     when (equal (alist-get 'kind info) "Configured")
+                     collect (cons id (or (alist-get 'displayName info)
+                                          (deltachat-call-sync "get_config" id "configured_addr")
+                                          (format "profile %d" id)))))))
+
+(defun deltachat--read-account (&optional prompt)
+  "Return the id of a profile, asking with PROMPT when there are several."
+  (let ((accounts (deltachat--accounts)))
+    (cond ((null accounts) (user-error "No profile in %s yet" deltachat-accounts-dir))
+          ((null (cdr accounts)) (caar accounts))
+          (t (let ((choice (completing-read (or prompt "Profile: ")
+                                            (mapcar (lambda (a) (format "%d %s" (car a) (cdr a)))
+                                                    accounts)
+                                            nil t)))
+               (string-to-number choice))))))
+
+(defun deltachat--new-account (setup)
+  "Add a profile, call SETUP with its id, start it and return the id.
+A profile whose setup fails is removed again."
+  (deltachat-start)
+  (let ((account (deltachat-call-sync "add_account")))
+    (condition-case err
+        (let ((deltachat-timeout (max deltachat-timeout 600)))
+          (funcall setup account))
+      (error (ignore-errors (deltachat-call-sync "remove_account" account))
+             (signal (car err) (cdr err))))
+    (deltachat-call-sync "start_io" account)
+    (setq deltachat--accounts nil)
+    (deltachat--chatlist-changed)
+    account))
+
+(defun deltachat-create-profile (relay name)
+  "Create a new profile called NAME on the chatmail RELAY, like nine.testrun.org."
+  (interactive "sChatmail relay: \nsYour name: ")
+  (deltachat--new-account
+   (lambda (account)
+     (deltachat-call-sync "set_config" account "displayname" name)
+     (deltachat-call-sync "add_transport_from_qr" account (concat "dcaccount:" relay)))))
+
+(defun deltachat-import-backup (file &optional passphrase)
+  "Add the profile from the backup FILE that another device exported.
+PASSPHRASE is that of an encrypted backup.
+This becomes a second device of that profile."
+  (interactive "fBackup file: ")
+  (deltachat--new-account
+   (lambda (account)
+     (deltachat-call-sync "import_backup" account (expand-file-name file)
+                          (or passphrase :null)))))
+
+(defun deltachat-add-second-device (qr)
+  "Receive the profile that another device offers with the QR code text QR.
+On the other device choose \"Add Second Device\" and copy the QR code text."
+  (interactive "sQR code text from \"Add Second Device\": ")
+  (deltachat--new-account
+   (lambda (account) (deltachat-call-sync "get_backup" account (string-trim qr)))))
+
+(defun deltachat-invite-link (account)
+  "Copy the invite link of ACCOUNT, which others open to chat with it."
+  (interactive (list (deltachat--read-account)))
+  (let ((link (deltachat-call-sync "get_chat_securejoin_qr_code" account :null)))
+    (kill-new link)
+    (message "Copied invite link: %s" link)
+    link))
+
+(defun deltachat-join (account link)
+  "Open the invite LINK of a contact or group with ACCOUNT, and open the chat."
+  (interactive (list (deltachat--read-account) (read-string "Invite link: ")))
+  (let ((chat (deltachat-call-sync "secure_join" account (string-trim link))))
+    (deltachat--chatlist-changed)
+    (when (called-interactively-p 'any)
+      (deltachat-open-chat account chat))
+    chat))
+
+;;;; Chat buffers
+
+(defvar deltachat--buffers (make-hash-table :test #'equal)
+  "Chat buffers by (ACCOUNT . CHAT).")
+
+(defvar-local deltachat--account nil)
+(defvar-local deltachat--chat nil)
+(defvar-local deltachat--info nil "The basic chat info of the buffer's chat.")
+(defvar-local deltachat--prompt-marker nil)
+(defvar-local deltachat--input-marker nil)
+(defvar-local deltachat--quote nil "The message id the next message replies to.")
+(defvar-local deltachat--count nil)
+
+(defvar deltachat-chat-mode-map
+  (let ((map (make-sparse-keymap)))
+    (define-key map (kbd "RET") #'deltachat-return)
+    (define-key map (kbd "M-RET") #'newline)
+    (define-key map (kbd "C-c C-r") #'deltachat-reply)
+    (define-key map (kbd "C-c C-u") #'deltachat-cancel-reply)
+    (define-key map (kbd "C-c C-a") #'deltachat-attach)
+    (define-key map (kbd "C-c C-e") #'deltachat-react)
+    (define-key map (kbd "C-c C-w") #'deltachat-edit)
+    (define-key map (kbd "C-c C-k") #'deltachat-delete)
+    (define-key map (kbd "C-c C-o") #'deltachat-open-attachment)
+    (define-key map (kbd "C-c C-s") #'deltachat-save-attachment)
+    (define-key map (kbd "C-c C-d") #'deltachat-download)
+    (define-key map (kbd "C-c C-p") #'deltachat-load-more)
+    (define-key map (kbd "C-c C-y") #'deltachat-accept)
+    (define-key map (kbd "C-c C-l") #'deltachat-list)
+    (define-key map (kbd "C-c C-SPC") #'deltachat-next-unread)
+    map))
+
+(define-derived-mode deltachat-chat-mode text-mode "DC"
+  "Major mode of a Delta Chat chat.
+Type after the prompt and press RET to send.
+\\{deltachat-chat-mode-map}"
+  (setq-local header-line-format '(:eval (deltachat--header-line)))
+  (visual-line-mode 1)
+  (add-hook 'window-buffer-change-functions #'deltachat--shown nil t)
+  (add-hook 'kill-buffer-hook #'deltachat--forget nil t))
+
+(defun deltachat--forget ()
+  (remhash (cons deltachat--account deltachat--chat) deltachat--buffers))
+
+(defun deltachat--chat-buffer (account chat &optional create)
+  "Return the buffer of CHAT of ACCOUNT, making it if CREATE."
+  (let ((buf (gethash (cons account chat) deltachat--buffers)))
+    (cond ((buffer-live-p buf) buf)
+          (create
+           (let* ((info (deltachat-call-sync "get_basic_chat_info" account chat))
+                  (buf (generate-new-buffer (format "*dc: %s*" (alist-get 'name info)))))
+             (puthash (cons account chat) buf deltachat--buffers)
+             (with-current-buffer buf
+               (deltachat-chat-mode)
+               (setq deltachat--account account deltachat--chat chat
+                     deltachat--info info deltachat--count deltachat-history)
+               (deltachat--render))
+             buf)))))
+
+(defun deltachat-open-chat (account chat)
+  "Show the buffer of CHAT of ACCOUNT."
+  (let ((buf (deltachat--chat-buffer account chat t)))
+    (pop-to-buffer-same-window buf)
+    (deltachat--seen buf)
+    buf))
+
+(defun deltachat--load-info ()
+  (setq deltachat--info (deltachat-call-sync "get_basic_chat_info" deltachat--account deltachat--chat))
+  (force-mode-line-update))
+
+(defun deltachat--header-line ()
+  (concat
+   (propertize (or (alist-get 'name deltachat--info) "") 'face 'bold)
+   (when (alist-get 'isContactRequest deltachat--info)
+     (propertize "  contact request: C-c C-y accepts" 'face 'warning))
+   (when deltachat--quote
+     (format "  replying to #%d, C-c C-u cancels" deltachat--quote))))
+
+(defun deltachat--render ()
+  "Fill the buffer with the last messages of its chat, keeping the input."
+  (let* ((inhibit-read-only t)
+         (input (if deltachat--input-marker
+                    (buffer-substring-no-properties deltachat--input-marker (point-max))
+                  ""))
+         (all (deltachat-call-sync "get_message_ids" deltachat--account deltachat--chat
+                                   :false :false))
+         (ids (last all deltachat--count))
+         (msgs (and ids (deltachat-call-sync "get_messages" deltachat--account (vconcat ids)))))
+    (erase-buffer)
+    (when (> (length all) (length ids))
+      (insert (propertize (format "-- %d older messages, C-c C-p shows more --\n"
+                                  (- (length all) (length ids)))
+                          'face 'deltachat-info 'read-only t 'front-sticky '(read-only))))
+    (dolist (id ids)
+      (let ((msg (deltachat--lookup msgs id)))
+        (when (equal (alist-get 'kind msg) "message")
+          (insert (deltachat--format-message msg)))))
+    (setq deltachat--prompt-marker (point-marker))
+    (insert (propertize deltachat-prompt 'face 'deltachat-prompt 'read-only t
+                        'front-sticky '(read-only) 'rear-nonsticky t 'field 'prompt))
+    (set-marker-insertion-type deltachat--prompt-marker t)
+    (setq deltachat--input-marker (point-marker))
+    (insert input)
+    (goto-char (point-max))
+    (set-buffer-modified-p nil)))
+
+(defun deltachat-load-more ()
+  "Show more of the older messages."
+  (interactive)
+  (setq deltachat--count (+ deltachat--count deltachat-history))
+  (save-excursion (deltachat--render)))
+
+(defun deltachat--time (timestamp)
+  (format-time-string
+   (if (equal (format-time-string "%F" timestamp) (format-time-string "%F")) "%H:%M" "%F %H:%M")
+   timestamp))
+
+(defun deltachat--state-mark (msg)
+  (when (eql (alist-get 'fromId msg) 1)
+    (pcase (alist-get 'state msg)
+      ((or 18 20) " …")
+      (24 (propertize " ✗" 'face 'deltachat-failed))
+      (26 " ✓")
+      (28 " ✓✓"))))
+
+(defun deltachat--first-line (text width)
+  (truncate-string-to-width (car (split-string (or text "") "\n")) width nil nil "…"))
+
+(defun deltachat--attachment (msg)
+  "Return the line describing the file of MSG, nil if it has none."
+  (let ((name (or (alist-get 'fileName msg) "file"))
+        (size (file-size-human-readable (or (alist-get 'fileBytes msg) 0)))
+        (file (alist-get 'file msg)))
+    (pcase (alist-get 'downloadState msg)
+      ((or "Available" "Failure")
+       (format "[%s %s not downloaded, C-c C-d downloads]" name size))
+      ("InProgress" (format "[%s %s downloading]" name size))
+      (_ (when file
+           (concat
+            (make-text-button (format "[%s %s %s]"
+                                      (if (equal (alist-get 'viewType msg) "Webxdc") "app" "file")
+                                      name size)
+                              nil 'action (lambda (_) (funcall deltachat-open-file-function file)))
+            (when-let* (((member (alist-get 'viewType msg) '("Image" "Gif" "Sticker")))
+                        ((and deltachat-show-images (display-images-p)))
+                        (image (ignore-errors
+                                 (create-image file nil nil :max-width deltachat-image-max-width
+                                               :max-height deltachat-image-max-width))))
+              (concat "\n" (propertize " " 'display image)))))))))
+
+(defun deltachat--format-message (msg)
+  "Return the text showing MSG, ending in a newline, with its id as property."
+  (let* ((id (alist-get 'id msg))
+         (self (eql (alist-get 'fromId msg) 1))
+         (sender (alist-get 'sender msg))
+         (name (if self "me" (or (alist-get 'overrideSenderName msg)
+                                 (alist-get 'displayName sender) "?")))
+         (color (alist-get 'color sender))
+         (text (or (alist-get 'text msg) ""))
+         (quoted (alist-get 'quote msg))
+         (reactions (alist-get 'reactions (alist-get 'reactions msg)))
+         (file (deltachat--attachment msg))
+         (body (string-join (delq nil (list (unless (string-empty-p text) text) file)) "\n"))
+         (head (propertize (concat (deltachat--time (alist-get 'timestamp msg)) " ")
+                           'face 'deltachat-time))
+         (out
+          (if (alist-get 'isInfo msg)
+              (concat head (propertize (concat "-- " text) 'face 'deltachat-info))
+            (concat
+             head
+             (propertize name 'face (if (or self (not color)) 'deltachat-self
+                                      `(:foreground ,color :weight bold)))
+             ": "
+             (when quoted
+               (propertize (format "\n  > %s%s\n  "
+                                   (if-let* ((author (alist-get 'authorDisplayName quoted)))
+                                       (concat author ": ") "")
+                                   (deltachat--first-line (alist-get 'text quoted) 60))
+                           'face 'deltachat-quote))
+             (replace-regexp-in-string "\n" "\n  " body)
+             (when (alist-get 'isEdited msg) (propertize " (edited)" 'face 'deltachat-time))
+             (when reactions
+               (concat "  ["
+                       (mapconcat (lambda (r) (format "%s %d" (alist-get 'emoji r) (alist-get 'count r)))
+                                  reactions ", ")
+                       "]"))
+             (deltachat--state-mark msg)
+             (when-let* ((err (and self (eql (alist-get 'state msg) 24) (alist-get 'error msg))))
+               (propertize (concat "\n  not sent: " err) 'face 'deltachat-failed))))))
+    (setq out (concat out "\n"))
+    (add-text-properties 0 (length out)
+                         `(deltachat-msg ,id deltachat-out ,self deltachat-file ,(alist-get 'file msg)
+                                         read-only t front-sticky (read-only))
+                         out)
+    out))
+
+(defun deltachat--message-region (id)
+  "Return (BEG . END) of the message ID in the current buffer, or nil."
+  (save-excursion
+    (goto-char (point-min))
+    (when-let* ((match (text-property-search-forward 'deltachat-msg id t)))
+      (cons (prop-match-beginning match) (prop-match-end match)))))
+
+(defun deltachat--put-message (id msg)
+  "Show MSG, the message ID of this buffer's chat, in place; nil MSG removes it."
+  (let* ((inhibit-read-only t)
+         (region (deltachat--message-region id))
+         (show (and msg (equal (alist-get 'kind msg) "message")
+                    (eql (alist-get 'chatId msg) deltachat--chat)
+                    ;; core sends reactions and the like as hidden messages
+                    (or region (memql id (deltachat-call-sync "get_message_ids" deltachat--account
+                                                              deltachat--chat :false :false))))))
+    (save-excursion
+      (when region (delete-region (car region) (cdr region)))
+      (when show
+        (goto-char (if region (car region) deltachat--prompt-marker))
+        (insert (deltachat--format-message msg))))
+    (set-buffer-modified-p nil)))
+
+(defun deltachat--fetch (account id)
+  (deltachat--lookup (deltachat-call-sync "get_messages" account (vector id)) id))
+
+(defun deltachat--message-changed (account chat id &optional msg)
+  "Update message ID of CHAT in its buffer, or the whole buffer when ID is 0."
+  (if (or (null chat) (zerop chat))
+      (maphash (lambda (key buf)
+                 (when (and (eql (car key) account) (buffer-live-p buf))
+                   (with-current-buffer buf (deltachat--render))))
+               deltachat--buffers)
+    (when-let* ((buf (deltachat--chat-buffer account chat)))
+      (with-current-buffer buf
+        (if (or (null id) (zerop id))
+            (deltachat--render)
+          (deltachat--put-message id (or msg (deltachat--fetch account id))))))))
+
+(defun deltachat--visible-p (buf)
+  (and buf (get-buffer-window buf t)))
+
+(defun deltachat--seen (buf)
+  "Tell core that the user saw the messages of the chat in BUF."
+  (with-current-buffer buf
+    (let ((account deltachat--account) (chat deltachat--chat) ids)
+      (save-excursion
+        (goto-char (point-min))
+        (let (match)
+          (while (setq match (text-property-search-forward 'deltachat-msg nil nil))
+            (unless (get-text-property (prop-match-beginning match) 'deltachat-out)
+              (push (prop-match-value match) ids)))))
+      (setq deltachat--activity (assoc-delete-all (cons account chat) deltachat--activity))
+      (force-mode-line-update t)
+      (deltachat-call "marknoticed_chat" (list account chat))
+      (when ids (deltachat-call "markseen_msgs" (list account (vconcat (delete-dups ids))))))))
+
+(defun deltachat--shown (window)
+  ;; the buffer-local hook also runs for the window this buffer just left
+  (let ((buf (window-buffer window)))
+    (when (buffer-local-value 'deltachat--chat buf)
+      (deltachat--seen buf))))
+
+;;;; Arriving messages and activity
+
+(defun deltachat--incoming (account chat id)
+  (let ((msg (deltachat--fetch account id))
+        (buf (deltachat--chat-buffer account chat)))
+    (deltachat--message-changed account chat id msg)
+    (deltachat--chatlist-changed)
+    (if (deltachat--visible-p buf)
+        (deltachat--seen buf)
+      (let* ((key (cons account chat))
+             (entry (assoc key deltachat--activity))
+             (name (if entry (cadr entry)
+                     (alist-get 'name (deltachat-call-sync "get_basic_chat_info" account chat)))))
+        (setq deltachat--activity
+              (cons (cons key (cons name (1+ (if entry (cddr entry) 0))))
+                    (assoc-delete-all key deltachat--activity)))
+        (force-mode-line-update t)
+        (when deltachat-notify
+          (deltachat--notify name msg))))
+    (run-hook-with-args 'deltachat-incoming-message-functions account chat msg)))
+
+(defun deltachat--notify (title msg)
+  (let ((body (format "%s: %s" (or (alist-get 'displayName (alist-get 'sender msg)) "?")
+                      (deltachat--first-line (alist-get 'text msg) 100))))
+    (if (and (require 'notifications nil t) (fboundp 'notifications-notify))
+        (ignore-errors (notifications-notify :title title :body body :app-name "Delta Chat"))
+      (message "%s: %s" title body))))
+
+(defun deltachat--mode-line ()
+  (when deltachat--activity
+    (concat " dc["
+            (mapconcat (lambda (a) (format "%s:%d" (truncate-string-to-width (cadr a) 12) (cddr a)))
+                       deltachat--activity ",")
+            "]")))
+
+(defun deltachat-next-unread ()
+  "Show the chat that most recently got a message not seen yet."
+  (interactive)
+  (if-let* ((key (caar deltachat--activity)))
+      (deltachat-open-chat (car key) (cdr key))
+    (message "No new messages")))
+
+;;;; Commands in a chat buffer
+
+(defun deltachat--msg-at-point ()
+  (or (get-text-property (point) 'deltachat-msg)
+      (and (> (point) (point-min)) (get-text-property (1- (point)) 'deltachat-msg))
+      (user-error "No message here")))
+
+(defun deltachat--send (data)
+  "Send the MessageData alist DATA to this buffer's chat and show it."
+  (let* ((data (if deltachat--quote (cons `(quotedMessageId . ,deltachat--quote) data) data))
+         (id (deltachat-call-sync "send_msg" deltachat--account deltachat--chat data)))
+    (setq deltachat--quote nil)
+    (deltachat--put-message id (deltachat--fetch deltachat--account id))
+    id))
+
+(defun deltachat--take-input ()
+  (prog1 (string-trim (buffer-substring-no-properties deltachat--input-marker (point-max)))
+    (delete-region deltachat--input-marker (point-max))))
+
+(defun deltachat-return ()
+  "Send the input, or go to the input when point is above it."
+  (interactive)
+  (if (< (point) deltachat--input-marker)
+      (goto-char (point-max))
+    (deltachat-send-input)))
+
+(defun deltachat-send-input ()
+  "Send what is typed after the prompt."
+  (interactive)
+  (let ((text (string-trim (buffer-substring-no-properties deltachat--input-marker (point-max)))))
+    (when (string-empty-p text) (user-error "Nothing to send"))
+    (deltachat--send `((text . ,text)))
+    (deltachat--take-input)))
+
+(defun deltachat-attach (file)
+  "Send FILE, with the input as its text."
+  (interactive "fSend file: ")
+  (let ((text (string-trim (buffer-substring-no-properties deltachat--input-marker (point-max))))
+        (file (expand-file-name file)))
+    (deltachat--send `((file . ,file) (filename . ,(file-name-nondirectory file))
+                       ,@(unless (string-empty-p text) `((text . ,text)))))
+    (deltachat--take-input)))
+
+(defun deltachat-reply ()
+  "Make the next message a reply to the message at point."
+  (interactive)
+  (setq deltachat--quote (deltachat--msg-at-point))
+  (goto-char (point-max))
+  (force-mode-line-update))
+
+(defun deltachat-cancel-reply ()
+  "Send the next message without quote."
+  (interactive)
+  (setq deltachat--quote nil)
+  (force-mode-line-update))
+
+(defun deltachat-react (reaction)
+  "React with REACTION to the message at point; an empty one takes mine back."
+  (interactive (list (read-string "Reaction (empty removes): " nil nil "👍")))
+  (deltachat-call-sync "send_reaction" deltachat--account (deltachat--msg-at-point)
+                       (if (string-empty-p reaction) [] (vector reaction))))
+
+(defun deltachat-edit (text)
+  "Replace the text of my message at point with TEXT, for everyone."
+  (interactive
+   (let ((id (deltachat--msg-at-point)))
+     (unless (get-text-property (point) 'deltachat-out) (user-error "Only my own messages can be edited"))
+     (list (read-string "Edit: " (alist-get 'text (deltachat--fetch deltachat--account id))))))
+  (deltachat-call-sync "send_edit_request" deltachat--account (deltachat--msg-at-point) text))
+
+(defun deltachat-delete (everyone)
+  "Delete the message at point here.\nWith prefix argument EVERYONE, delete it for all members."
+  (interactive "P")
+  (let ((id (deltachat--msg-at-point)))
+    (when (yes-or-no-p (if everyone "Delete this message for everyone? " "Delete this message here? "))
+      (deltachat-call-sync (if everyone "delete_messages_for_all" "delete_messages")
+                           deltachat--account (vector id))
+      (deltachat--put-message id nil))))
+
+(defun deltachat--file-at-point ()
+  (or (get-text-property (point) 'deltachat-file)
+      (user-error "This message has no file")))
+
+(defun deltachat-open-attachment ()
+  "Open the file of the message at point."
+  (interactive)
+  (funcall deltachat-open-file-function (deltachat--file-at-point)))
+
+(defun deltachat-save-attachment (target)
+  "Copy the file of the message at point to TARGET."
+  (interactive
+   (let ((msg (deltachat--fetch deltachat--account (deltachat--msg-at-point))))
+     (unless (alist-get 'file msg) (user-error "This message has no file"))
+     (list (read-file-name "Save to: " nil nil nil (alist-get 'fileName msg)))))
+  (let ((file (deltachat--file-at-point)))
+    (copy-file file (if (file-directory-p target)
+                        (expand-file-name (file-name-nondirectory file) target)
+                      target)
+               1)))
+
+(defun deltachat-download ()
+  "Download the full message at point, for files not fetched automatically."
+  (interactive)
+  (deltachat-call-sync "download_full_message" deltachat--account (deltachat--msg-at-point)))
+
+(defun deltachat-accept ()
+  "Accept the contact request of this chat."
+  (interactive)
+  (deltachat-call-sync "accept_chat" deltachat--account deltachat--chat)
+  (deltachat--load-info))
+
+;;;; The chat list
+
+(defvar deltachat--chatlist-timer nil)
+
+(defvar deltachat-list-mode-map
+  (let ((map (make-sparse-keymap)))
+    (set-keymap-parent map tabulated-list-mode-map)
+    (define-key map (kbd "RET") #'deltachat-list-open)
+    (define-key map (kbd "g") #'deltachat-list-refresh)
+    (define-key map (kbd "a") #'deltachat-list-accept)
+    (define-key map (kbd "j") #'deltachat-join)
+    (define-key map (kbd "i") #'deltachat-invite-link)
+    (define-key map (kbd "C-c C-SPC") #'deltachat-next-unread)
+    map))
+
+(define-derived-mode deltachat-list-mode tabulated-list-mode "Delta Chat"
+  "The chats of all Delta Chat profiles.
+\\{deltachat-list-mode-map}"
+  (setq tabulated-list-padding 1)
+  (setq-local revert-buffer-function (lambda (&rest _) (deltachat-list-refresh))))
+
+(defun deltachat--chatlist-changed ()
+  "Refresh the chat list soon, once for a burst of changes."
+  (when (and (get-buffer "*deltachat*") (not deltachat--chatlist-timer))
+    (setq deltachat--chatlist-timer
+          (run-at-time 0.3 nil (lambda ()
+                                 (setq deltachat--chatlist-timer nil)
+                                 (when (and (process-live-p deltachat--process)
+                                            (get-buffer "*deltachat*"))
+                                   (with-current-buffer "*deltachat*"
+                                     (deltachat-list-refresh))))))))
+
+(defun deltachat--chatlist-entries ()
+  (let* ((accounts (deltachat--accounts)) (several (cdr accounts)) entries)
+    (dolist (account accounts)
+      (let* ((ids (deltachat-call-sync "get_chatlist_entries" (car account) :null :null :null))
+             (items (and ids (deltachat-call-sync "get_chatlist_items_by_entries"
+                                                  (car account) (vconcat ids)))))
+        (dolist (id ids)
+          (let ((item (deltachat--lookup items id)))
+            (when (equal (alist-get 'kind item) "ChatListItem")
+              (let* ((fresh (or (alist-get 'freshMessageCounter item) 0))
+                     (face (cond ((alist-get 'isMuted item) 'shadow) ((> fresh 0) 'deltachat-fresh)))
+                     (name (concat (alist-get 'name item)
+                                   (when (alist-get 'isContactRequest item) " (request)")
+                                   (when (alist-get 'isPinned item) " (pinned)")))
+                     (summary (string-join (seq-remove #'string-empty-p
+                                                       (delq nil (list (alist-get 'summaryText1 item)
+                                                                       (alist-get 'summaryText2 item))))
+                                           ": ")))
+                (push (list (cons (car account) id)
+                            (vconcat
+                             (when several (list (cdr account)))
+                             (list (if (> fresh 0) (propertize (number-to-string fresh) 'face face) "")
+                                   (if face (propertize name 'face face) name)
+                                   (replace-regexp-in-string "\n" " " summary))))
+                      entries)))))))
+    (nreverse entries)))
+
+(defun deltachat-list-refresh ()
+  "Load the chat list again."
+  (interactive)
+  (let ((several (cdr (deltachat--accounts))))
+    (setq tabulated-list-format
+          (vconcat (when several '(("Profile" 12 nil)))
+                   '(("New" 4 nil :right-align t) ("Chat" 28 nil) ("Last message" 0 nil))))
+    (setq tabulated-list-entries (deltachat--chatlist-entries))
+    (tabulated-list-init-header)
+    (tabulated-list-print t)))
+
+(defun deltachat-list ()
+  "Show the chats of all profiles."
+  (interactive)
+  (deltachat-start)
+  (let ((buf (get-buffer-create "*deltachat*")))
+    (with-current-buffer buf
+      (unless (derived-mode-p 'deltachat-list-mode) (deltachat-list-mode))
+      (deltachat-list-refresh))
+    (pop-to-buffer-same-window buf)
+    (unless (deltachat--accounts)
+      (message "No profile in %s: M-x deltachat-import-backup, deltachat-add-second-device or deltachat-create-profile"
+               deltachat-accounts-dir))
+    buf))
+
+(defun deltachat-list-open ()
+  "Open the chat on this line."
+  (interactive)
+  (pcase-let ((`(,account . ,chat) (or (tabulated-list-get-id) (user-error "No chat here"))))
+    (deltachat-open-chat account chat)))
+
+(defun deltachat-list-accept ()
+  "Accept the contact request on this line."
+  (interactive)
+  (pcase-let ((`(,account . ,chat) (or (tabulated-list-get-id) (user-error "No chat here"))))
+    (deltachat-call-sync "accept_chat" account chat)
+    (deltachat-list-refresh)))
+
+;;;###autoload
+(defun deltachat ()
+  "Start Delta Chat and show the chat list."
+  (interactive)
+  (deltachat-list))
+
+(provide 'deltachat)
+;;; deltachat.el ends here
