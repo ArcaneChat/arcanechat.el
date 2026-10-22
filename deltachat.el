@@ -373,6 +373,22 @@ Maps (ACCOUNT . CHAT) to message ids, or to t for all of them.")
 
 ;;;; Starting and stopping
 
+(defun deltachat--maybe-network ()
+  "Tell core the network may have changed, so it reconnects now instead of later."
+  (when (process-live-p deltachat--process)
+    (deltachat-call "maybe_network" nil)))
+
+(defvar deltachat--last-tick nil "When `deltachat--tick' last ran.")
+(defvar deltachat--tick-timer nil)
+
+(defun deltachat--tick (&optional now)
+  "Run every 30 seconds; when it runs much later, the machine slept, so reconnect.
+NOW is the time to take as the present."
+  (let ((now (or now (float-time))))
+    (when (and deltachat--last-tick (> (- now deltachat--last-tick) 90))
+      (deltachat--maybe-network))
+    (setq deltachat--last-tick now)))
+
 (defun deltachat--server-program ()
   (let ((name (expand-file-name deltachat-rpc-server)))
     (or (and (file-executable-p name) (not (file-directory-p name)) name)
@@ -405,6 +421,9 @@ Maps (ACCOUNT . CHAT) to message ids, or to t for all of them.")
         (setq deltachat--core-version (alist-get 'deltachat_core_version info)))
       (deltachat-call-sync "start_io_for_all_accounts")
       (deltachat--poll-events)
+      (setq deltachat--last-tick (float-time))
+      (unless deltachat--tick-timer
+        (setq deltachat--tick-timer (run-at-time 30 30 #'deltachat--tick)))
       (add-hook 'kill-emacs-hook #'deltachat-quit)
       (unless (member '(:eval (deltachat--mode-line)) global-mode-string)
         (setq global-mode-string
@@ -429,6 +448,8 @@ Maps (ACCOUNT . CHAT) to message ids, or to t for all of them.")
     (when (process-live-p deltachat--process)
       (delete-process deltachat--process))
     (when deltachat--flush-timer (cancel-timer deltachat--flush-timer))
+    (when deltachat--tick-timer (cancel-timer deltachat--tick-timer))
+    (setq deltachat--tick-timer nil)
     (setq deltachat--quitting nil deltachat--flush-timer nil deltachat--activity nil
           deltachat--arrived nil deltachat--dirty-info nil deltachat--list-stale nil)
     (clrhash deltachat--dirty)
@@ -1540,7 +1561,7 @@ The file is copied under its real name first, since core keeps it under another.
   "The chats of all Delta Chat profiles.
 \\{deltachat-list-mode-map}"
   (setq tabulated-list-padding 1)
-  (setq-local revert-buffer-function (lambda (&rest _) (deltachat-list-refresh)))
+  (setq-local revert-buffer-function (lambda (&rest _) (deltachat--maybe-network) (deltachat-list-refresh)))
   (add-hook 'window-buffer-change-functions #'deltachat--list-shown nil t)
   (add-hook 'kill-buffer-hook #'deltachat--list-killed nil t)
   (setq mode-line-process '(:eval (unless (process-live-p deltachat--process) " stopped"))))
@@ -1718,8 +1739,11 @@ With SEVERAL profiles, the first column names the profile."
     (nreverse entries)))
 
 (defun deltachat-list-refresh ()
-  "Load the chat list again."
+  "Load the chat list again.
+Called by hand, it first tells core that the network may have changed,
+as after waking up, so that it reconnects right away."
   (interactive)
+  (when (called-interactively-p 'any) (deltachat--maybe-network))
   (setq deltachat--list-stale t)
   (deltachat--refresh-list-async))
 
@@ -1880,6 +1904,7 @@ Those are the blocked ones or the others, matching the search."
 (defun deltachat ()
   "Start Delta Chat and show the chat list."
   (interactive)
+  (deltachat--maybe-network)
   (deltachat-list))
 
 (provide 'deltachat)

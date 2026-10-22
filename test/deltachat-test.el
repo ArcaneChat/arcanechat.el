@@ -1075,6 +1075,45 @@ Timers are not started; BODY calls `deltachat--flush' itself."
               (should (equal (length kill-ring) 1)))
           (kill-buffer buf))))))
 
+(ert-deftest deltachat-test-maybe-network-before-a-manual-refresh ()
+  (deltachat-test--with-server
+      (lambda (method _params)
+        (pcase method
+          ("get_all_account_ids" '(1))
+          ("get_account_info" '((kind . "Configured") (displayName . "me")))
+          ("get_chatlist_entries" '(10))
+          ("get_chatlist_items_by_entries" '((\10 . ((kind . "ChatListItem") (id . 10) (name . "Trip")
+                                                    (freshMessageCounter . 0)))))))
+    (let ((buf (get-buffer-create "*deltachat*")))
+      (unwind-protect
+          (with-current-buffer buf
+            (deltachat-list-mode)
+            (set-window-buffer (selected-window) buf)
+            ;; g tells core first that the network may have changed
+            (call-interactively (lookup-key deltachat-list-mode-map "g"))
+            (let ((order (mapcar #'car (reverse calls))))
+              (should (member "maybe_network" order))
+              (should (< (cl-position "maybe_network" order :test #'equal)
+                         (cl-position "get_chatlist_entries" order :test #'equal))))
+            ;; a refresh because of events does not
+            (setq calls nil)
+            (deltachat-test--event "ChatlistChanged")
+            (deltachat--flush)
+            (should (assoc "get_chatlist_entries" calls))
+            (should-not (assoc "maybe_network" calls)))
+        (kill-buffer buf)))))
+
+(ert-deftest deltachat-test-maybe-network-after-waking-up ()
+  (deltachat-test--with-server #'ignore
+    (let ((deltachat--last-tick 1000.0))
+      ;; the 30 second timer comes on time: nothing to do
+      (deltachat--tick 1030.0)
+      (should-not (assoc "maybe_network" calls))
+      ;; it comes ten minutes late: the machine slept
+      (deltachat--tick 1630.0)
+      (should (assoc "maybe_network" calls))
+      (should (= deltachat--last-tick 1630.0)))))
+
 (ert-deftest deltachat-test-events-never-wait-for-the-server ()
   (defvar deltachat-test--msgs)
   (let ((deltachat-test--msgs (list (deltachat-test--msg 1))))

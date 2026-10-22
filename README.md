@@ -47,6 +47,12 @@ Delta Chat keeps running, open chats stay, and new commands and keys work at onc
 `M-x revert-buffer` in a chat draws it anew with the new code, keeping what is typed;
 new chats are drawn with it anyway.
 
+## After sleep
+
+When the machine wakes up, Delta Chat notices the gap in its 30 second timer
+and tells core that the network may have changed, so it reconnects at once;
+`g` in the chat list and `M-x deltachat` do the same.
+
 ## A profile for Emacs
 
 Emacs works with the profiles already in `deltachat-accounts-dir`.
@@ -71,7 +77,7 @@ In the chat list:
 | Key       | Does                                   |
 |-----------|----------------------------------------|
 | RET       | open the chat                          |
-| g         | refresh                                |
+| g         | refresh, telling core first to reconnect if needed |
 | u         | only chats with unread messages, again for all |
 | l         | leave the group on the line, or delete the chat |
 | e         | archive the chat on the line, or unarchive it    |
