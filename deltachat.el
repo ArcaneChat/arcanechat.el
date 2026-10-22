@@ -1027,6 +1027,8 @@ Without IDS, all messages in the buffer count."
     (define-key map (kbd "a") #'deltachat-list-accept)
     (define-key map (kbd "j") #'deltachat-join)
     (define-key map (kbd "i") #'deltachat-invite-link)
+    (define-key map (kbd "u") #'deltachat-list-toggle-unread)
+    (define-key map (kbd "/") #'deltachat-list-search)
     (define-key map (kbd "C-c C-SPC") #'deltachat-next-unread)
     map))
 
@@ -1042,18 +1044,42 @@ Without IDS, all messages in the buffer count."
   (setq deltachat--list-stale t)
   (deltachat--schedule))
 
+(defvar-local deltachat--list-query nil
+  "The query the chat list shows the chats of, like \"is:unread\"; nil for all.")
+
+(defun deltachat-list-toggle-unread ()
+  "Show only the chats with unread messages, or all chats again."
+  (interactive)
+  (deltachat--set-list-query (unless (equal deltachat--list-query "is:unread") "is:unread")))
+
+(defun deltachat-list-search (query)
+  "Show only the chats matching QUERY; an empty QUERY shows all chats."
+  (interactive (list (read-string "Search chats (empty shows all): ")))
+  (deltachat--set-list-query (unless (string-empty-p (string-trim query)) (string-trim query))))
+
+(defun deltachat--set-list-query (query)
+  (with-current-buffer (get-buffer-create "*deltachat*")
+    (setq deltachat--list-query query)
+    (setq mode-name (pcase query
+                      ('nil "Delta Chat")
+                      ("is:unread" "Delta Chat[unread]")
+                      (_ (format "Delta Chat[%s]" query))))
+    (force-mode-line-update)
+    (deltachat-list-refresh)))
+
 (defun deltachat--refresh-list-async ()
   "Load the chat list again if it is on screen, else when it shows next."
   (let ((buf (get-buffer "*deltachat*")))
     (setq deltachat--list-stale (and buf (not (deltachat--visible-p buf))))
     (when (and buf (not deltachat--list-stale))
+      (let ((query (or (buffer-local-value 'deltachat--list-query buf) :null)))
       (deltachat--with-accounts
        (lambda (accounts)
          (deltachat--gather
           (mapcar (lambda (account)
                     (lambda (k)
                       (deltachat--call-k
-                       "get_chatlist_entries" (list (car account) :null :null :null)
+                       "get_chatlist_entries" (list (car account) :null query :null)
                        (lambda (ids)
                          (if (null ids)
                              (funcall k (list account nil nil))
@@ -1061,7 +1087,7 @@ Without IDS, all messages in the buffer count."
                                               (list (car account) (vconcat ids))
                                               (lambda (items) (funcall k (list account ids items)))))))))
                   accounts)
-          (lambda (lists) (deltachat--print-list accounts lists))))))))
+          (lambda (lists) (deltachat--print-list accounts lists)))))))))
 
 (defun deltachat--print-list (accounts lists)
   "Show the chat LISTS, each (ACCOUNT IDS ITEMS), of ACCOUNTS."

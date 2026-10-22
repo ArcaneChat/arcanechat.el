@@ -62,6 +62,8 @@ In the chat list:
 |-----------|----------------------------------------|
 | RET       | open the chat                          |
 | g         | refresh                                |
+| u         | only chats with unread messages, again for all |
+| /         | only chats matching a search, empty for all    |
 | a         | accept the contact request on the line |
 | j         | open an invite link                    |
 | i         | copy my invite link                    |

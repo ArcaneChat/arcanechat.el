@@ -310,6 +310,49 @@ Timers are not started; BODY calls `deltachat--flush' itself."
             (should-not deltachat--list-stale))
         (kill-buffer buf)))))
 
+(ert-deftest deltachat-test-chat-list-filters ()
+  (deltachat-test--with-server
+      (lambda (method params)
+        (pcase method
+          ("get_all_account_ids" '(1))
+          ("get_account_info" '((kind . "Configured") (displayName . "me")))
+          ("get_chatlist_entries" (pcase (nth 2 params)
+                                    ("is:unread" '(10))
+                                    ("Bo" '(11))
+                                    (_ '(10 11))))
+          ("get_chatlist_items_by_entries"
+           (cl-loop for id across (nth 1 params)
+                    collect (cons (intern (number-to-string id))
+                                  `((kind . "ChatListItem") (id . ,id)
+                                    (name . ,(if (= id 10) "Alice" "Bob"))
+                                    (freshMessageCounter . ,(if (= id 10) 3 0))))))))
+    (let ((buf (get-buffer-create "*deltachat*")))
+      (unwind-protect
+          (with-current-buffer buf
+            (deltachat-list-mode)
+            (set-window-buffer (selected-window) buf)
+            (deltachat-list-refresh)
+            (should (equal (mapcar #'car tabulated-list-entries) '((1 . 10) (1 . 11))))
+            (deltachat-list-toggle-unread)
+            (should (equal (nth 3 (assoc "get_chatlist_entries" calls)) "is:unread"))
+            (should (equal (mapcar #'car tabulated-list-entries) '((1 . 10))))
+            (should (string-match-p "unread" mode-name))
+            ;; the filter stays when the list loads again after events
+            (deltachat-test--event "ChatlistChanged")
+            (deltachat--flush)
+            (should (equal (mapcar #'car tabulated-list-entries) '((1 . 10))))
+            (deltachat-list-toggle-unread)
+            (should (equal (mapcar #'car tabulated-list-entries) '((1 . 10) (1 . 11))))
+            (should-not (string-match-p "unread" mode-name))
+            ;; a search goes through the same parameter, empty ends it
+            (deltachat-list-search "Bo")
+            (should (equal (mapcar #'car tabulated-list-entries) '((1 . 11))))
+            (should (string-match-p "Bo" mode-name))
+            (deltachat-list-search "")
+            (should (equal (mapcar #'car tabulated-list-entries) '((1 . 10) (1 . 11))))
+            (should (eq (nth 3 (assoc "get_chatlist_entries" calls)) :null)))
+        (kill-buffer buf)))))
+
 (ert-deftest deltachat-test-events-never-wait-for-the-server ()
   (defvar deltachat-test--msgs)
   (let ((deltachat-test--msgs (list (deltachat-test--msg 1))))
