@@ -1531,6 +1531,7 @@ The file is copied under its real name first, since core keeps it under another.
   (define-key map (kbd "A") #'deltachat-list-toggle-archived)
   (define-key map (kbd "c") #'deltachat-contacts)
   (define-key map (kbd "e") #'deltachat-list-archive)
+  (define-key map (kbd "m") #'deltachat-list-mute)
   (define-key map (kbd "/") #'deltachat-list-search)
   (define-key map (kbd "C-c C-SPC") #'deltachat-next-unread))
 
@@ -1581,6 +1582,30 @@ The file is copied under its real name first, since core keeps it under another.
   "Show only the archived chats, or the other chats again."
   (interactive)
   (deltachat--set-list-query nil (not deltachat--list-archived)))
+
+(defun deltachat-list-mute ()
+  "Mute the chat on this line, for a time asked for with one key.
+A muted chat is unmuted."
+  (interactive)
+  (pcase-let* ((`(,account . ,chat) (or (tabulated-list-get-id) (user-error "No chat here")))
+               (info (deltachat-call-sync "get_basic_chat_info" account chat))
+               (name (alist-get 'name info))
+               (duration
+                (if (alist-get 'isMuted info)
+                    '((kind . "NotMuted"))
+                  (pcase (car (read-multiple-choice
+                               (format "Mute %s for" name)
+                               '((?h "1 hour") (?8 "8 hours") (?d "1 day") (?w "7 days")
+                                 (?f "forever") (?c "cancel"))))
+                    (?h '((kind . "Until") (duration . 3600)))
+                    (?8 '((kind . "Until") (duration . 28800)))
+                    (?d '((kind . "Until") (duration . 86400)))
+                    (?w '((kind . "Until") (duration . 604800)))
+                    (?f '((kind . "Forever")))))))
+    (when duration
+      (deltachat-call-sync "set_chat_mute_duration" account chat duration)
+      (message "%s %s" (if (equal (alist-get 'kind duration) "NotMuted") "Unmuted" "Muted") name)
+      (deltachat-list-refresh))))
 
 (defun deltachat-list-archive ()
   "Archive the chat on this line, or unarchive it if it is archived."
@@ -1657,7 +1682,8 @@ With SEVERAL profiles, the first column names the profile."
                      (face (cond ((alist-get 'isMuted item) 'shadow) ((> fresh 0) 'deltachat-fresh)))
                      (name (concat (alist-get 'name item)
                                    (when (alist-get 'isContactRequest item) " (request)")
-                                   (when (alist-get 'isPinned item) " (pinned)")))
+                                   (when (alist-get 'isPinned item) " (pinned)")
+                                   (when (alist-get 'isMuted item) " (muted)")))
                      (summary (string-join (seq-remove #'string-empty-p
                                                        (delq nil (list (alist-get 'summaryText1 item)
                                                                        (alist-get 'summaryText2 item))))

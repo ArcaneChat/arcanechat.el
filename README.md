@@ -42,12 +42,10 @@ the chat list then says `stopped` in its mode line, and `M-x deltachat` starts i
 
 ## Updating
 
-Each delivered version has a higher `Version:` in the header of `deltachat.el`.
 `M-x package-install-file` on a newer `deltachat.el` replaces the running code in place:
 Delta Chat keeps running, open chats stay, and new commands and keys work at once.
 `M-x revert-buffer` in a chat draws it anew with the new code, keeping what is typed;
-new chats are drawn with it anyway. The older version stays installed next to it
-until `M-x package-delete` removes it; Emacs always loads the newest.
+new chats are drawn with it anyway.
 
 ## A profile for Emacs
 
@@ -77,6 +75,7 @@ In the chat list:
 | u         | only chats with unread messages, again for all |
 | l         | leave the group on the line, or delete the chat |
 | e         | archive the chat on the line, or unarchive it    |
+| m         | mute the chat on the line for 1 hour to forever, or unmute it |
 | A         | only the archived chats, again for the others    |
 | c         | the contacts, RET on one opens the chat with it; / searches |
 

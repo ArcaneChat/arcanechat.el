@@ -987,6 +987,52 @@ Timers are not started; BODY calls `deltachat--flush' itself."
               (should (equal (tabulated-list-get-id) '(1 . 12))))
           (kill-buffer buf))))))
 
+(ert-deftest deltachat-test-mute-and-unmute-chats ()
+  (let ((muted nil) offered)
+    (deltachat-test--with-server
+        (lambda (method params)
+          (pcase method
+            ("get_all_account_ids" '(1))
+            ("get_account_info" '((kind . "Configured") (displayName . "me")))
+            ("get_chatlist_entries" '(10))
+            ("get_chatlist_items_by_entries"
+             `((\10 . ((kind . "ChatListItem") (id . 10) (name . "Trip") (isMuted . ,muted)
+                       (freshMessageCounter . 0)))))
+            ("get_basic_chat_info" `((id . 10) (name . "Trip") (isMuted . ,muted)))
+            ("set_chat_mute_duration"
+             (setq muted (not (equal (alist-get 'kind (nth 2 params)) "NotMuted"))) nil)))
+      (let ((buf (get-buffer-create "*deltachat*")) (answer ?d))
+        (cl-letf (((symbol-function 'read-multiple-choice)
+                   (lambda (prompt choices &rest _) (setq offered (cons prompt choices)) (assq answer choices))))
+          (unwind-protect
+              (with-current-buffer buf
+                (deltachat-list-mode)
+                (set-window-buffer (selected-window) buf)
+                (deltachat-list-refresh)
+                (should (eq (lookup-key deltachat-list-mode-map "m") #'deltachat-list-mute))
+                (goto-char (point-min))
+                ;; muting asks for how long, with one key
+                (deltachat-list-mute)
+                (should (string-match-p "Mute Trip" (car offered)))
+                (should (equal (mapcar #'car (cdr offered)) '(?h ?8 ?d ?w ?f ?c)))
+                (should (equal (nth 3 (assoc "set_chat_mute_duration" calls))
+                               '((kind . "Until") (duration . 86400))))
+                (should (string-match-p "Trip (muted)" (buffer-string)))
+                ;; a muted chat is unmuted without asking
+                (setq offered nil)
+                (deltachat-list-mute)
+                (should-not offered)
+                (should (equal (nth 3 (assoc "set_chat_mute_duration" calls)) '((kind . "NotMuted"))))
+                (should-not (string-match-p "(muted)" (buffer-string)))
+                ;; forever, and cancel does nothing
+                (setq answer ?f)
+                (deltachat-list-mute)
+                (should (equal (nth 3 (assoc "set_chat_mute_duration" calls)) '((kind . "Forever"))))
+                (setq muted nil answer ?c calls nil)
+                (deltachat-list-mute)
+                (should-not (assoc "set_chat_mute_duration" calls)))
+            (kill-buffer buf)))))))
+
 (ert-deftest deltachat-test-events-never-wait-for-the-server ()
   (defvar deltachat-test--msgs)
   (let ((deltachat-test--msgs (list (deltachat-test--msg 1))))
