@@ -1590,9 +1590,21 @@ The file is copied under its real name first, since core keeps it under another.
                    '(("New" 4 nil :right-align t) ("Chat" 28 nil) ("Last message" 0 nil))))
     (setq tabulated-list-entries (deltachat--chatlist-entries (cdr accounts) lists))
     (tabulated-list-init-header)
-    (let ((windows (get-buffer-window-list (current-buffer) nil t)))
-      (tabulated-list-print t)
-      (dolist (w windows) (set-window-point w (point))))))
+    (deltachat--print-keeping-place)))
+
+(defun deltachat--print-keeping-place ()
+  "Print the tabulated list, keeping point on its entry, or on its line if it went."
+  (let* ((windows (get-buffer-window-list (current-buffer) nil t))
+         (id (tabulated-list-get-id))
+         (line (line-number-at-pos)))
+    (tabulated-list-print t)
+    (unless (or (null id) (equal (tabulated-list-get-id) id))
+      (goto-char (point-min))
+      (forward-line (1- line))
+      ;; past the last entry, go back to it
+      (while (and (not (tabulated-list-get-id)) (> (line-number-at-pos) 1))
+        (forward-line -1)))
+    (dolist (w windows) (set-window-point w (point)))))
 
 (defun deltachat--list-shown (window)
   (when (and deltachat--list-stale (eq (window-buffer window) (get-buffer "*deltachat*")))
@@ -1759,7 +1771,7 @@ Those are the blocked ones or the others, matching the search."
                    '(("Contact" 30 nil) ("Seen" 0 nil))))
     (setq tabulated-list-entries (deltachat--contact-entries several))
     (tabulated-list-init-header)
-    (tabulated-list-print t)))
+    (deltachat--print-keeping-place)))
 
 (defun deltachat-contacts ()
   "Show the contacts of all profiles; RET on one opens the chat with it."

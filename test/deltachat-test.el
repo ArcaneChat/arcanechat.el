@@ -884,6 +884,46 @@ Timers are not started; BODY calls `deltachat--flush' itself."
                 (should (equal (mapcar #'car tabulated-list-entries) '((1 . 12)))))
             (kill-buffer buf)))))))
 
+(ert-deftest deltachat-test-cursor-stays-when-a-chat-goes ()
+  (let ((chats '(10 11 12 13)))
+    (deltachat-test--with-server
+        (lambda (method params)
+          (pcase method
+            ("get_all_account_ids" '(1))
+            ("get_account_info" '((kind . "Configured") (displayName . "me")))
+            ("get_chatlist_entries" chats)
+            ("get_chatlist_items_by_entries"
+             (cl-loop for id across (nth 1 params)
+                      collect (cons (intern (number-to-string id))
+                                    `((kind . "ChatListItem") (id . ,id) (name . ,(format "chat %d" id))
+                                      (freshMessageCounter . 0)))))))
+      (let ((buf (get-buffer-create "*deltachat*")))
+        (unwind-protect
+            (with-current-buffer buf
+              (deltachat-list-mode)
+              (set-window-buffer (selected-window) buf)
+              (deltachat-list-refresh)
+              (goto-char (point-min))
+              (search-forward "chat 11")
+              ;; chat 11 goes: the cursor stays on its line, now chat 12
+              (setq chats '(10 12 13))
+              (deltachat-list-refresh)
+              (should (equal (tabulated-list-get-id) '(1 . 12)))
+              (should (= (window-point) (point)))
+              ;; the last one goes: the cursor moves up to the new last
+              (goto-char (point-min))
+              (search-forward "chat 13")
+              (setq chats '(10 12))
+              (deltachat-list-refresh)
+              (should (equal (tabulated-list-get-id) '(1 . 12)))
+              ;; a chat that stays keeps the cursor, wherever it moves
+              (goto-char (point-min))
+              (search-forward "chat 12")
+              (setq chats '(9 10 12))
+              (deltachat-list-refresh)
+              (should (equal (tabulated-list-get-id) '(1 . 12))))
+          (kill-buffer buf))))))
+
 (ert-deftest deltachat-test-events-never-wait-for-the-server ()
   (defvar deltachat-test--msgs)
   (let ((deltachat-test--msgs (list (deltachat-test--msg 1))))
