@@ -1678,9 +1678,12 @@ With SEVERAL profiles, the first column names the profile."
   (set-keymap-parent map tabulated-list-mode-map)
   (define-key map (kbd "RET") #'deltachat-contacts-open)
   (define-key map (kbd "g") #'deltachat-contacts-refresh)
-  (define-key map (kbd "/") #'deltachat-contacts-search))
+  (define-key map (kbd "/") #'deltachat-contacts-search)
+  (define-key map (kbd "B") #'deltachat-contacts-toggle-blocked)
+  (define-key map (kbd "b") #'deltachat-contacts-block))
 
 (defvar-local deltachat--contacts-query nil "What the contact list is narrowed to.")
+(defvar-local deltachat--contacts-blocked nil "Whether the contact list shows the blocked ones.")
 
 (define-derived-mode deltachat-contacts-mode tabulated-list-mode "Delta Chat contacts"
   "The contacts of all Delta Chat profiles; RET opens the chat with one.
@@ -1693,8 +1696,7 @@ With SEVERAL profiles, the first column names the profile."
 With SEVERAL profiles, the first column names the profile."
   (let (entries)
     (dolist (account (deltachat--accounts))
-      (dolist (contact (deltachat-call-sync "get_contacts" (car account) 0
-                                            (or deltachat--contacts-query :null)))
+      (dolist (contact (deltachat--contacts-of (car account)))
         (let ((name (alist-get 'displayName contact))
               (color (alist-get 'color contact)))
           (push (list (cons (car account) (alist-get 'id contact))
@@ -1707,6 +1709,46 @@ With SEVERAL profiles, the first column names the profile."
                                          'face 'shadow))))
                 entries))))
     (nreverse entries)))
+
+(defun deltachat--contacts-of (account)
+  "Return the contacts of ACCOUNT that the list shows.
+Those are the blocked ones or the others, matching the search."
+  (if (not deltachat--contacts-blocked)
+      (deltachat-call-sync "get_contacts" account 0 (or deltachat--contacts-query :null))
+    ;; core searches only the unblocked ones, so the blocked are searched here
+    (seq-filter (lambda (contact)
+                  (or (null deltachat--contacts-query)
+                      (cl-some (lambda (field)
+                                 (string-match-p (regexp-quote deltachat--contacts-query)
+                                                 (or (alist-get field contact) "")))
+                               '(displayName address))))
+                (deltachat-call-sync "get_blocked_contacts" account))))
+
+(defun deltachat--contacts-mode-name ()
+  (setq mode-name (concat "Delta Chat contacts"
+                          (when deltachat--contacts-blocked "[blocked]")
+                          (when deltachat--contacts-query (format "[%s]" deltachat--contacts-query)))))
+
+(defun deltachat-contacts-toggle-blocked ()
+  "Show only the blocked contacts, or the others again."
+  (interactive)
+  (setq deltachat--contacts-blocked (not deltachat--contacts-blocked))
+  (deltachat--contacts-mode-name)
+  (deltachat-contacts-refresh))
+
+(defun deltachat-contacts-block ()
+  "Block the contact on this line, after asking; unblock it if it is blocked."
+  (interactive)
+  (pcase-let* ((`(,account . ,contact) (or (tabulated-list-get-id) (user-error "No contact here")))
+               (name (substring-no-properties (aref (tabulated-list-get-entry)
+                                                    (if (cdr (deltachat--accounts)) 1 0)))))
+    (cond (deltachat--contacts-blocked
+           (deltachat-call-sync "unblock_contact" account contact)
+           (message "Unblocked %s" name))
+          ((y-or-n-p (format "Block %s? No messages from them will reach you. " name))
+           (deltachat-call-sync "block_contact" account contact)
+           (message "Blocked %s" name)))
+    (deltachat-contacts-refresh)))
 
 (defun deltachat-contacts-refresh ()
   "Load the contact list again."
@@ -1734,9 +1776,7 @@ With SEVERAL profiles, the first column names the profile."
   "Show only the contacts matching QUERY; an empty QUERY shows all."
   (interactive (list (read-string "Search contacts (empty shows all): ")))
   (setq deltachat--contacts-query (unless (string-empty-p (string-trim query)) (string-trim query)))
-  (setq mode-name (if deltachat--contacts-query
-                      (format "Delta Chat contacts[%s]" deltachat--contacts-query)
-                    "Delta Chat contacts"))
+  (deltachat--contacts-mode-name)
   (deltachat-contacts-refresh))
 
 (defun deltachat-contacts-open ()

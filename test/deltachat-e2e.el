@@ -47,7 +47,14 @@
   `(let* ((dir (make-temp-file "deltachat-e2e" t))
           (deltachat-accounts-dir (expand-file-name "accounts" dir))
           (deltachat-rpc-server (deltachat-e2e--server)))
-     (unwind-protect (progn ,@body)
+     (unwind-protect
+         ;; a rare failure at startup gave no clue, so a failing test shows what the server said
+         (condition-case err (progn ,@body)
+           ((error ert-test-failed)
+            (message "server process %S, stderr: %s\nlog:\n%s" deltachat--process (deltachat--stderr-tail)
+                     (if (get-buffer "*deltachat-log*")
+                         (with-current-buffer "*deltachat-log*" (buffer-string)) ""))
+            (signal (car err) (cdr err))))
        (deltachat-quit)
        (dolist (buf (buffer-list))
          (when (string-prefix-p "*dc: " (buffer-name buf)) (kill-buffer buf)))

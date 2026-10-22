@@ -833,6 +833,57 @@ Timers are not started; BODY calls `deltachat--flush' itself."
                 (should (string-match-p "rob" mode-name)))
             (kill-buffer buf)))))))
 
+(ert-deftest deltachat-test-blocked-contacts ()
+  (let ((blocked '(12)) asked)
+    (deltachat-test--with-server
+        (lambda (method params)
+          (let ((all '(((id . 11) (displayName . "Alice") (color . "#aa3300") (isKeyContact . t))
+                       ((id . 12) (displayName . "Spammer") (color . "#333333") (isKeyContact . t))
+                       ((id . 13) (displayName . "Sam") (color . "#333333") (isKeyContact . t)))))
+            (pcase method
+              ("get_all_account_ids" '(1))
+              ("get_account_info" '((kind . "Configured") (displayName . "me")))
+              ("get_contacts" (seq-remove (lambda (c) (memql (alist-get 'id c) blocked)) all))
+              ("get_blocked_contacts"
+               (mapcar (lambda (c) (cons '(isBlocked . t) c))
+                       (seq-filter (lambda (c) (memql (alist-get 'id c) blocked)) all)))
+              ("block_contact" (push (nth 1 params) blocked) nil)
+              ("unblock_contact" (setq blocked (delete (nth 1 params) blocked)) nil))))
+      (cl-letf (((symbol-function 'deltachat-start) #'ignore)
+                ((symbol-function 'y-or-n-p) (lambda (prompt) (setq asked prompt) t)))
+        (let ((buf (deltachat-contacts)))
+          (unwind-protect
+              (with-current-buffer buf
+                (should (eq (lookup-key deltachat-contacts-mode-map "B") #'deltachat-contacts-toggle-blocked))
+                (should (eq (lookup-key deltachat-contacts-mode-map "b") #'deltachat-contacts-block))
+                (should (equal (mapcar #'car tabulated-list-entries) '((1 . 11) (1 . 13))))
+                ;; B shows the blocked ones only
+                (deltachat-contacts-toggle-blocked)
+                (should (equal (mapcar #'car tabulated-list-entries) '((1 . 12))))
+                (should (string-match-p "You blocked the contact" (buffer-string)))
+                (should (string-match-p "blocked" mode-name))
+                ;; b there unblocks, without asking
+                (goto-char (point-min))
+                (deltachat-contacts-block)
+                (should-not asked)
+                (should (equal (nthcdr 1 (assoc "unblock_contact" calls)) '(1 12)))
+                (should-not tabulated-list-entries)
+                (deltachat-contacts-toggle-blocked)
+                (should (equal (mapcar #'car tabulated-list-entries) '((1 . 11) (1 . 12) (1 . 13))))
+                ;; and in the normal list blocks, after asking
+                (goto-char (point-min))
+                (search-forward "Spammer")
+                (deltachat-contacts-block)
+                (should (string-match-p "Block Spammer" asked))
+                (should (equal (nthcdr 1 (assoc "block_contact" calls)) '(1 12)))
+                (should (equal (mapcar #'car tabulated-list-entries) '((1 . 11) (1 . 13))))
+                ;; a search narrows the blocked view too
+                (push 13 blocked)
+                (deltachat-contacts-toggle-blocked)
+                (deltachat-contacts-search "spam")
+                (should (equal (mapcar #'car tabulated-list-entries) '((1 . 12)))))
+            (kill-buffer buf)))))))
+
 (ert-deftest deltachat-test-events-never-wait-for-the-server ()
   (defvar deltachat-test--msgs)
   (let ((deltachat-test--msgs (list (deltachat-test--msg 1))))

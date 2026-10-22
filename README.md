@@ -77,6 +77,9 @@ In the chat list:
 | e         | archive the chat on the line, or unarchive it    |
 | A         | only the archived chats, again for the others    |
 | c         | the contacts, RET on one opens the chat with it; / searches |
+
+In the contact list, `b` blocks the contact on the line after asking, or unblocks it,
+and `B` shows only the blocked contacts, or the others again.
 | /         | only chats matching a search, empty for all    |
 | a         | accept the contact request on the line |
 | j         | open an invite link                    |
