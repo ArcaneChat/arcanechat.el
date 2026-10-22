@@ -780,6 +780,72 @@ a group or channel.  WIDTH is the window's width by default."
                       (_ (if (< c 128) (string c) (format "&#%d;" c)))))
              text ""))
 
+(cl-defun deltachat--draw-avatar (svg x y side &key file data color letter family)
+  "Draw a SIDE pixels square avatar into SVG at X, Y.
+It is the image FILE, or the image DATA, cut to a square, or else LETTER
+in white on COLOR."
+  (cond (file
+         (svg-embed svg file (deltachat--mime file) nil :x x :y y :width side :height side
+                    :preserveAspectRatio "xMidYMid slice"))
+        (data
+         (svg-embed svg data (deltachat--mime-of-data data) t :x x :y y :width side :height side
+                    :preserveAspectRatio "xMidYMid slice"))
+        ((and color letter)
+         (let ((size (round (* 0.55 side))))
+           (svg-rectangle svg x y side side :fill color)
+           (dom-append-child
+            svg (dom-node 'text `((x . ,(+ x (/ side 2)))
+                                  ;; centered by hand, older renderers lack dominant-baseline
+                                  (y . ,(+ y (/ side 2) (round (* 0.36 size))))
+                                  (text-anchor . "middle")
+                                  (font-family . ,(or family (deltachat--color 'default :family)))
+                                  (font-size . ,size) (font-weight . "bold") (fill . "#ffffff"))
+                          (deltachat--svg-text letter)))))))
+
+(defun deltachat--mime-of-data (data)
+  (cond ((string-prefix-p "\x89PNG" data) "image/png")
+        ((string-prefix-p "GIF8" data) "image/gif")
+        ((string-prefix-p "RIFF" data) "image/webp")
+        (t "image/jpeg")))
+
+(defun deltachat--first-letter (name)
+  (and name (not (string-empty-p name)) (upcase (substring name 0 1))))
+
+(defun deltachat--avatar-image (&rest args)
+  "Return a string showing an avatar as high as two lines, or nil without images.
+ARGS are the keys of `deltachat--draw-avatar'."
+  (when (and deltachat-show-images (display-images-p) (image-type-available-p 'svg))
+    (require 'svg)
+    (let* ((side (- (* 2 (frame-char-height)) 4))
+           (svg (svg-create side side)))
+      (apply #'deltachat--draw-avatar svg 0 0 side args)
+      (propertize " " 'display (svg-image svg :ascent 'center :scale 1)))))
+
+(defun deltachat--vcard-line (msg)
+  "Return the contact that MSG shares as a vCard: avatar, name, [Start Chat]."
+  (let* ((contact (alist-get 'vcardContact msg))
+         (name (alist-get 'displayName contact))
+         (addr (alist-get 'addr contact))
+         (file (alist-get 'file msg))
+         (picture (alist-get 'profileImage contact))
+         (avatar (ignore-errors
+                   (deltachat--avatar-image
+                    :data (and picture (base64-decode-string picture))
+                    :color (alist-get 'color contact) :letter (deltachat--first-letter name)))))
+    (concat (when avatar (concat avatar " "))
+            (propertize (or name addr "?") 'face 'bold)
+            " "
+            (make-text-button "[Start Chat]" nil
+                              'action (lambda (_) (deltachat-start-chat-from-vcard file))))))
+
+(defun deltachat-start-chat-from-vcard (file)
+  "Add the contact of the vCard FILE and open the chat with it."
+  (let* ((account deltachat--account)
+         (contact (car (deltachat-call-sync "import_vcard" account file)))
+         (chat (and contact (deltachat-call-sync "create_chat_by_contact_id" account contact))))
+    (unless chat (user-error "No contact in this vCard"))
+    (deltachat-open-chat account chat)))
+
 (defun deltachat--header-image ()
   "Return the header drawn two lines high.
 It shows the avatar, the name with the description, and the subtitle under them."
@@ -792,7 +858,7 @@ It shows the avatar, the name with the description, and the subtitle under them.
          (name (or (alist-get 'name deltachat--info) ""))
          ;; without an image, the first letter on the chat's color, as other clients do
          (color (and (not avatar) (not (string-empty-p name)) (alist-get 'color deltachat--info)))
-         (letter (and color (upcase (substring name 0 1))))
+         (letter (and color (deltachat--first-letter name)))
          (side (- height 4))
          (left (if (or avatar letter) (+ height 6) 4))
          (room (max 4 (/ (- width left 4) char)))
@@ -820,20 +886,7 @@ It shows the avatar, the name with the description, and the subtitle under them.
         (cdr deltachat--header-cache)
       (let ((svg (svg-create width height)))
         (svg-rectangle svg 0 0 width height :fill bg)
-        (when avatar
-          (svg-embed svg avatar (deltachat--mime avatar) nil
-                     :x 3 :y 2 :width side :height side
-                     :preserveAspectRatio "xMidYMid slice"))
-        (when letter
-          (let ((letter-size (round (* 0.55 side))))
-            (svg-rectangle svg 3 2 side side :fill color)
-            (dom-append-child
-             svg (dom-node 'text `((x . ,(+ 3 (/ side 2)))
-                                   ;; centered by hand, older renderers lack dominant-baseline
-                                   (y . ,(+ 2 (/ side 2) (round (* 0.36 letter-size))))
-                                   (text-anchor . "middle") (font-family . ,family)
-                                   (font-size . ,letter-size) (font-weight . "bold") (fill . "#ffffff"))
-                           (deltachat--svg-text letter)))))
+        (deltachat--draw-avatar svg 3 2 side :file avatar :color color :letter letter :family family)
         ;; each piece at its column and stretched to its width in columns,
         ;; so that it fits however the SVG renderer measures the font
         (cl-flet ((put (text column y fill &optional bold)
@@ -941,8 +994,8 @@ That is the file waiting to be sent, if any, and the prompt."
                        (create-image file nil nil :max-height (* 4 (frame-char-height))
                                      :max-width (* 12 (frame-char-width)))))))
     (concat
-     (when thumb (concat (propertize " " 'display thumb) "\n"))
-     (propertize "to send: " 'face 'deltachat-time)
+     (when thumb (propertize (concat (propertize " " 'display thumb) "\n") 'deltachat-opens file))
+     (propertize "to send: " 'face 'deltachat-time 'deltachat-opens file)
      (make-text-button (format "[file %s %s]" name size) nil
                        'action (lambda (_) (funcall deltachat-open-file-function file)))
      " "
@@ -981,6 +1034,13 @@ That is the file waiting to be sent, if any, and the prompt."
   (truncate-string-to-width (car (split-string (or text "") "\n")) width nil nil "…"))
 
 (defun deltachat--attachment (msg)
+  "Return the line describing the file of MSG, nil if it has none."
+  (if (and (equal (alist-get 'viewType msg) "Vcard") (alist-get 'vcardContact msg)
+           (equal (alist-get 'downloadState msg) "Done"))
+      (deltachat--vcard-line msg)
+    (deltachat--file-line msg)))
+
+(defun deltachat--file-line (msg)
   "Return the line describing the file of MSG, nil if it has none."
   (let ((name (or (alist-get 'fileName msg) "file"))
         (size (file-size-human-readable (or (alist-get 'fileBytes msg) 0)))
