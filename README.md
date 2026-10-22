@@ -83,7 +83,7 @@ In a chat:
 
 | Key        | Does                                                  |
 |------------|-------------------------------------------------------|
-| RET        | send the input; above the prompt, go to the input    |
+| RET        | send the input; on a message with a file, open it; elsewhere above, go to the input |
 | M-RET      | new line in the input                                 |
 | C-c C-r    | reply to the message at point, quoting it             |
 | C-c C-u    | cancel the reply                                      |
@@ -105,7 +105,8 @@ cut with `…` to fit the window. Under the name it says what ArcaneChat says th
 "N members" for a group, "Channel" or "N subscribers" for a channel,
 and for a one-to-one chat when the contact was seen, or "bot", or the address.
 In a graphical Emacs with SVG support it is drawn two lines high,
-with the chat's image in front as a square; in a terminal it is one line.
+with the chat's image in front as a square, or for a chat without one,
+its first letter in white on the chat's color; in a terminal it is one line.
 
 A shared contact (vCard) shows with its picture, or its first letter on its color,
 its name, and a `[Start Chat]` button that adds the contact and opens the chat.

@@ -1132,6 +1132,11 @@ Font lock removes plain faces when it is on, for example because a
     (add-text-properties 0 (length out)
                          `(deltachat-msg ,id deltachat-out ,self deltachat-file ,(alist-get 'file msg)
                                          deltachat-file-name ,(alist-get 'fileName msg)
+                                         ;; what RET anywhere on the message opens;
+                                         ;; a shared contact has its own button
+                                         deltachat-opens ,(and (not (equal (alist-get 'viewType msg) "Vcard"))
+                                                               (equal (alist-get 'downloadState msg) "Done")
+                                                               (alist-get 'file msg))
                                          read-only t front-sticky (read-only))
                          out)
     out))
@@ -1294,11 +1299,13 @@ The quote and the waiting file go with it, and the draft is gone."
     (delete-region deltachat--input-marker (point-max))))
 
 (defun deltachat-return ()
-  "Send the input, or go to the input when point is above it."
+  "Send the input.
+Above it, open the file of the message at point, or go to the input."
   (interactive)
-  (if (< (point) deltachat--input-marker)
-      (goto-char (point-max))
-    (deltachat-send-input)))
+  (cond ((>= (point) deltachat--input-marker) (deltachat-send-input))
+        ((get-text-property (point) 'deltachat-opens)
+         (funcall deltachat-open-file-function (get-text-property (point) 'deltachat-opens)))
+        (t (goto-char (point-max)))))
 
 (defun deltachat-send-input ()
   "Send what is typed after the prompt."
