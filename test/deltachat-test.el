@@ -357,6 +357,30 @@ Timers are not started; BODY calls `deltachat--flush' itself."
                      "#aa3300")))
     (kill-buffer)))
 
+(ert-deftest deltachat-test-reactions-are-buttons ()
+  (let ((text (deltachat--format-message
+               (deltachat-test--msg 5 'reactions
+                                    '((reactions . (((emoji . "👍") (count . 1) (isFromSelf . nil))
+                                                    ((emoji . "😂") (count . 2) (isFromSelf . t)))))))))
+    (should (string-match-p "\\[👍 1\\] \\[😂 2\\]" text))
+    (should-not (string-match-p "," (substring text (string-match "\\[👍" text))))
+    ;; mine stands out
+    (should (memq 'bold (ensure-list (get-text-property (string-match "\\[😂" text) 'face text))))
+    (deltachat-test--with-server #'ignore
+      (with-temp-buffer
+        (setq deltachat--account 1)
+        (let ((inhibit-read-only t)) (insert text))
+        ;; someone else's reaction: react the same
+        (goto-char (point-min))
+        (search-forward "[👍")
+        (push-button (1- (point)))
+        (should (equal (cdr (assoc "send_reaction" calls)) '(1 5 ["👍"])))
+        ;; mine: take it back
+        (setq calls nil)
+        (search-forward "[😂")
+        (push-button (1- (point)))
+        (should (equal (cdr (assoc "send_reaction" calls)) '(1 5 [])))))))
+
 (ert-deftest deltachat-test-format-outgoing-states ()
   (cl-flet ((mark (state) (deltachat--state-mark (deltachat-test--msg 1 'fromId 1 'state state))))
     (should (equal (mark 20) " …"))

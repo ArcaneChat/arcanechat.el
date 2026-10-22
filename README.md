@@ -145,6 +145,9 @@ Closing a chat keeps what was typed, the file and the reply as the chat's draft 
 as other Delta Chat clients do, and opening the chat brings them back;
 stopping Delta Chat or Emacs keeps the drafts of the open chats too.
 
+Reactions show as buttons like `[👍 1] [😂 2]`: RET or a click reacts the same,
+and on my own reaction, in bold, takes it back.
+
 Outgoing messages end in `…` while sending, `✓` once delivered,
 `✓✓` once read, and `✗` when they failed.
 Names and message text show in the color core gives each contact, as in other

@@ -1166,6 +1166,19 @@ Font lock removes plain faces when it is on, for example because a
       (setq pos next))
     string))
 
+(defun deltachat--reaction-button (id reaction)
+  "Return a button for REACTION to message ID.
+It reacts the same, or takes my reaction back if it is mine."
+  (let ((emoji (alist-get 'emoji reaction))
+        (mine (alist-get 'isFromSelf reaction)))
+    (make-text-button (format "[%s %d]" emoji (alist-get 'count reaction)) nil
+                      'face (if mine '(bold button) 'button)
+                      'help-echo (if mine "take my reaction back" (format "react with %s too" emoji))
+                      'action (lambda (_)
+                                ;; one reaction per person, so a new one replaces mine
+                                (deltachat-call-sync "send_reaction" deltachat--account id
+                                                     (if mine [] (vector emoji)))))))
+
 (defun deltachat--format-message (msg)
   "Return the text showing MSG, ending in a newline, with its id as property."
   (let* ((id (alist-get 'id msg))
@@ -1202,10 +1215,7 @@ Font lock removes plain faces when it is on, for example because a
              (replace-regexp-in-string "\n" "\n  " body)
              (when (alist-get 'isEdited msg) (propertize " (edited)" 'face 'deltachat-time))
              (when reactions
-               (concat "  ["
-                       (mapconcat (lambda (r) (format "%s %d" (alist-get 'emoji r) (alist-get 'count r)))
-                                  reactions ", ")
-                       "]"))
+               (concat "  " (mapconcat (lambda (r) (deltachat--reaction-button id r)) reactions " ")))
              (deltachat--state-mark msg)
              (when-let* ((err (and self (eql (alist-get 'state msg) 24) (alist-get 'error msg))))
                (propertize (concat "\n  not sent: " err) 'face 'deltachat-failed))))))
