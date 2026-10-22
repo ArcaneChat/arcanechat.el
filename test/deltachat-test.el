@@ -785,6 +785,33 @@ Timers are not started; BODY calls `deltachat--flush' itself."
           (kill-buffer buf)
           (delete-file file))))))
 
+(ert-deftest deltachat-test-attaching-leaves-the-cursor-in-the-input ()
+  (defvar deltachat-test--msgs)
+  (let ((deltachat-test--msgs (list (deltachat-test--msg 1)))
+        (file (make-temp-file "notes" nil ".txt" "x")))
+    (deltachat-test--with-server (deltachat-test--answers 'deltachat-test--msgs)
+      (let ((buf (deltachat--chat-buffer 1 10 t)))
+        (unwind-protect
+            (with-current-buffer buf
+              ;; nothing typed yet: typing right after attaching goes into the input
+              (goto-char (point-max))
+              (deltachat-attach file)
+              (should (= (point) (point-max)))
+              (insert "about the file")
+              (should (equal (buffer-substring deltachat--input-marker (point-max)) "about the file"))
+              ;; the cursor somewhere else in the input goes to its end too
+              (deltachat-discard-attachment)
+              (goto-char (+ deltachat--input-marker 3))
+              (deltachat-attach file)
+              (should (= (point) (point-max)))
+              ;; and from up in the messages
+              (deltachat-discard-attachment)
+              (goto-char (point-min))
+              (deltachat-attach file)
+              (should (= (point) (point-max))))
+          (kill-buffer buf)
+          (delete-file file))))))
+
 (ert-deftest deltachat-test-drafts-are-kept-in-core ()
   (defvar deltachat-test--msgs)
   (let* ((deltachat-test--msgs (list (deltachat-test--msg 1)))

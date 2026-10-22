@@ -994,7 +994,9 @@ if any, and the prompt.  Point inside it, as on a [Discard] button,
 goes to the end of the input."
   (let* ((inhibit-read-only t)
          (start (marker-position deltachat--prompt-marker))
-         (inside (and (>= (point) start) (< (point) deltachat--input-marker))))
+         ;; at the very start of the input counts too: the new lines would push it
+         ;; in front of them
+         (inside (and (>= (point) start) (<= (point) deltachat--input-marker))))
     (save-excursion
       (delete-region start deltachat--input-marker)
       (goto-char start)
@@ -1402,7 +1404,9 @@ RET sends it with the text typed; its [Discard] button takes it back."
   (interactive "fAttach file: ")
   (let ((file (expand-file-name file)))
     (unless (file-readable-p file) (user-error "Cannot read %s" file))
-    (deltachat--set-attachment (cons file (file-name-nondirectory file)))))
+    (deltachat--set-attachment (cons file (file-name-nondirectory file)))
+    ;; ready to type the text that goes with it
+    (goto-char (point-max))))
 
 ;;;; Leaving and deleting chats
 
