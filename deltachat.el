@@ -989,9 +989,12 @@ The input stays as it is."
 
 (defun deltachat--draw-prompt ()
   "Draw what is between the messages and the input.
-That is the file waiting to be sent, if any, and the prompt."
-  (let ((inhibit-read-only t)
-        (start (marker-position deltachat--prompt-marker)))
+That is a contact request, the reply and the file waiting to be sent,
+if any, and the prompt.  Point inside it, as on a [Discard] button,
+goes to the end of the input."
+  (let* ((inhibit-read-only t)
+         (start (marker-position deltachat--prompt-marker))
+         (inside (and (>= (point) start) (< (point) deltachat--input-marker))))
     (save-excursion
       (delete-region start deltachat--input-marker)
       (goto-char start)
@@ -1006,6 +1009,7 @@ That is the file waiting to be sent, if any, and the prompt."
       (add-text-properties start (point) '(read-only t front-sticky (read-only) rear-nonsticky t))
       (set-marker deltachat--prompt-marker start)
       (set-marker deltachat--input-marker (point)))
+    (when inside (goto-char (point-max)))
     (set-buffer-modified-p nil)))
 
 (defun deltachat--request-line ()
