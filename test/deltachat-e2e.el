@@ -120,6 +120,32 @@
       (should (< longest 0.05))
       (should (string-match-p "Bob:30" (or (deltachat--mode-line) ""))))))
 
+(ert-deftest deltachat-e2e-group-description-in-the-header ()
+  (deltachat-e2e--with-dir
+    (deltachat-start)
+    (pcase-let* ((`(,alice ,bob ,alice-chat ,_bob-chat) (deltachat-e2e--pair))
+                 (bob-contact (car (deltachat-call-sync "get_chat_contacts" alice alice-chat)))
+                 (group (deltachat-call-sync "create_group_chat" alice "Summer trip" :false)))
+      (deltachat-call-sync "add_contact_to_chat" alice group bob-contact)
+      (deltachat-call-sync "set_chat_description" alice group "Where we go and who brings what")
+      (deltachat-call-sync "misc_send_text_message" alice group "hello group")
+      (let* ((bob-group (deltachat-e2e--wait "the group at Bob"
+                                             (lambda () (deltachat-e2e--chat-named bob "Summer trip"))))
+             (buf (deltachat-open-chat bob bob-group)))
+        (with-current-buffer buf
+          (deltachat-e2e--wait "the description at Bob"
+                               (lambda () (string-match-p "Where we go and who brings what"
+                                                          (deltachat--header-line 100))))
+          (should (equal (substring-no-properties (deltachat--header-line 30)) "Summer trip  Where we go and…"))
+          ;; core orders group changes by their timestamps, which are in seconds
+          ;; and run ahead for messages sent in a row, so a change right after
+          ;; them can lose against the earlier one
+          (sleep-for 3)
+          (deltachat-call-sync "set_chat_description" alice group "Changed plans")
+          (deltachat-e2e--wait "the new description at Bob"
+                               (lambda () (string-match-p "Summer trip  Changed plans"
+                                                          (deltachat--header-line 100)))))))))
+
 (ert-deftest deltachat-e2e-two-profiles-chat ()
   (deltachat-e2e--with-dir
     (deltachat-start)

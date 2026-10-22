@@ -89,6 +89,9 @@ In a chat:
 | C-c C-l    | the chat list                                         |
 | C-c C-SPC  | go to the chat with new messages                      |
 
+The line over a chat shows its name and, for groups and channels, the description,
+cut with `…` to fit the window.
+
 Outgoing messages end in `…` while sending, `✓` once delivered,
 `✓✓` once read, and `✗` when they failed.
 Names and message text show in the color core gives each contact, as in other

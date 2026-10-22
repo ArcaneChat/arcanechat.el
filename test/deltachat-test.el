@@ -225,6 +225,44 @@ Timers are not started; BODY calls `deltachat--flush' itself."
               (should-not deltachat--quote))
           (kill-buffer buf))))))
 
+(ert-deftest deltachat-test-header-shows-the-group-description ()
+  (let ((description "Plans for the summer trip\nwith a second line that is long enough to need cutting"))
+    (deltachat-test--with-server
+        (lambda (method _params)
+          (pcase method
+            ("get_basic_chat_info" '((name . "Trip") (id . 10) (chatType . "Group")))
+            ("get_chat_description" description)
+            ("get_message_ids" nil)))
+      (let ((buf (deltachat--chat-buffer 1 10 t)))
+        (unwind-protect
+            (with-current-buffer buf
+              (let ((line (deltachat--header-line 50)))
+                (should (string-prefix-p "Trip  Plans for the summer trip with a second" line))
+                (should (string-suffix-p "…" line))
+                (should-not (string-match-p "\n" line))
+                (should (<= (string-width line) 50)))
+              ;; a wide window shows it all
+              (should (string-suffix-p "need cutting" (deltachat--header-line 200)))
+              ;; a change of the chat loads it again
+              (setq description "New plans")
+              (deltachat-test--event "ChatModified" 'chatId 10)
+              (deltachat--flush)
+              (should (equal (deltachat--header-line 50) "Trip  New plans")))
+          (kill-buffer buf))))))
+
+(ert-deftest deltachat-test-one-to-one-chats-have-no-description ()
+  (deltachat-test--with-server
+      (lambda (method _params)
+        (pcase method
+          ("get_basic_chat_info" '((name . "Alice") (id . 10) (chatType . "Single")))
+          ("get_message_ids" nil)))
+    (let ((buf (deltachat--chat-buffer 1 10 t)))
+      (unwind-protect
+          (with-current-buffer buf
+            (should (equal (deltachat--header-line 50) "Alice"))
+            (should-not (assoc "get_chat_description" calls)))
+        (kill-buffer buf)))))
+
 (ert-deftest deltachat-test-message-updates-in-place ()
   (defvar deltachat-test--msgs)
   (let ((deltachat-test--msgs (list (deltachat-test--msg 1 'fromId 1 'state 20) (deltachat-test--msg 2))))

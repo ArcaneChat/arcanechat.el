@@ -298,6 +298,11 @@ Maps (ACCOUNT . CHAT) to message ids, or to t for all of them.")
     (pcase (alist-get 'kind event)
       ("IncomingMsg"
        (push (list account chat msg) deltachat--arrived)
+       ;; ChatModified can come before core stored a new description,
+       ;; the info message saying so comes after
+       (when-let* ((buf (deltachat--chat-buffer account chat)))
+         (when (deltachat--described-p (buffer-local-value 'deltachat--info buf))
+           (cl-pushnew (cons account chat) deltachat--dirty-info :test #'equal)))
        (deltachat--dirty-message account chat msg)
        (setq deltachat--list-stale t)
        (deltachat--schedule))
@@ -522,6 +527,7 @@ On the other device choose \"Add Second Device\" and copy the QR code text."
 (defvar-local deltachat--input-marker nil)
 (defvar-local deltachat--quote nil "The message id the next message replies to.")
 (defvar-local deltachat--count nil)
+(defvar-local deltachat--description nil "The description of a group or channel.")
 
 (defvar deltachat-chat-mode-map
   (let ((map (make-sparse-keymap)))
@@ -546,7 +552,8 @@ On the other device choose \"Add Second Device\" and copy the QR code text."
   "Major mode of a Delta Chat chat.
 Type after the prompt and press RET to send.
 \\{deltachat-chat-mode-map}"
-  (setq-local header-line-format '(:eval (deltachat--header-line)))
+  ;; % in a chat name or description is no mode line escape
+  (setq-local header-line-format '(:eval (string-replace "%" "%%" (deltachat--header-line))))
   (visual-line-mode 1)
   (add-hook 'window-buffer-change-functions #'deltachat--shown nil t)
   (add-hook 'kill-buffer-hook #'deltachat--forget nil t))
@@ -565,7 +572,10 @@ Type after the prompt and press RET to send.
              (with-current-buffer buf
                (deltachat-chat-mode)
                (setq deltachat--account account deltachat--chat chat
-                     deltachat--info info deltachat--count deltachat-history)
+                     deltachat--info info deltachat--count deltachat-history
+                     deltachat--description
+                     (and (deltachat--described-p info)
+                          (deltachat-call-sync "get_chat_description" account chat)))
                (deltachat--render))
              buf)))))
 
@@ -578,6 +588,9 @@ Type after the prompt and press RET to send.
 
 (defun deltachat--load-info ()
   (setq deltachat--info (deltachat-call-sync "get_basic_chat_info" deltachat--account deltachat--chat))
+  (setq deltachat--description
+        (and (deltachat--described-p deltachat--info)
+             (deltachat-call-sync "get_chat_description" deltachat--account deltachat--chat)))
   (force-mode-line-update))
 
 (defun deltachat--load-info-async (buf)
@@ -589,15 +602,42 @@ Type after the prompt and press RET to send.
                              (setq deltachat--info info)
                              (puthash (cons deltachat--account deltachat--chat)
                                       (alist-get 'name info) deltachat--chat-names)
-                             (force-mode-line-update)))))))
+                             (force-mode-line-update)
+                             (if (not (deltachat--described-p info))
+                                 (setq deltachat--description nil)
+                               (deltachat--call-k "get_chat_description"
+                                                  (list deltachat--account deltachat--chat)
+                                                  (lambda (description)
+                                                    (deltachat--in buf
+                                                      (setq deltachat--description description)
+                                                      (force-mode-line-update)))))))))))
 
-(defun deltachat--header-line ()
-  (concat
-   (propertize (or (alist-get 'name deltachat--info) "") 'face 'bold)
-   (when (alist-get 'isContactRequest deltachat--info)
-     (propertize "  contact request: C-c C-y accepts" 'face 'warning))
-   (when deltachat--quote
-     (format "  replying to #%d, C-c C-u cancels" deltachat--quote))))
+(defun deltachat--header-line (&optional width)
+  "Return the one line over a chat, cut to fit WIDTH.
+It holds the chat's name, notes, and the description of a group or
+channel.  WIDTH is the window's width by default."
+  (let* ((head (concat
+                (propertize (or (alist-get 'name deltachat--info) "") 'face 'bold)
+                (when (alist-get 'isContactRequest deltachat--info)
+                  (propertize "  contact request: C-c C-y accepts" 'face 'warning))
+                (when deltachat--quote
+                  (format "  replying to #%d, C-c C-u cancels" deltachat--quote))))
+         (room (- (or width (window-width)) (string-width head) 2))
+         (description (and deltachat--description
+                           (string-trim (replace-regexp-in-string "[ \t]*\n[ \t\n]*" " "
+                                                                  deltachat--description)))))
+    (if (or (null description) (string-empty-p description) (< room 2))
+        head
+      (concat head "  "
+              (propertize (if (<= (string-width description) room)
+                              description
+                            (concat (string-trim-right (truncate-string-to-width description (1- room)))
+                                    "…"))
+                          'face 'shadow)))))
+
+(defun deltachat--described-p (info)
+  "Whether the chat of INFO can have a description: groups and channels."
+  (member (alist-get 'chatType info) '("Group" "OutBroadcast" "InBroadcast")))
 
 (defun deltachat--render ()
   "Fill the buffer with the last messages of its chat, waiting for them."
