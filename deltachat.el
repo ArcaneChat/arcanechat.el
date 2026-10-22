@@ -789,9 +789,13 @@ It shows the avatar, the name with the description, and the subtitle under them.
          (height (* 2 line))
          (width (window-body-width nil t))
          (avatar (and deltachat--avatar (file-readable-p deltachat--avatar) deltachat--avatar))
-         (left (if avatar (+ height 6) 4))
-         (room (max 4 (/ (- width left 4) char)))
          (name (or (alist-get 'name deltachat--info) ""))
+         ;; without an image, the first letter on the chat's color, as other clients do
+         (color (and (not avatar) (not (string-empty-p name)) (alist-get 'color deltachat--info)))
+         (letter (and color (upcase (substring name 0 1))))
+         (side (- height 4))
+         (left (if (or avatar letter) (+ height 6) 4))
+         (room (max 4 (/ (- width left 4) char)))
          (notes (substring-no-properties (deltachat--header-notes)))
          (description (deltachat--one-line deltachat--description))
          (title-room (max 1 (- room (string-width notes))))
@@ -811,15 +815,25 @@ It shows the avatar, the name with the description, and the subtitle under them.
                              (ignore-errors (aref (funcall #'font-info (face-font 'default)) 2)))
                         (round (* 0.8 line)))
                     (floor char 0.6)))
-         (key (list width height avatar title notes after subtitle fg bg gray family)))
+         (key (list width height avatar color letter title notes after subtitle fg bg gray family)))
     (if (equal key (car deltachat--header-cache))
         (cdr deltachat--header-cache)
       (let ((svg (svg-create width height)))
         (svg-rectangle svg 0 0 width height :fill bg)
         (when avatar
           (svg-embed svg avatar (deltachat--mime avatar) nil
-                     :x 3 :y 2 :width (- height 4) :height (- height 4)
+                     :x 3 :y 2 :width side :height side
                      :preserveAspectRatio "xMidYMid slice"))
+        (when letter
+          (let ((letter-size (round (* 0.55 side))))
+            (svg-rectangle svg 3 2 side side :fill color)
+            (dom-append-child
+             svg (dom-node 'text `((x . ,(+ 3 (/ side 2)))
+                                   ;; centered by hand, older renderers lack dominant-baseline
+                                   (y . ,(+ 2 (/ side 2) (round (* 0.36 letter-size))))
+                                   (text-anchor . "middle") (font-family . ,family)
+                                   (font-size . ,letter-size) (font-weight . "bold") (fill . "#ffffff"))
+                           (deltachat--svg-text letter)))))
         ;; each piece at its column and stretched to its width in columns,
         ;; so that it fits however the SVG renderer measures the font
         (cl-flet ((put (text column y fill &optional bold)
