@@ -2777,5 +2777,51 @@ Timers are not started; BODY calls `deltachat--flush' itself."
             (dolist (b (buffer-list)) (when (string-prefix-p "*dc: chat" (buffer-name b))
                                         (let ((deltachat--process nil)) (kill-buffer b))))))))))
 
+(ert-deftest deltachat-test-share-a-message-as-draft ()
+  (defvar deltachat-test--msgs)
+  (let ((deltachat-test--msgs (list (deltachat-test--msg 1 'text "see the map" 'file "/blobs/ab12.png"
+                                                         'fileName "map.png" 'viewType "Image")
+                                    (deltachat-test--msg 2 'text "other")))
+        target)
+    (deltachat-test--with-server
+        (let ((answers (deltachat-test--answers 'deltachat-test--msgs)))
+          (lambda (method params)
+            (pcase method
+              ("get_all_account_ids" '(1 2))
+              ("get_account_info" (if (eql (car params) 1) '((kind . "Configured") (displayName . "Work"))
+                                    '((kind . "Configured") (displayName . "Home"))))
+              ("get_chatlist_entries" (if (eql (car params) 1) '(10) '(20)))
+              ("get_chatlist_items_by_entries"
+               (cl-loop for id across (nth 1 params)
+                        collect (cons (intern (number-to-string id))
+                                      `((kind . "ChatListItem") (id . ,id) (name . ,(format "chat %d" id))))))
+              ("get_full_chat_by_id" `((name . ,(format "chat %d" (nth 1 params))) (id . ,(nth 1 params))
+                                       (canSend . t)))
+              (_ (funcall answers method params)))))
+      (let ((buf (deltachat--chat-buffer 1 10 t)) list)
+        (unwind-protect
+            (progn
+              (should (eq (lookup-key deltachat-chat-mode-map (kbd "C-c M-f")) #'deltachat-share))
+              (with-current-buffer buf
+                (goto-char (point-min))
+                (search-forward "see the map")
+                (setq list (deltachat-share)))
+              (with-current-buffer list
+                (should (string-match-p "Share" mode-name))
+                (goto-char (point-min))
+                (search-forward "chat 20")
+                (setq calls nil)
+                (deltachat-forward-here))
+              ;; nothing is sent: the text and the file wait in the other profile's chat
+              (should-not (assoc "forward_messages_to_account" calls))
+              (should-not (assoc "send_msg" calls))
+              (setq target (deltachat--chat-buffer 2 20))
+              (should (eq (window-buffer) target))
+              (with-current-buffer target
+                (should (equal (buffer-substring-no-properties deltachat--input-marker (point-max)) "see the map"))
+                (should (equal deltachat--attachment '("/blobs/ab12.png" . "map.png")))
+                (should (= (point) (point-max)))))
+          (dolist (b (list buf target)) (when (buffer-live-p b) (let ((deltachat--process nil)) (kill-buffer b)))))))))
+
 (provide 'deltachat-test)
 ;;; deltachat-test.el ends here

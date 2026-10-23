@@ -695,6 +695,7 @@ It shows above the prompt.")
   (define-key map (kbd "C-c C-j") #'deltachat-pinned-next)
   (define-key map (kbd "C-c C-t") #'deltachat-pin)
   (define-key map (kbd "C-c C-f") #'deltachat-forward)
+  (define-key map (kbd "C-c M-f") #'deltachat-share)
   (define-key map (kbd "C-c C-m") #'deltachat-mark-message)
   (define-key map (kbd "C-c C-/") #'deltachat-search-messages)
   ;; a terminal sends C-_ for C-/
@@ -3085,20 +3086,58 @@ written to; RET there forwards.  Return that list."
     (message "RET on a chat forwards there, / searches, q cancels")
     buf))
 
+(defvar-local deltachat--share nil
+  "In a list to share to, the message whose text and file go into the draft.")
+
+(defun deltachat-share ()
+  "Share the message at point: its text and file become the draft of a chat.
+The chat is chosen as for forwarding; nothing is sent until RET there."
+  (interactive)
+  (let* ((msg (deltachat--fetch deltachat--account (deltachat--msg-at-point)))
+         (text (alist-get 'text msg)))
+    (unless (or (alist-get 'file msg) (and text (not (string-empty-p text))))
+      (user-error "This message has neither text nor a file"))
+    (let ((buf (deltachat-forward)))
+      (with-current-buffer buf
+        (setq deltachat--share msg mode-name "Share 1 message"))
+      (message "RET on a chat puts the message into its draft, / searches, q cancels")
+      buf)))
+
+(defun deltachat--share-into (buf msg)
+  "Put the text and the file of MSG into the input of the chat BUF.
+Text typed there already stays, the shared text after it."
+  (with-current-buffer buf
+    (let ((text (alist-get 'text msg)))
+      (goto-char (point-max))
+      (when (and text (not (string-empty-p text)))
+        (unless (= (point) deltachat--input-marker) (insert "\n"))
+        (insert text))
+      (when (alist-get 'file msg)
+        (deltachat--set-attachment (cons (alist-get 'file msg)
+                                         (or (alist-get 'fileName msg) (file-name-nondirectory (alist-get 'file msg))))))
+      (goto-char (point-max)))))
+
 (defun deltachat-forward-here ()
-  "Forward the messages to the chat on this line, and open it."
+  "Forward the messages to the chat on this line, and open it.
+Sharing puts the message into the draft there instead."
   (interactive)
   (pcase-let* ((`(,account . ,chat) (deltachat--list-chat-at-point))
                (`(,from . ,ids) deltachat--forward)
+               (share deltachat--share)
                (full (deltachat-call-sync "get_full_chat_by_id" account chat)))
     (unless (eq (alist-get 'canSend full) t) (user-error "Cannot write to %s" (alist-get 'name full)))
-    (if (eql account from)
-        (deltachat-call-sync "forward_messages" from (vconcat ids) chat)
-      (deltachat-call-sync "forward_messages_to_account" from (vconcat ids) account chat))
-    (quit-window t)
-    (deltachat-open-chat account chat)
-    (message "Forwarded %s to %s" (deltachat--count-of (length ids) "%d message" "%d messages")
-             (alist-get 'name full))))
+    (if share
+        (progn
+          (quit-window t)
+          (deltachat--share-into (deltachat-open-chat account chat) share)
+          (message "Shared into the draft of %s; RET sends it" (alist-get 'name full)))
+      (if (eql account from)
+          (deltachat-call-sync "forward_messages" from (vconcat ids) chat)
+        (deltachat-call-sync "forward_messages_to_account" from (vconcat ids) account chat))
+      (quit-window t)
+      (deltachat-open-chat account chat)
+      (message "Forwarded %s to %s" (deltachat--count-of (length ids) "%d message" "%d messages")
+               (alist-get 'name full)))))
 
 (defun deltachat-forward-search (query)
   "Show only the chats matching QUERY; an empty QUERY shows all chats."

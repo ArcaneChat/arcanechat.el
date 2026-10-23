@@ -803,6 +803,40 @@
         (with-current-buffer (window-buffer)
           (should (eql (get-text-property (point) 'deltachat-msg) wanted)))))))
 
+(ert-deftest deltachat-e2e-share-a-message-across-profiles ()
+  (deltachat-e2e--with-dir
+    (deltachat-start)
+    (let* ((fay (deltachat-create-profile deltachat-e2e-relay "Fay"))
+           (gus (deltachat-create-profile deltachat-e2e-relay "Gus"))
+           (fay-self (deltachat-call-sync "create_chat_by_contact_id" fay 1))
+           (gus-self (deltachat-call-sync "create_chat_by_contact_id" gus 1))
+           (file (expand-file-name "notes.txt" dir))
+           (msgs-of (lambda (account chat)
+                      (mapcar #'cdr (deltachat-call-sync
+                                     "get_messages" account
+                                     (vconcat (deltachat-call-sync "get_message_ids" account chat :false :false))))))
+           buf)
+      (with-temp-file file (insert "shopping list"))
+      (deltachat-call-sync "send_msg" fay fay-self `((text . "the notes") (file . ,file) (filename . "notes.txt")))
+      (setq buf (deltachat-open-chat fay fay-self))
+      (deltachat-e2e--wait "the message" (lambda () (deltachat-e2e--has buf "the notes")))
+      (let ((before (length (funcall msgs-of gus gus-self)))
+            (list (with-current-buffer buf (deltachat-e2e--goto buf "the notes") (deltachat-share))))
+        (deltachat-e2e--wait "the chats" (lambda () (deltachat-e2e--in-list list "Gus" "Saved messages")))
+        (with-current-buffer list (deltachat-forward-here))
+        ;; in Gus's draft, not sent
+        (with-current-buffer (window-buffer)
+          (should (eq (current-buffer) (deltachat--chat-buffer gus gus-self)))
+          (should (equal (buffer-substring-no-properties deltachat--input-marker (point-max)) "the notes"))
+          (should (equal (cdr deltachat--attachment) "notes.txt"))
+          (should (= (length (funcall msgs-of gus gus-self)) before))
+          ;; RET sends text and file from Gus
+          (deltachat-return))
+        (deltachat-e2e--wait "the shared message at Gus"
+                             (lambda () (seq-find (lambda (m) (and (equal (alist-get 'text m) "the notes")
+                                                                   (equal (alist-get 'fileName m) "notes.txt")))
+                                                  (funcall msgs-of gus gus-self))))))))
+
 (ert-deftest deltachat-e2e-two-profiles-chat ()
   (deltachat-e2e--with-dir
     (deltachat-start)
