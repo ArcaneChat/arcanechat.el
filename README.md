@@ -183,6 +183,7 @@ its name, and a `[Start Chat]` button that adds the contact and opens the chat.
 Leaving asks with one key: `l` leave, `d` leave & delete, `c` cancel;
 a chat that cannot be left, like a one-to-one chat, offers only delete and cancel.
 
+The member list and the contacts to add show each contact's image in front too.
 In the member list, `a` opens the contacts not in the chat yet:
 `m` marks one, `u` unmarks it, and RET adds the marked ones, or the one at point.
 

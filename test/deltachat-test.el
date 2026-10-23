@@ -2641,5 +2641,52 @@ Timers are not started; BODY calls `deltachat--flush' itself."
                 (should (< (prop-match-end image) (save-excursion (search-forward "Carol"))))))
           (kill-buffer buf))))))
 
+(ert-deftest deltachat-test-member-list-and-picker-show-avatars ()
+  (let (asked)
+    (deltachat-test--with-server
+        (lambda (method params)
+          (pcase method
+            ("get_full_chat_by_id" '((name . "Trip") (id . 10) (chatType . "Group") (selfInGroup . t)
+                                     (contactIds . (1 11))))
+            ("get_message_ids" nil)
+            ("get_contacts_by_ids"
+             (cl-loop for id across (nth 1 params)
+                      collect (cons (intern (number-to-string id))
+                                    (if (eql id 1) '((id . 1) (displayName . "Me") (color . "#123456"))
+                                      '((id . 11) (displayName . "Alice") (color . "#aa3300")
+                                        (profileImage . "/blobs/alice.png"))))))
+            ("get_contacts" '(((id . 12) (displayName . "Bob") (color . "#0033aa"))))))
+      (cl-letf (((symbol-function 'display-images-p) #'always)
+                ((symbol-function 'image-type-available-p) #'always)
+                ;; a terminal Emacs draws no images
+                ((symbol-function 'deltachat--list-avatar)
+                 (lambda (item) (propertize "  " 'display `(image :type svg :file ,(alist-get 'avatarPath item)
+                                                                 :name ,(alist-get 'name item)))))
+                ((symbol-function 'y-or-n-p) (lambda (prompt) (setq asked prompt) nil)))
+        (let ((chat (deltachat--chat-buffer 1 10 t)))
+          (cl-flet ((avatar-before (name)
+                      (goto-char (point-min))
+                      (search-forward name)
+                      (let ((end (match-beginning 0)))
+                        (beginning-of-line)
+                        (let ((image (text-property-search-forward 'display nil (lambda (_ v) (eq (car-safe v) 'image)))))
+                          (and image (< (prop-match-end image) end) (cdr (prop-match-value image)))))))
+            (unwind-protect
+                (let ((members (with-current-buffer chat (deltachat-members))))
+                  (with-current-buffer members
+                    (should (equal (car (aref tabulated-list-format 0)) ""))
+                    (should (equal (plist-get (avatar-before "Alice") :file) "/blobs/alice.png"))
+                    (should (equal (plist-get (avatar-before "Me") :name) "Me"))
+                    ;; d still names the member, past the image column
+                    (goto-char (point-min))
+                    (search-forward "Alice")
+                    (deltachat-members-remove)
+                    (should (string-match-p "Remove Alice from" asked))
+                    (with-current-buffer (deltachat-members-add)
+                      (should (equal (plist-get (avatar-before "Bob") :name) "Bob"))
+                      (kill-buffer))
+                    (kill-buffer)))
+              (let ((deltachat--process nil)) (kill-buffer chat)))))))))
+
 (provide 'deltachat-test)
 ;;; deltachat-test.el ends here

@@ -3026,14 +3026,7 @@ with IMAGES, a column of contact images goes in front of the names."
                                  (make-list (1- columns) "")))))
           (unless (and several collapsed)
             (mapcar (lambda (contact)
-                              (list (cons (car account) (alist-get 'id contact))
-                                    (vconcat (when images
-                                               (list (or (deltachat--list-avatar
-                                                          `((avatarPath . ,(alist-get 'profileImage contact))
-                                                            (name . ,(alist-get 'displayName contact))
-                                                            (color . ,(alist-get 'color contact))))
-                                                         "")))
-                                             (deltachat--contact-row contact))))
+                      (list (cons (car account) (alist-get 'id contact)) (deltachat--contact-cells contact images)))
                     contacts))))
 
 (defun deltachat--contact-at-point ()
@@ -3074,9 +3067,7 @@ Those are the BLOCKED ones or the others, matching QUERY."
   "Block the contact on this line, after asking; unblock it if it is blocked."
   (interactive)
   (pcase-let* ((`(,account . ,contact) (deltachat--contact-at-point))
-               (name (substring-no-properties
-                      (aref (tabulated-list-get-entry)
-                            (cl-position "Contact" tabulated-list-format :key #'car :test #'equal)))))
+               (name (deltachat--entry-column "Contact")))
     (cond (deltachat--contacts-blocked
            (deltachat-call-sync "unblock_contact" account contact)
            (message "Unblocked %s" name))
@@ -3103,8 +3094,8 @@ Those are the BLOCKED ones or the others, matching QUERY."
   "Show the contacts last loaded."
   (let* ((accounts (mapcar #'car deltachat--contacts-loaded))
          (several (cdr accounts))
-         (images (and deltachat-list-avatars (display-images-p) (image-type-available-p 'svg)))
-         (format (vconcat (when images '(("" 2 nil))) '(("Contact" 30 nil) ("Seen" 0 nil))))
+         (images (deltachat--list-images-p))
+         (format (deltachat--contact-format "Contact" images))
          (filtered (or deltachat--contacts-query deltachat--contacts-blocked))
          (gc-cons-threshold (max gc-cons-threshold 50000000)))
     (setq tabulated-list-format format
@@ -3189,10 +3180,11 @@ On a profile header, hide or show its contacts."
   (interactive)
   (let* ((full (deltachat-call-sync "get_full_chat_by_id" deltachat--account deltachat--chat))
          (ids (alist-get 'contactIds full))
-         (contacts (and ids (deltachat-call-sync "get_contacts_by_ids" deltachat--account (vconcat ids)))))
-    (setq tabulated-list-format [("Member" 30 nil) ("Seen" 0 nil)])
+         (contacts (and ids (deltachat-call-sync "get_contacts_by_ids" deltachat--account (vconcat ids))))
+         (images (deltachat--list-images-p)))
+    (setq tabulated-list-format (deltachat--contact-format "Member" images))
     (setq tabulated-list-entries
-          (mapcar (lambda (id) (list id (deltachat--contact-row (deltachat--lookup contacts id)))) ids))
+          (mapcar (lambda (id) (list id (deltachat--contact-cells (deltachat--lookup contacts id) images))) ids))
     (tabulated-list-init-header)
     (deltachat--print-keeping-place)))
 
@@ -3208,7 +3200,7 @@ On a profile header, hide or show its contacts."
   "Remove the member on this line from the group or channel, after asking."
   (interactive)
   (let* ((contact (or (tabulated-list-get-id) (user-error "No member here")))
-         (name (substring-no-properties (aref (tabulated-list-get-entry) 0))))
+         (name (deltachat--entry-column "Member")))
     (when (eql contact 1) (user-error "That is you; C-c C-q in the chat leaves it"))
     (when (y-or-n-p (format "Remove %s from this chat? " name))
       (condition-case err
@@ -3216,6 +3208,29 @@ On a profile header, hide or show its contacts."
         (error (user-error "%s" (error-message-string err))))
       (message "Removed %s" name)
       (deltachat-members-refresh))))
+
+(defun deltachat--list-images-p ()
+  "Whether the lists show small images in front of the names."
+  (and deltachat-list-avatars (display-images-p) (image-type-available-p 'svg)))
+
+(defun deltachat--contact-format (title images)
+  "Return the columns of a list of contacts, the names under TITLE.
+With IMAGES, a column of contact images goes in front."
+  (vconcat (when images '(("" 2 nil))) `((,title 30 nil) ("Seen" 0 nil))))
+
+(defun deltachat--contact-cells (contact images)
+  "Return the columns showing CONTACT; with IMAGES, its image in front."
+  (vconcat (when images
+             (list (or (deltachat--list-avatar `((avatarPath . ,(alist-get 'profileImage contact))
+                                                 (name . ,(alist-get 'displayName contact))
+                                                 (color . ,(alist-get 'color contact))))
+                       "")))
+           (deltachat--contact-row contact)))
+
+(defun deltachat--entry-column (title)
+  "Return the text of the column TITLE on this line, without properties."
+  (substring-no-properties
+   (aref (tabulated-list-get-entry) (cl-position title tabulated-list-format :key #'car :test #'equal))))
 
 (defun deltachat--contact-row (contact)
   "Return the name and status columns showing CONTACT."
@@ -3258,9 +3273,10 @@ m marks, u unmarks, RET adds the marked ones or the one at point.
       (with-current-buffer buf
         (deltachat-picker-mode)
         (setq deltachat--account account deltachat--chat chat deltachat--picker-members members-buf)
-        (setq tabulated-list-format [("Contact" 30 nil) ("Seen" 0 nil)])
-        (setq tabulated-list-entries
-              (mapcar (lambda (c) (list (alist-get 'id c) (deltachat--contact-row c))) candidates))
+        (let ((images (deltachat--list-images-p)))
+          (setq tabulated-list-format (deltachat--contact-format "Contact" images))
+          (setq tabulated-list-entries
+                (mapcar (lambda (c) (list (alist-get 'id c) (deltachat--contact-cells c images))) candidates)))
         (tabulated-list-init-header)
         (tabulated-list-print))
       (pop-to-buffer buf)
