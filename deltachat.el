@@ -97,7 +97,7 @@ Only in a graphical Emacs; the images are one line high."
   "Whether images show inline, where Emacs can display them."
   :type 'boolean)
 
-(defcustom deltachat-image-max-width 320
+(defcustom deltachat-image-max-width 250
   "The largest width of an inline image, in pixels."
   :type 'natnum)
 
