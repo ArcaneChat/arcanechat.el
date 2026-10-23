@@ -1831,6 +1831,62 @@ Timers are not started; BODY calls `deltachat--flush' itself."
             (should (equal (tabulated-list-get-id) '(:profile 1))))
         (kill-buffer buf)))))
 
+(ert-deftest deltachat-test-profile-relays-and-deletion ()
+  (let ((accounts '(1 2)) answer asked)
+    (deltachat-test--with-server
+        (lambda (method params)
+          (pcase method
+            ("get_all_account_ids" accounts)
+            ("get_account_info" (if (eql (car params) 1)
+                                    '((kind . "Configured") (displayName . "Work") (color . "#aa3300"))
+                                  '((kind . "Configured") (displayName . "Home") (color . "#0033aa"))))
+            ("get_chatlist_entries" (if (eql (car params) 1) '(10) '(20)))
+            ("get_chatlist_items_by_entries"
+             (cl-loop for id across (nth 1 params)
+                      collect (cons (intern (number-to-string id))
+                                    `((kind . "ChatListItem") (id . ,id) (name . ,(format "chat %d" id))
+                                      (freshMessageCounter . 0)))))
+            ("list_transports" '(((addr . "home@nine.testrun.org") (password . "not-to-show"))
+                                 ((addr . "home2@chat.example.org") (password . "not-to-show-either"))))
+            ("get_config" (and (equal (nth 1 params) "configured_addr") "home@nine.testrun.org"))
+            ("remove_account" (setq accounts (remq (car params) accounts)) nil)))
+      (cl-letf (((symbol-function 'yes-or-no-p) (lambda (prompt) (setq asked prompt) answer)))
+        (let ((buf (get-buffer-create "*deltachat*")))
+          (unwind-protect
+              (with-current-buffer buf
+                (deltachat-list-mode)
+                (set-window-buffer (selected-window) buf)
+                (deltachat-list-refresh)
+                (should (eq (lookup-key deltachat-list-mode-map "R") #'deltachat-list-relays))
+                (should (eq (lookup-key deltachat-list-mode-map "D") #'deltachat-list-delete-profile))
+                ;; R on a chat of Home lists Home's relays, without passwords
+                (goto-char (point-min))
+                (search-forward "chat 20")
+                (let ((relays (deltachat-list-relays)))
+                  (with-current-buffer relays
+                    (should (equal (buffer-name) "*dc relays: Home*"))
+                    (should (string-match-p "^nine.testrun.org +home@nine.testrun.org$" (buffer-string)))
+                    (should-not (string-match-p "sending" (buffer-string)))
+                    (should-not (assoc "get_config" calls))
+                    (should (string-match-p "^chat.example.org +home2@chat.example.org$" (buffer-string)))
+                    (should-not (string-match-p "not-to-show" (buffer-string))))
+                  (kill-buffer relays))
+                ;; D on Home's header asks, and no keeps it
+                (set-buffer buf)
+                (goto-char (point-min))
+                (search-forward "Home")
+                (setq answer nil)
+                (deltachat-list-delete-profile)
+                (should (string-match-p "Delete the profile Home.*cannot be undone" asked))
+                (should-not (assoc "remove_account" calls))
+                ;; yes removes it, and the list follows
+                (setq answer t)
+                (deltachat-list-delete-profile)
+                (should (equal (cdr (assoc "remove_account" calls)) '(2)))
+                (should-not (string-match-p "Home\\|chat 20" (buffer-string)))
+                (should (string-match-p "chat 10" (buffer-string))))
+            (kill-buffer buf)))))))
+
 (ert-deftest deltachat-test-events-never-wait-for-the-server ()
   (defvar deltachat-test--msgs)
   (let ((deltachat-test--msgs (list (deltachat-test--msg 1))))

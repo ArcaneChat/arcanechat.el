@@ -1928,6 +1928,8 @@ The file is copied under its real name first, since core keeps it under another.
   (set-keymap-parent map tabulated-list-mode-map)
   (define-key map (kbd "RET") #'deltachat-list-open-or-toggle)
   (define-key map (kbd "TAB") #'deltachat-list-toggle-profile)
+  (define-key map (kbd "R") #'deltachat-list-relays)
+  (define-key map (kbd "D") #'deltachat-list-delete-profile)
   (define-key map (kbd "g") #'deltachat-list-refresh)
   (define-key map (kbd "a") #'deltachat-list-accept)
   (define-key map (kbd "j") #'deltachat-join)
@@ -2099,6 +2101,54 @@ A profile header is refused."
     (goto-char (point-min))
     (while (and (not (equal (tabulated-list-get-id) (list :profile account))) (zerop (forward-line 1))))
     (dolist (w (get-buffer-window-list (current-buffer) nil t)) (set-window-point w (point)))))
+
+(defun deltachat--list-profile-at-point ()
+  "Return the profile of the line in the chat list.
+Without a line, ask which."
+  (let ((id (tabulated-list-get-id)))
+    (cond ((keywordp (car-safe id)) (cadr id))
+          (id (car id))
+          (t (deltachat--read-account)))))
+
+(defun deltachat-list-relays ()
+  "Show the relays of the profile on this line."
+  (interactive)
+  (let* ((account (deltachat--list-profile-at-point))
+         (name (or (alist-get account (deltachat--accounts)) (format "profile %d" account)))
+         ;; these come with their passwords, which are never shown
+         (transports (deltachat-call-sync "list_transports" account))
+         (buf (get-buffer-create (format "*dc relays: %s*" name))))
+    (with-current-buffer buf
+      (let ((inhibit-read-only t))
+        (erase-buffer)
+        (dolist (transport transports)
+          (let ((addr (alist-get 'addr transport)))
+            (insert (format "%-28s %s\n" (cadr (split-string addr "@")) addr))))
+        (goto-char (point-min)))
+      (special-mode))
+    (pop-to-buffer buf)
+    buf))
+
+(defun deltachat-list-delete-profile ()
+  "Delete the profile on this line from this device, after asking.
+All its chats and messages go with it."
+  (interactive)
+  (let* ((account (deltachat--list-profile-at-point))
+         (name (or (alist-get account (deltachat--accounts)) (format "profile %d" account))))
+    (when (yes-or-no-p (format "Delete the profile %s with all its chats and messages from this device?  \
+It cannot be undone. " name))
+      (deltachat-call-sync "remove_account" account)
+      ;; its chats are gone, so their buffers keep no drafts
+      (maphash (lambda (key buf)
+                 (when (and (eql (car key) account) (buffer-live-p buf))
+                   (with-current-buffer buf (setq deltachat--deleted t))
+                   (kill-buffer buf)))
+               deltachat--buffers)
+      (remhash account deltachat--account-infos)
+      (setq deltachat--accounts nil
+            deltachat--list-collapsed (delq account deltachat--list-collapsed))
+      (message "Deleted the profile %s" name)
+      (deltachat-list-refresh))))
 
 (defun deltachat-list-open-or-toggle ()
   "Open the chat on this line; on a profile header, hide or show its chats."

@@ -78,6 +78,8 @@ In the chat list:
 |-----------|----------------------------------------|
 | RET       | open the chat; on a profile header, hide or show its chats |
 | TAB       | hide or show the chats of the profile on the line |
+| R         | the relays of the profile on the line            |
+| D         | delete the profile on the line with all its chats, after asking |
 | g         | refresh, telling core first to reconnect if needed |
 | u         | only chats with unread messages, again for all |
 | l         | leave the group on the line, or delete the chat |

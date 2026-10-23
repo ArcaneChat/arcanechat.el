@@ -507,6 +507,35 @@
             (deltachat-chat-settings)
             (should (string-prefix-p "Bob " (deltachat--header-line 80)))))))))
 
+(ert-deftest deltachat-e2e-profile-relays-and-deletion ()
+  (deltachat-e2e--with-dir
+    (deltachat-start)
+    (let* ((alice (deltachat-create-profile deltachat-e2e-relay "Alice"))
+           (bob (deltachat-create-profile deltachat-e2e-relay "Bob"))
+           (list (deltachat-list)))
+      (deltachat-e2e--wait "both profiles in the list"
+                           (lambda () (and (deltachat-e2e--has list "^▾ .*Alice  ")
+                                           (deltachat-e2e--has list "^▾ .*Bob  "))))
+      ;; Alice's relays: the one she was made on, and never a password
+      (with-current-buffer list
+        (goto-char (point-min))
+        (re-search-forward "^▾ .*Alice  ")
+        (with-current-buffer (deltachat-list-relays)
+          (should (string-match-p (concat (regexp-quote deltachat-e2e-relay) " +[^ ]+@"
+                                          (regexp-quote deltachat-e2e-relay) "$")
+                                  (buffer-string)))
+          (should (= 1 (count-lines (point-min) (point-max))))
+          (kill-buffer)))
+      ;; Bob's profile goes, with a yes
+      (cl-letf (((symbol-function 'yes-or-no-p) #'always))
+        (with-current-buffer list
+          (goto-char (point-min))
+          (re-search-forward "^▾ .*Bob  ")
+          (deltachat-list-delete-profile)))
+      (should (equal (deltachat-call-sync "get_all_account_ids") (list alice)))
+      (ignore bob)
+      (deltachat-e2e--wait "Bob gone from the list" (lambda () (not (deltachat-e2e--has list "Bob")))))))
+
 (ert-deftest deltachat-e2e-two-profiles-chat ()
   (deltachat-e2e--with-dir
     (deltachat-start)
