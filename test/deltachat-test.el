@@ -372,6 +372,8 @@ Timers are not started; BODY calls `deltachat--flush' itself."
     ;; no-break spaces inside and between, so that a wrapped line takes the whole
     ;; list of reactions to the next line, never half of one
     (should (string-match-p "  \\[👍\u00a01\\]\u00a0\\[😂\u00a02\\]" text))
+    ;; always on a line of their own, under the message
+    (should (string-match-p "message 5\n  \\[👍" text))
     (should-not (string-match-p "," (substring text (string-match "\\[👍" text))))
     ;; mine stands out
     (should (memq 'bold (ensure-list (get-text-property (string-match "\\[😂" text) 'face text))))
@@ -2767,7 +2769,7 @@ Timers are not started; BODY calls `deltachat--flush' itself."
                 ;; by profile, then by chat with the newest match first, the messages in it oldest first
                 (should (string-match-p (concat "\\`Work\n"
                                                 "chat 11\n.*no MILK left\n"
-                                                "chat 10\n.*milk at noon\n.*more milk.*\n"
+                                                "chat 10\n.*milk at noon\n.*more milk.*\n  \\[👍.*\n"
                                                 "Home\n"
                                                 "chat 20\n.*milk for Home\n\\'")
                                         (buffer-substring-no-properties (point-min) (point-max))))
@@ -2938,6 +2940,38 @@ Timers are not started; BODY calls `deltachat--flush' itself."
                 (deltachat-send-input)
                 (should (equal (alist-get 'viewtype (nth 3 (assoc "send_msg" calls))) "Vcard"))
                 (should-not deltachat--attachment-vcard)))
+          (let ((deltachat--process nil)) (kill-buffer buf)))))))
+
+(ert-deftest deltachat-test-read-count-in-groups-and-channels ()
+  (defvar deltachat-test--msgs)
+  (let ((deltachat-test--msgs (list (deltachat-test--msg 1 'fromId 1 'state 28 'text "read by some")
+                                    (deltachat-test--msg 2 'fromId 1 'state 26 'text "only delivered")))
+        (type "Group") (count 4))
+    (deltachat-test--with-server
+        (let ((answers (deltachat-test--answers 'deltachat-test--msgs)))
+          (lambda (method params)
+            (pcase method
+              ((or "get_basic_chat_info" "get_full_chat_by_id")
+               `((name . "Trip") (id . 10) (chatType . ,type) (canSend . t) (contactIds . (1 11 12))))
+              ("get_message_read_receipt_count" count)
+              (_ (funcall answers method params)))))
+      (let ((buf (deltachat--chat-buffer 1 10 t)))
+        (unwind-protect
+            (with-current-buffer buf
+              ;; a read message in a group says by how many
+              (should (string-match-p "read by some ✓✓ 4\n" (buffer-string)))
+              (should (equal (cdr (assoc "get_message_read_receipt_count" calls)) '(1 1)))
+              (should (string-match-p "only delivered ✓\n" (buffer-string)))
+              ;; more readers: drawn anew with the new count
+              (setq count 5)
+              (deltachat--put-message 1 (car deltachat-test--msgs))
+              (should (string-match-p "read by some ✓✓ 5\n" (buffer-string)))
+              ;; not in a one-to-one chat
+              (setq type "Single" calls nil)
+              (deltachat--load-info)
+              (deltachat--put-message 1 (car deltachat-test--msgs))
+              (should (string-match-p "read by some ✓✓\n" (buffer-string)))
+              (should-not (assoc "get_message_read_receipt_count" calls)))
           (let ((deltachat--process nil)) (kill-buffer buf)))))))
 
 (provide 'deltachat-test)

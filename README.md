@@ -224,7 +224,8 @@ Reactions show as buttons like `[👍 1] [😂 2]`: RET or a click reacts the sa
 and on my own reaction, in bold, takes it back.
 
 Outgoing messages end in `…` while sending, `✓` once delivered,
-`✓✓` once read, and `✗` when they failed.
+`✓✓` once read, and `✗` when they failed; in groups and channels `✓✓ 4` says
+how many have read it. Reactions show on a line of their own under the message.
 Names and message text show in the color core gives each contact, as in other
 Delta Chat clients, and a quote in the color of its author;
 `deltachat-color-text` set to nil keeps the text in the default color.

@@ -862,6 +862,24 @@
             (should (equal (alist-get 'viewType msg) "Vcard"))
             (should (string-match-p "Alice" (alist-get 'displayName (alist-get 'vcardContact msg))))))))))
 
+(ert-deftest deltachat-e2e-read-count-in-a-group ()
+  (deltachat-e2e--with-dir
+    (deltachat-start)
+    (pcase-let* ((`(,alice ,bob ,alice-chat ,_) (deltachat-e2e--pair))
+                 (group (deltachat-call-sync "create_group_chat" alice "Readers" :false)))
+      (deltachat-call-sync "add_contact_to_chat" alice group
+                           (car (deltachat-call-sync "get_chat_contacts" alice alice-chat)))
+      (let ((alice-buf (deltachat-open-chat alice group)))
+        (with-current-buffer alice-buf
+          (goto-char (point-max))
+          (insert "count me")
+          (deltachat-send-input))
+        ;; Bob opens the group and so reads it
+        (let ((bob-group (deltachat-e2e--wait "the group at Bob" (lambda () (deltachat-e2e--chat-named bob "Readers")))))
+          (deltachat-e2e--wait "the message at Bob"
+                               (lambda () (deltachat-e2e--has (deltachat-open-chat bob bob-group) "count me"))))
+        (deltachat-e2e--wait "one reader at Alice" (lambda () (deltachat-e2e--has alice-buf "count me ✓✓ 1$")) 60)))))
+
 (ert-deftest deltachat-e2e-two-profiles-chat ()
   (deltachat-e2e--with-dir
     (deltachat-start)

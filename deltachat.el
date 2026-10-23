@@ -659,6 +659,10 @@ On the other device choose \"Add Second Device\" and copy the QR code text."
 (defvar-local deltachat--attachment nil
   "The file to send with the next message, as (FILE . NAME).
 It shows above the prompt.")
+(defvar-local deltachat--read-counts nil
+  "How many have read each of my messages in a group or channel, by id.")
+(defvar-local deltachat--counts-wanted nil "The messages whose read count to ask for.")
+(defvar deltachat--counting nil "Non-nil while a message is drawn anew for its read count.")
 (defvar-local deltachat--attachment-vcard nil
   "When the file to send is a contact's vCard, that contact as core parsed it.")
 (defvar-local deltachat--quote nil "The message id the next message replies to.")
@@ -1352,7 +1356,8 @@ The input stays as it is."
       (set-window-point (car w) (if (cdr w) (+ deltachat--input-marker (cdr w)) (point-max))))
     (setq deltachat--marked (seq-filter (lambda (id) (memql id ids)) deltachat--marked))
     (deltachat--show-msg-marks)
-    (set-buffer-modified-p nil)))
+    (set-buffer-modified-p nil)
+    (when deltachat--counts-wanted (deltachat--fetch-read-counts))))
 
 (defun deltachat--draw-prompt ()
   "Draw what is between the messages and the input.
@@ -1580,13 +1585,41 @@ like after a screenshot, attach the image instead.  ARG goes to `yank'."
    (if (equal (format-time-string "%F" timestamp) (format-time-string "%F")) "%H:%M" "%F %H:%M")
    timestamp))
 
-(defun deltachat--state-mark (msg)
+(defun deltachat--state-mark (msg &optional readers)
+  "Return the mark of my message MSG: sending, delivered, read or failed.
+READERS, when known, is how many have read it, as groups and channels say."
   (when (eql (alist-get 'fromId msg) 1)
     (pcase (alist-get 'state msg)
       ((or 18 20) " …")
       (24 (propertize " ✗" 'face 'deltachat-failed))
       (26 " ✓")
-      (28 " ✓✓"))))
+      (28 (if (and readers (> readers 0)) (format " ✓✓ %d" readers) " ✓✓")))))
+
+
+(defun deltachat--readers (msg)
+  "Return how many have read my message MSG in this group or channel, if known.
+Drawn here, the count is asked for, and the message drawn anew when it changed."
+  (when (and (eql (alist-get 'fromId msg) 1) (eql (alist-get 'state msg) 28)
+             (derived-mode-p 'deltachat-chat-mode)
+             (member (alist-get 'chatType deltachat--info) '("Group" "OutBroadcast")))
+    (unless deltachat--counting (push msg deltachat--counts-wanted))
+    (and deltachat--read-counts (gethash (alist-get 'id msg) deltachat--read-counts))))
+
+(defun deltachat--fetch-read-counts ()
+  "Ask for the read counts wanted, drawing anew the messages whose count changed."
+  (let ((buf (current-buffer)) (wanted deltachat--counts-wanted))
+    (setq deltachat--counts-wanted nil)
+    (dolist (msg wanted)
+      (let ((id (alist-get 'id msg)))
+        (deltachat--call-k
+         "get_message_read_receipt_count" (list deltachat--account id)
+         (lambda (n)
+           (deltachat--in buf
+             (unless deltachat--read-counts (setq deltachat--read-counts (make-hash-table)))
+             (unless (eql n (gethash id deltachat--read-counts))
+               (puthash id n deltachat--read-counts)
+               (when (deltachat--message-region id)
+                 (let ((deltachat--counting t)) (deltachat--put-message id msg)))))))))))
 
 (defun deltachat--first-line (text width)
   (truncate-string-to-width (car (split-string (or text "") "\n")) width nil nil "…"))
@@ -1696,11 +1729,11 @@ It reacts the same, or takes my reaction back if it is mine."
                   "\n  ")))
              (replace-regexp-in-string "\n" "\n  " body)
              (when (alist-get 'isEdited msg) (propertize " (edited)" 'face 'deltachat-time))
-             ;; no-break spaces in and between the buttons: when they do not fit
-             ;; after the text, all of them go to the next line together
+             (deltachat--state-mark msg (deltachat--readers msg))
+             ;; on a line of their own, with no-break spaces in and between
+             ;; the buttons, so that a list too long wraps between them
              (when reactions
-               (concat "  " (mapconcat (lambda (r) (deltachat--reaction-button id r)) reactions "\u00a0")))
-             (deltachat--state-mark msg)
+               (concat "\n  " (mapconcat (lambda (r) (deltachat--reaction-button id r)) reactions "\u00a0")))
              (when-let* ((err (and self (eql (alist-get 'state msg) 24) (alist-get 'error msg))))
                (propertize (concat "\n  not sent: " err) 'face 'deltachat-failed))))))
     (setq out (deltachat--lock-faces (concat out "\n")))
@@ -1754,7 +1787,8 @@ SHOWN is the list of the chat's message ids, asked for when not given."
     (when (or deltachat--marked (overlays-in (point-min) (point-max)))
       (unless show (setq deltachat--marked (delq id deltachat--marked)))
       (deltachat--show-msg-marks))
-    (set-buffer-modified-p nil)))
+    (set-buffer-modified-p nil)
+    (when deltachat--counts-wanted (deltachat--fetch-read-counts))))
 
 (defun deltachat--fetch (account id)
   (deltachat--lookup (deltachat-call-sync "get_messages" account (vector id)) id))
