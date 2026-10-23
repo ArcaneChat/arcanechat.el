@@ -1412,7 +1412,10 @@ Timers are not started; BODY calls `deltachat--flush' itself."
                          (freshness . "Normal") (lastSeen . ,(truncate (float-time))) (address . "a@x"))
                         ((id . 12) (displayName . "Robo") (color . "#0033aa") (isKeyContact . t)
                          (isBot . t) (address . "r@x")))))
-             (if (equal (nth 2 params) "rob") (cdr all) all)))
+             (append (if (equal (nth 2 params) "rob") (cdr all) all)
+                     ;; core puts me last with DC_GCL_ADD_SELF
+                     (when (and (eql (nth 1 params) 2) (eq (nth 2 params) :null))
+                       '(((id . 1) (displayName . "Me") (color . "#123456") (address . "me@x")))))))
           ("create_chat_by_contact_id" (should (equal params '(1 11))) 33)))
     (let (opened)
       (cl-letf (((symbol-function 'deltachat-start) #'ignore)
@@ -1423,9 +1426,15 @@ Timers are not started; BODY calls `deltachat--flush' itself."
               (with-current-buffer buf
                 (should (equal (buffer-name) "*deltachat contacts*"))
                 (should (eq (window-buffer) buf))
-                (should (equal (nthcdr 1 (assoc "get_contacts" calls)) '(1 0 :null)))
-                (should (equal (mapcar #'car tabulated-list-entries) '((1 . 11) (1 . 12))))
+                ;; DC_GCL_ADD_SELF, so that I am in the list too
+                (should (equal (nthcdr 1 (assoc "get_contacts" calls)) '(1 2 :null)))
+                (should (equal (mapcar #'car tabulated-list-entries) '((1 . 11) (1 . 12) (1 . 1))))
                 (should (string-match-p "Alice +Seen today" (buffer-string)))
+                ;; I cannot block myself
+                (goto-char (point-max))
+                (forward-line -1)
+                (should (equal (tabulated-list-get-id) '(1 . 1)))
+                (should-error (deltachat-contacts-block) :type 'user-error)
                 (should (string-match-p "Robo +bot" (buffer-string)))
                 (goto-char (point-min))
                 (search-forward "Alice")

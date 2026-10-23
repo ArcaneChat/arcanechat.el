@@ -3260,7 +3260,8 @@ with IMAGES, a column of contact images goes in front of the names."
   "Call K with the contacts of ACCOUNT that the list shows.
 Those are the BLOCKED ones or the others, matching QUERY."
   (if (not blocked)
-      (deltachat--call-k "get_contacts" (list account 0 (or query :null)) k)
+      ;; DC_GCL_ADD_SELF: myself at the end, RET there opens Saved messages
+      (deltachat--call-k "get_contacts" (list account 2 (or query :null)) k)
     ;; core searches only the unblocked ones, so the blocked are searched here
     (deltachat--call-k
      "get_blocked_contacts" (list account)
@@ -3289,6 +3290,7 @@ Those are the BLOCKED ones or the others, matching QUERY."
   (interactive)
   (pcase-let* ((`(,account . ,contact) (deltachat--contact-at-point))
                (name (deltachat--entry-column "Contact")))
+    (when (eql contact 1) (user-error "That is you"))
     (cond (deltachat--contacts-blocked
            (deltachat-call-sync "unblock_contact" account contact)
            (message "Unblocked %s" name))

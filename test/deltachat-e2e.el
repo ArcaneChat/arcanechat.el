@@ -287,6 +287,9 @@
       (let ((contacts (deltachat-contacts)))
         ;; the contacts come without blocking Emacs, so they show a moment later
         (deltachat-e2e--wait "Alice among Bob's contacts" (lambda () (deltachat-e2e--in-list contacts "Bob" "Alice")))
+        ;; Bob himself is in his list too
+        (with-current-buffer contacts
+          (should (seq-find (lambda (e) (equal (car e) (cons bob 1))) tabulated-list-entries)))
         (with-current-buffer contacts (deltachat-contacts-open)))
       ;; the chat Bob already has with Alice, not a new one
       (should (eq (window-buffer) (deltachat--chat-buffer bob bob-chat)))
