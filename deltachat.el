@@ -145,6 +145,9 @@ MESSAGE is the alist core returns for `get_message'.")
 (defface deltachat-prompt '((t :inherit minibuffer-prompt))
   "Face of the prompt.")
 
+(defface deltachat-app-summary '((t :inherit shadow :height 0.85))
+  "Face of the line under the name of an app in a chat, like \"3 votes\".")
+
 (defface deltachat-draft
   '((((class color) (min-colors 88) (background light)) :background "grey93" :extend t)
     (((class color) (min-colors 88) (background dark)) :background "grey20" :extend t)
@@ -372,6 +375,14 @@ Maps (ACCOUNT . CHAT) to message ids, or to t for all of them.")
        (deltachat--dirty-message account chat msg)
        (setq deltachat--list-stale t)
        (deltachat--schedule))
+      ("WebxdcStatusUpdate"
+       ;; the app's summary may have changed; the event does not say in which chat
+       (maphash (lambda (key buf)
+                  (when (and (eql (car key) account) (buffer-live-p buf)
+                             (with-current-buffer buf (deltachat--message-region msg)))
+                    (deltachat--dirty-message account (cdr key) msg)
+                    (deltachat--schedule)))
+                deltachat--buffers))
       ("ChatModified"
        (cl-pushnew (cons account chat) deltachat--dirty-info :test #'equal)
        (setq deltachat--list-stale t)
@@ -675,7 +686,11 @@ It shows above the prompt.")
 (defvar-local deltachat--read-counts nil
   "How many have read each of my messages in a group or channel, by id.")
 (defvar-local deltachat--counts-wanted nil "The messages whose read count to ask for.")
-(defvar deltachat--counting nil "Non-nil while a message is drawn anew for its read count.")
+(defvar deltachat--redrawing nil
+  "Non-nil while a message is drawn anew for what was fetched after drawing it.")
+(defvar-local deltachat--webxdc nil
+  "For each app message by id, (INFO . ICON): its webxdc info and icon bytes.")
+(defvar-local deltachat--webxdc-wanted nil "The app messages whose info to ask for.")
 (defvar-local deltachat--attachment-vcard nil
   "When the file to send is a contact's vCard, that contact as core parsed it.")
 (defvar-local deltachat--quote nil "The message id the next message replies to.")
@@ -1370,7 +1385,8 @@ The input stays as it is."
     (setq deltachat--marked (seq-filter (lambda (id) (memql id ids)) deltachat--marked))
     (deltachat--show-msg-marks)
     (set-buffer-modified-p nil)
-    (when deltachat--counts-wanted (deltachat--fetch-read-counts))))
+    (when deltachat--counts-wanted (deltachat--fetch-read-counts))
+    (when deltachat--webxdc-wanted (deltachat--fetch-webxdc))))
 
 (defun deltachat--draw-prompt ()
   "Draw what is between the messages and the input.
@@ -1630,7 +1646,7 @@ Drawn here, the count is asked for, and the message drawn anew when it changed."
   (when (and (eql (alist-get 'fromId msg) 1) (eql (alist-get 'state msg) 28)
              (derived-mode-p 'deltachat-chat-mode)
              (member (alist-get 'chatType deltachat--info) '("Group" "OutBroadcast")))
-    (unless deltachat--counting (push msg deltachat--counts-wanted))
+    (unless deltachat--redrawing (push msg deltachat--counts-wanted))
     (and deltachat--read-counts (gethash (alist-get 'id msg) deltachat--read-counts))))
 
 (defun deltachat--fetch-read-counts ()
@@ -1647,7 +1663,7 @@ Drawn here, the count is asked for, and the message drawn anew when it changed."
              (unless (eql n (gethash id deltachat--read-counts))
                (puthash id n deltachat--read-counts)
                (when (deltachat--message-region id)
-                 (let ((deltachat--counting t)) (deltachat--put-message id msg)))))))))))
+                 (let ((deltachat--redrawing t)) (deltachat--put-message id msg)))))))))))
 
 (defun deltachat--first-line (text width)
   (truncate-string-to-width (car (split-string (or text "") "\n")) width nil nil "…"))
@@ -1658,6 +1674,95 @@ Drawn here, the count is asked for, and the message drawn anew when it changed."
            (equal (alist-get 'downloadState msg) "Done"))
       (deltachat--vcard-line msg)
     (deltachat--file-line msg)))
+
+(defun deltachat--webxdc-card (msg)
+  "Return the card of the app MSG: its icon, its name and its summary.
+In a graphical Emacs it is drawn as one image two lines high, like the
+header, over the text \"NAME SUMMARY\"; until the info is there, the file
+stands in for it."
+  (let* ((cached (and deltachat--webxdc (gethash (alist-get 'id msg) deltachat--webxdc)))
+         (info (car cached)))
+    (unless deltachat--redrawing (push msg deltachat--webxdc-wanted))
+    (if (not info)
+        (deltachat--file-button msg)
+      (let* ((name (or (alist-get 'name info) "?"))
+             (summary (alist-get 'summary info))
+             (summary (if (and summary (not (string-empty-p summary))) summary "App"))
+             (image (and deltachat-show-images (display-images-p) (image-type-available-p 'svg)
+                         (ignore-errors (deltachat--card-image (cdr cached) name summary)))))
+        (if image
+            (propertize (concat name " " summary) 'display image)
+          (concat (propertize name 'face 'bold) "\n" (propertize summary 'face 'deltachat-app-summary)))))))
+
+(defun deltachat--card-image (icon title subtitle)
+  "Return an image two lines high: ICON, image bytes or nil, then TITLE in bold
+and SUBTITLE smaller and gray under it, in the colors of the text."
+  (require 'svg)
+  (let* ((line (frame-char-height))
+         (char (frame-char-width))
+         (height (* 2 line))
+         (side (- height 4))
+         (left (if icon (+ side 8) 0))
+         (small 0.85)
+         (width (+ left 4 (* char (max (string-width title) (ceiling (* small (string-width subtitle)))))))
+         (family (deltachat--color 'default :family))
+         (size (min (or (and (fboundp 'font-info)
+                             (ignore-errors (aref (funcall #'font-info (face-font 'default)) 2)))
+                        (round (* 0.8 line)))
+                    (floor char 0.6)))
+         (svg (svg-create width height)))
+    (when icon
+      (svg-embed svg icon (deltachat--mime-of-data icon) t :x 2 :y 2 :width side :height side
+                 :preserveAspectRatio "xMidYMid slice"))
+    (cl-flet ((put (text y fill scale &optional bold)
+                (dom-append-child
+                 svg (dom-node 'text `((x . ,left) (y . ,y)
+                                       (textLength . ,(round (* scale (string-width text) char)))
+                                       (lengthAdjust . "spacingAndGlyphs")
+                                       (font-family . ,family) (font-size . ,(round (* scale size)))
+                                       (fill . ,fill) ,@(when bold '((font-weight . "bold"))))
+                               (deltachat--svg-text text)))))
+      (put title (round (* 0.8 line)) (deltachat--color 'default :foreground) 1 t)
+      (put subtitle (+ line (round (* 0.75 line))) (deltachat--color 'shadow :foreground) small))
+    (svg-image svg :ascent 'center :scale 1)))
+
+(defun deltachat--fetch-webxdc ()
+  "Ask for the info, and once for the icon, of the app messages drawn;
+draw anew those that changed."
+  (let ((buf (current-buffer)) (wanted deltachat--webxdc-wanted) (account deltachat--account))
+    (setq deltachat--webxdc-wanted nil)
+    (dolist (msg wanted)
+      (let ((id (alist-get 'id msg)))
+        (deltachat--call-k
+         "get_webxdc_info" (list account id)
+         (lambda (info)
+           (deltachat--in buf
+             (unless deltachat--webxdc (setq deltachat--webxdc (make-hash-table)))
+             (let* ((old (gethash id deltachat--webxdc))
+                    (store (lambda (icon)
+                             (deltachat--in buf
+                               (unless (equal (cons info icon) old)
+                                 (puthash id (cons info icon) deltachat--webxdc)
+                                 (when (deltachat--message-region id)
+                                   (let ((deltachat--redrawing t)) (deltachat--put-message id msg))))))))
+               (if (or (cdr old) (not (alist-get 'icon info)) (not (display-images-p)))
+                   (funcall store (cdr old))
+                 (deltachat--call-k "get_webxdc_blob" (list account id (alist-get 'icon info))
+                                    (lambda (data)
+                                      (funcall store (ignore-errors (deltachat--base64-bytes data))))))))))))))
+
+(defun deltachat--base64-bytes (data)
+  "Return the bytes of DATA, base64 that may lack its padding."
+  (base64-decode-string (concat data (make-string (% (- 4 (% (length data) 4)) 4) ?=))))
+
+(defun deltachat--file-button (msg)
+  "Return the button opening the file of MSG."
+  (let ((file (alist-get 'file msg)))
+    (make-text-button (format "[%s %s %s]"
+                              (if (equal (alist-get 'viewType msg) "Webxdc") "app" "file")
+                              (or (alist-get 'fileName msg) "file")
+                              (file-size-human-readable (or (alist-get 'fileBytes msg) 0)))
+                      nil 'action (lambda (_) (funcall deltachat-open-file-function file)))))
 
 (defun deltachat--file-line (msg)
   "Return the line describing the file of MSG, nil if it has none."
@@ -1670,10 +1775,9 @@ Drawn here, the count is asked for, and the message drawn anew when it changed."
       ("InProgress" (format "[%s %s downloading]" name size))
       (_ (when file
            (concat
-            (make-text-button (format "[%s %s %s]"
-                                      (if (equal (alist-get 'viewType msg) "Webxdc") "app" "file")
-                                      name size)
-                              nil 'action (lambda (_) (funcall deltachat-open-file-function file)))
+            (if (and (equal (alist-get 'viewType msg) "Webxdc") (derived-mode-p 'deltachat-chat-mode))
+                (deltachat--webxdc-card msg)
+              (deltachat--file-button msg))
             (when-let* (((member (alist-get 'viewType msg) '("Image" "Gif" "Sticker")))
                         ((and deltachat-show-images (display-images-p)))
                         (image (ignore-errors
@@ -1732,6 +1836,10 @@ It reacts the same, or takes my reaction back if it is mine."
          (body (string-join (delq nil (list (unless (string-empty-p text) (deltachat--tint text color))
                                             file))
                             "\n"))
+         ;; an app's card starts a line of its own, its icon two lines high
+         (body (if (and (equal (alist-get 'viewType msg) "Webxdc") (string-empty-p text) file)
+                   (concat "\n" body)
+                 body))
          (head (propertize (concat (deltachat--time (alist-get 'timestamp msg)) " ")
                            'face 'deltachat-time))
          (out
@@ -1816,7 +1924,8 @@ SHOWN is the list of the chat's message ids, asked for when not given."
       (unless show (setq deltachat--marked (delq id deltachat--marked)))
       (deltachat--show-msg-marks))
     (set-buffer-modified-p nil)
-    (when deltachat--counts-wanted (deltachat--fetch-read-counts))))
+    (when deltachat--counts-wanted (deltachat--fetch-read-counts))
+    (when deltachat--webxdc-wanted (deltachat--fetch-webxdc))))
 
 (defun deltachat--fetch (account id)
   (deltachat--lookup (deltachat-call-sync "get_messages" account (vector id)) id))

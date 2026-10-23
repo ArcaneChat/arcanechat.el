@@ -3028,5 +3028,57 @@ Timers are not started; BODY calls `deltachat--flush' itself."
                 (should-not (assoc "delete_messages" calls)))
             (let ((deltachat--process nil)) (kill-buffer buf))))))))
 
+(ert-deftest deltachat-test-webxdc-message-as-an-app-card ()
+  (defvar deltachat-test--msgs)
+  (let ((deltachat-test--msgs (list (deltachat-test--msg 1 'text "" 'viewType "Webxdc" 'file "/blobs/poll.xdc"
+                                                         'fileName "poll.xdc" 'fileBytes 2048)))
+        (summary "3 votes") (images t) svgs)
+    (deltachat-test--with-server
+        (let ((answers (deltachat-test--answers 'deltachat-test--msgs)))
+          (lambda (method params)
+            (pcase method
+              ("get_webxdc_info" (should (equal params '(1 1)))
+               `((name . "Poll") (icon . "icon.png") (summary . ,summary)))
+              ("get_webxdc_blob" (should (equal params '(1 1 "icon.png"))) (base64-encode-string "PNGDATA"))
+              (_ (funcall answers method params)))))
+      (cl-letf (((symbol-function 'display-images-p) (lambda (&rest _) images))
+                ((symbol-function 'image-type-available-p) (lambda (&rest _) images))
+                ((symbol-function 'create-image)
+                 (lambda (data &rest _) (push data svgs) `(image :type svg :data ,data))))
+        (let ((buf (deltachat--chat-buffer 1 10 t)))
+          (unwind-protect
+              (with-current-buffer buf
+                (cl-flet ((card () (buffer-substring-no-properties
+                                    (point-min) (cdr (deltachat--message-region 1))))
+                          (drawn () (save-excursion (goto-char (point-min)) (search-forward "Poll")
+                                                    (get-text-property (1- (point)) 'display))))
+                  ;; one image two lines high: the icon, the name, the summary under it, so that
+                  ;; nothing comes between the halves; the text under it stays searchable
+                  (should (string-match-p "Alice: \n  Poll 3 votes\n\\'" (card)))
+                  (let ((svg (plist-get (cdr (drawn)) :data)))
+                    (should (string-match-p (regexp-quote (base64-encode-string "PNGDATA")) svg))
+                    (should (string-match-p "font-weight=\"bold\"[^>]*>\\s-*Poll<" svg))
+                    (should (string-match-p ">\\s-*3 votes<" svg)))
+                  ;; the app changes its summary: drawn anew
+                  (setq summary "4 votes")
+                  (deltachat--handle-event 1 '((kind . "WebxdcStatusUpdate") (msgId . 1) (statusUpdateSerial . 2)))
+                  (deltachat--flush)
+                  (should (string-match-p "  Poll 4 votes\n\\'" (card)))
+                  (should (string-match-p ">\\s-*4 votes<" (plist-get (cdr (drawn)) :data)))
+                  ;; without a summary it says App
+                  (setq summary nil)
+                  (deltachat--handle-event 1 '((kind . "WebxdcStatusUpdate") (msgId . 1) (statusUpdateSerial . 3)))
+                  (deltachat--flush)
+                  (should (string-match-p ">\\s-*App<" (plist-get (cdr (drawn)) :data)))
+                  ;; and without images, name and summary on two lines
+                  (setq images nil)
+                  (deltachat--put-message 1 (car deltachat-test--msgs))
+                  (should (string-match-p "Alice: \n  Poll\n  App\n\\'" (card)))
+                  (should-not (drawn))
+                  (save-excursion (goto-char (point-min)) (search-forward "App")
+                                  (should (memq 'deltachat-app-summary
+                                                (ensure-list (get-text-property (1- (point)) 'face)))))))
+            (let ((deltachat--process nil)) (kill-buffer buf))))))))
+
 (provide 'deltachat-test)
 ;;; deltachat-test.el ends here

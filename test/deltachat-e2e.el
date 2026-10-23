@@ -880,6 +880,23 @@
                                (lambda () (deltachat-e2e--has (deltachat-open-chat bob bob-group) "count me"))))
         (deltachat-e2e--wait "one reader at Alice" (lambda () (deltachat-e2e--has alice-buf "count me ✓✓ 1$")) 60)))))
 
+(ert-deftest deltachat-e2e-an-app-in-a-chat ()
+  (deltachat-e2e--with-dir
+    (deltachat-start)
+    (let* ((fay (deltachat-create-profile deltachat-e2e-relay "Fay"))
+           (self (deltachat-call-sync "create_chat_by_contact_id" fay 1))
+           (xdc (expand-file-name "test-app.xdc" (file-name-directory (locate-library "deltachat-e2e"))))
+           (app (deltachat-call-sync "send_msg" fay self `((file . ,xdc) (filename . "test-app.xdc")
+                                                          (viewtype . "Webxdc"))))
+           (buf (deltachat-open-chat fay self)))
+      ;; its name from the manifest, and App until it says more
+      (deltachat-e2e--wait "the app" (lambda () (deltachat-e2e--has buf "\n  Test App\n  App\\b")))
+      ;; its icon comes as base64 without padding
+      (should (string-prefix-p "\x89PNG" (deltachat--base64-bytes
+                                          (deltachat-call-sync "get_webxdc_blob" fay app "icon.png"))))
+      (deltachat-call-sync "send_webxdc_status_update" fay app "{\"payload\":1,\"summary\":\"2 votes\"}" :null)
+      (deltachat-e2e--wait "its summary" (lambda () (deltachat-e2e--has buf "\n  Test App\n  2 votes"))))))
+
 (ert-deftest deltachat-e2e-two-profiles-chat ()
   (deltachat-e2e--with-dir
     (deltachat-start)

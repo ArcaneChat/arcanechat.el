@@ -182,6 +182,9 @@ and the banner then shows the next older one.
 The name sits on the tab line to leave the header line for the banner,
 so in chat buffers it takes the place of `tab-line-mode` tabs.
 
+An app (webxdc) shows as a card drawn two lines high like the header: its icon,
+its name in bold, and under it, smaller and gray, the summary the app gives,
+like "3 votes", or "App"; RET opens its file. In a terminal it is the two lines of text.
 A shared contact (vCard) shows with its picture, or its first letter on its color,
 its name, and a `[Start Chat]` button that adds the contact and opens the chat.
 
