@@ -897,6 +897,46 @@
       (deltachat-call-sync "send_webxdc_status_update" fay app "{\"payload\":1,\"summary\":\"2 votes\"}" :null)
       (deltachat-e2e--wait "its summary" (lambda () (deltachat-e2e--has buf "\n  Test App\n  2 votes"))))))
 
+(ert-deftest deltachat-e2e-run-an-app ()
+  "The test app runs in Qt WebEngine without a display, uses the API, and finds
+the internet closed.  It needs DELTACHAT_TEST_WEBXDC_PYTHON, a Python with PySide6."
+  (skip-unless (getenv "DELTACHAT_TEST_WEBXDC_PYTHON"))
+  (deltachat-e2e--with-dir
+    (deltachat-start)
+    (let* ((deltachat-webxdc-python (list (getenv "DELTACHAT_TEST_WEBXDC_PYTHON")))
+           (process-environment (append '("QT_QPA_PLATFORM=offscreen" "DBUS_SESSION_BUS_ADDRESS=")
+                                        process-environment))
+           (fay (deltachat-create-profile deltachat-e2e-relay "Fay"))
+           (self (deltachat-call-sync "create_chat_by_contact_id" fay 1))
+           (xdc (expand-file-name "test-app.xdc" (file-name-directory (locate-library "deltachat-e2e"))))
+           (app (deltachat-call-sync "send_msg" fay self `((file . ,xdc) (filename . "test-app.xdc")
+                                                          (viewtype . "Webxdc"))))
+           (buf (deltachat-open-chat fay self))
+           (logged (lambda (text) (with-current-buffer (get-buffer-create "*deltachat-log*")
+                                    (save-excursion (goto-char (point-min)) (search-forward text nil t))))))
+      (deltachat-e2e--wait "the app" (lambda () (deltachat-e2e--has buf "Test App")))
+      (with-current-buffer buf
+        (deltachat-e2e--goto buf "Test App")
+        (deltachat-return))
+      (unwind-protect
+          (progn
+            ;; it sees the API, sends an update, which reaches core and comes back
+            (deltachat-e2e--wait "the API in the app" (lambda () (funcall logged "api object Fay")) 120)
+            (deltachat-e2e--wait "the update in core"
+                                 (lambda () (string-match-p "clicks" (deltachat-call-sync "get_webxdc_status_updates"
+                                                                                          fay app 0))))
+            (deltachat-e2e--wait "the update back in the app" (lambda () (funcall logged "update {\"clicks\":1}")))
+            (deltachat-e2e--wait "its summary in the chat" (lambda () (deltachat-e2e--has buf "Test App 1 click\\|1 click")))
+            ;; and nothing gets out
+            (deltachat-e2e--wait "the network tries" (lambda () (funcall logged "rtc candidates")) 30)
+            (should (funcall logged "net blocked"))
+            (should (funcall logged "img blocked"))
+            (should (funcall logged "rtc candidates 0"))
+            (dolist (where '("page" "iframe" "window[n]" "innerHTML" "insertAdjacentHTML" "open"))
+              (should (funcall logged (concat "rtc none in " where)))))
+        (let ((proc (gethash (cons fay app) deltachat--apps)))
+          (when (process-live-p proc) (delete-process proc)))))))
+
 (ert-deftest deltachat-e2e-two-profiles-chat ()
   (deltachat-e2e--with-dir
     (deltachat-start)

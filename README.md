@@ -149,6 +149,7 @@ In a chat:
 | C-c C-w    | edit my message at point                              |
 | C-c C-k    | delete the message at point; with C-u for everyone; in the input, clear the text, reply and file being written |
 | C-c C-o    | open the file of the message at point (RET on it too) |
+| C-c C-z    | run the app (webxdc) at point in its window (RET on it too) |
 | C-c C-s    | save the file of the message at point                 |
 | C-c C-x    | open the file of the message at point in its app      |
 | C-c C-d    | download a message not downloaded yet                 |
@@ -184,7 +185,21 @@ so in chat buffers it takes the place of `tab-line-mode` tabs.
 
 An app (webxdc) shows as a card drawn two lines high like the header: its icon,
 its name in bold, and under it, smaller and gray, the summary the app gives,
-like "3 votes", or "App"; RET opens its file. In a terminal it is the two lines of text.
+like "3 votes", or "App". In a terminal it is the two lines of text.
+
+RET on an app (or `C-c C-z`) runs it in a window of its own, and again brings that
+window to the front. It needs Python with PySide6, the Qt for Python with its web
+engine: `pip install PySide6` (about 200 MB to download, 670 MB installed), or have
+`uv`, which fetches it the first time; `deltachat-webxdc-python` names another Python.
+The app is a sandboxed web page, the same on Linux, Windows and macOS: it sees only
+its own files under a `webxdc:` address, every other request is blocked (by the web
+engine and by a Content-Security-Policy), and WebRTC, which could reach the
+internet past both, is taken out of the page and every frame it makes.
+The webxdc API (`sendUpdate`, `setUpdateListener`, `sendToChat`, `importFiles`,
+`joinRealtimeChannel`, `selfAddr`, `selfName`) goes through Emacs to core, so updates
+reach the chat and come back from the others; `sendToChat` offers the chats as sharing
+does, and puts what the app sends into the draft of the one chosen.
+What the app logs goes to `*deltachat-log*`.
 A shared contact (vCard) shows with its picture, or its first letter on its color,
 its name, and a `[Start Chat]` button that adds the contact and opens the chat.
 
@@ -269,7 +284,8 @@ The server's stderr goes to the buffer ` *deltachat-stderr*`, notes to `*deltach
 ## Tests
 
     make test                    # unit tests, no server needed
-    make e2e RPC_SERVER=/path/to/deltachat-rpc-server RELAY=_cm2.localchat RELAY2=_cm3.localchat
+    make e2e RPC_SERVER=/path/to/deltachat-rpc-server RELAY=_cm2.localchat RELAY2=_cm3.localchat \
+             WEBXDC_PYTHON=/path/to/python-with-PySide6
 
 The end-to-end tests make two fresh profiles on the relay and let them chat
 through the buffers: messages both ways, delivery and read marks, quoted replies,
@@ -277,6 +293,9 @@ reactions, files, edits, deletion for everyone and the chat list,
 and that a locked accounts directory gives a clear error.
 `RELAY` can be any chatmail relay, `ci-chatmail.testrun.org` for example.
 `RELAY2` is a second relay for adding and removing relays; without it, that part is skipped.
+`WEBXDC_PYTHON` runs the test app headless (Qt's offscreen platform): it must reach
+core through the API, and find the internet closed to fetch, images and WebRTC,
+also from frames it makes; without it, that test is skipped.
 The end-to-end tests keep notifications off, so that none reach your desktop.
 
     make notify EMACS_GUI=/path/to/graphical/emacs RPC_SERVER=… RELAY=…

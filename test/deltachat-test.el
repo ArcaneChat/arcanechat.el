@@ -3080,5 +3080,81 @@ Timers are not started; BODY calls `deltachat--flush' itself."
                                                 (ensure-list (get-text-property (1- (point)) 'face)))))))
             (let ((deltachat--process nil)) (kill-buffer buf))))))))
 
+(ert-deftest deltachat-test-run-an-app ()
+  (defvar deltachat-test--msgs)
+  (let ((deltachat-test--msgs (list (deltachat-test--msg 5 'text "" 'viewType "Webxdc" 'file "/blobs/poll.xdc"
+                                                         'fileName "poll.xdc")))
+        (deltachat--apps (make-hash-table :test #'equal))
+        (deltachat-webxdc-python '("/usr/bin/python3"))
+        (deltachat-accounts-dir "/tmp/dc-accounts-for-the-test")
+        sent started)
+    (deltachat-test--with-server
+        (let ((answers (deltachat-test--answers 'deltachat-test--msgs)))
+          (lambda (method params)
+            (pcase method
+              ("get_webxdc_info" '((name . "Poll") (selfAddr . "abc@x") (document . "")))
+              ("get_config" (and (equal (nth 1 params) "displayname") "Fay"))
+              ("get_webxdc_status_updates" "[{\"payload\":{\"n\":1},\"serial\":1,\"max_serial\":1}]")
+              ("get_all_account_ids" '(1))
+              ("get_account_info" '((kind . "Configured") (displayName . "Fay")))
+              ("get_chatlist_entries" '(10))
+              ("get_chatlist_items_by_entries" `((,(intern "10") (kind . "ChatListItem") (id . 10) (name . "Alice"))))
+              (_ (funcall answers method params)))))
+      (cl-letf (((symbol-function 'make-process)
+                 (lambda (&rest args) (setq started args) (make-pipe-process :name "fake-app" :noquery t)))
+                ((symbol-function 'process-send-string) (lambda (_proc string) (push string sent))))
+        (let ((buf (deltachat--chat-buffer 1 10 t)) app)
+          (unwind-protect
+              (with-current-buffer buf
+                ;; RET on the app starts it, with the helper and what the API needs to know
+                (goto-char (point-min))
+                (search-forward "Poll")
+                (deltachat-return)
+                (setq app (gethash '(1 . 5) deltachat--apps))
+                (should (processp app))
+                (let ((command (plist-get started :command)))
+                  (should (equal (car command) "/usr/bin/python3"))
+                  (should (equal (with-temp-buffer (insert-file-contents (nth 1 command)) (buffer-string))
+                                 deltachat--webxdc-helper))
+                  (should (equal (nth 2 command) "/blobs/poll.xdc"))
+                  (let ((config (json-parse-string (nth 3 command) :object-type 'alist)))
+                    (should (equal (alist-get 'selfAddr config) "abc@x"))
+                    (should (equal (alist-get 'selfName config) "Fay"))
+                    (should (equal (alist-get 'title config) "Poll"))))
+                ;; again: its window comes to the front
+                (deltachat-open-app)
+                (should (equal (car sent) "{\"op\":\"raise\"}\n"))
+                (progn
+                  ;; the API calls go to core
+                  (deltachat--app-message 1 5 "{\"op\":\"sendUpdate\",\"update\":{\"payload\":{\"n\":1,\"ok\":false},\"summary\":\"1 vote\"},\"descr\":\"voted\"}")
+                  (should (equal (cdr (assoc "send_webxdc_status_update" calls))
+                                 '(1 5 "{\"payload\":{\"n\":1,\"ok\":false},\"summary\":\"1 vote\"}" "voted")))
+                  (deltachat--app-message 1 5 "{\"op\":\"getUpdates\",\"id\":3,\"serial\":0}")
+                  (should (equal (cdr (assoc "get_webxdc_status_updates" calls)) '(1 5 0)))
+                  (should (equal (car sent) "{\"op\":\"result\",\"id\":3,\"result\":[{\"payload\":{\"n\":1},\"serial\":1,\"max_serial\":1}]}\n"))
+                  (deltachat--app-message 1 5 "{\"op\":\"joinRealtime\"}")
+                  (should (equal (cdr (assoc "send_webxdc_realtime_advertisement" calls)) '(1 5)))
+                  (deltachat--app-message 1 5 "{\"op\":\"sendRealtime\",\"data\":[1,2,3]}")
+                  (should (equal (cdr (assoc "send_webxdc_realtime_data" calls)) '(1 5 [1 2 3])))
+                  ;; what core says goes to the app
+                  (deltachat--handle-event 1 '((kind . "WebxdcStatusUpdate") (msgId . 5) (statusUpdateSerial . 2)))
+                  (should (member "{\"op\":\"updates\"}\n" sent))
+                  (deltachat--handle-event 1 '((kind . "WebxdcRealtimeData") (msgId . 5) (data . (7 8))))
+                  (should (member "{\"op\":\"realtime\",\"data\":[7,8]}\n" sent))
+                  ;; sendToChat offers the chats, and the chosen one gets it as its draft
+                  (deltachat--app-message 1 5 (format "{\"op\":\"sendToChat\",\"id\":4,\"text\":\"my score\",\"file\":{\"name\":\"score.txt\",\"base64\":\"%s\"}}"
+                                                      (base64-encode-string "42")))
+                  (should (member "{\"op\":\"result\",\"id\":4,\"result\":true}\n" sent))
+                  (let ((list (get-buffer "*dc forward*")))
+                    (with-current-buffer list
+                      (let ((shared deltachat--share))
+                        (should (equal (alist-get 'text shared) "my score"))
+                        (should (equal (alist-get 'fileName shared) "score.txt"))
+                        (should (equal (with-temp-buffer (insert-file-contents (alist-get 'file shared)) (buffer-string))
+                                       "42"))))
+                    (kill-buffer list))))
+            (when (processp app) (delete-process app))
+            (let ((deltachat--process nil)) (kill-buffer buf))))))))
+
 (provide 'deltachat-test)
 ;;; deltachat-test.el ends here

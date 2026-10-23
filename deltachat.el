@@ -101,6 +101,13 @@ Only in a graphical Emacs; the images are one line high."
   "The largest width of an inline image, in pixels."
   :type 'natnum)
 
+(defcustom deltachat-webxdc-python nil
+  "The Python that runs apps (webxdc) in a window, a program and its arguments.
+It needs PySide6, the Qt for Python with its web engine:
+`pip install PySide6'.  nil takes python3 or python if it has PySide6,
+else `uv run --with PySide6 python', which fetches PySide6 the first time."
+  :type '(choice (const :tag "Find one" nil) (repeat string)))
+
 (defcustom deltachat-image-max-height 250
   "The largest height of an inline image, in pixels."
   :type 'natnum)
@@ -375,7 +382,10 @@ Maps (ACCOUNT . CHAT) to message ids, or to t for all of them.")
        (deltachat--dirty-message account chat msg)
        (setq deltachat--list-stale t)
        (deltachat--schedule))
+      ("WebxdcRealtimeData"
+       (deltachat--app-send account msg `((op . "realtime") (data . ,(vconcat (alist-get 'data event))))))
       ("WebxdcStatusUpdate"
+       (deltachat--app-send account msg '((op . "updates")))
        ;; the app's summary may have changed; the event does not say in which chat
        (maphash (lambda (key buf)
                   (when (and (eql (car key) account) (buffer-live-p buf)
@@ -732,6 +742,7 @@ It shows above the prompt.")
   (define-key map (kbd "C-c M-f") #'deltachat-share)
   (define-key map (kbd "C-c M-y") #'deltachat-paste-image)
   (define-key map (kbd "C-c M-a") #'deltachat-attach-contact)
+  (define-key map (kbd "C-c C-z") #'deltachat-open-app)
   (define-key map [remap yank] #'deltachat-yank)
   (define-key map (kbd "C-c C-m") #'deltachat-mark-message)
   (define-key map (kbd "C-c C-/") #'deltachat-search-messages)
@@ -1875,6 +1886,9 @@ It reacts the same, or takes my reaction back if it is mine."
     (setq out (deltachat--lock-faces (concat out "\n")))
     (add-text-properties 0 (length out)
                          `(deltachat-msg ,id deltachat-out ,self deltachat-file ,(alist-get 'file msg)
+                                         deltachat-app ,(and (equal (alist-get 'viewType msg) "Webxdc")
+                                                             (equal (alist-get 'downloadState msg) "Done")
+                                                             (alist-get 'file msg) t)
                                          deltachat-file-name ,(alist-get 'fileName msg)
                                          ;; what RET anywhere on the message opens;
                                          ;; a shared contact has its own button
@@ -2199,6 +2213,7 @@ Above it, open the file of the message at point, or go to the quoted message."
   (cond ((>= (point) deltachat--input-marker)
          (if deltachat-enter-sends (deltachat-send-input) (newline)))
         ((get-text-property (point) 'deltachat-quote-msg) (deltachat-goto-quote))
+        ((get-text-property (point) 'deltachat-app) (deltachat-open-app))
         ((get-text-property (point) 'deltachat-opens)
          (funcall deltachat-open-file-function (get-text-property (point) 'deltachat-opens)))))
 
@@ -3341,10 +3356,12 @@ as after waking up, so that it reconnects right away."
 The chat is chosen in a list of the chats of all profiles that can be
 written to; RET there forwards.  Return that list."
   (interactive)
-  (let ((ids (deltachat--msg-targets))
-        (account deltachat--account)
-        (buf (get-buffer-create "*dc forward*")))
-    (deactivate-mark)
+  (prog1 (deltachat--forward-list deltachat--account (deltachat--msg-targets))
+    (deactivate-mark)))
+
+(defun deltachat--forward-list (account ids)
+  "Show the chats to forward the messages IDS of ACCOUNT to, and return them."
+  (let ((buf (get-buffer-create "*dc forward*")))
     (with-current-buffer buf
       (deltachat-forward-mode)
       (setq deltachat--forward (cons account ids)
@@ -3423,6 +3440,474 @@ Sharing puts the message into the draft there instead."
   "Forward nothing."
   (interactive)
   (quit-window t))
+
+;;;; Running apps
+;;
+;; An app (webxdc) is a zipped web page.  It runs in a window of its own,
+;; made by a small Python program with Qt WebEngine, the same everywhere:
+;; the page sees only its own files, every other request is blocked, and
+;; WebRTC is gone.  The webxdc API in the page talks to that program, the
+;; program to Emacs over its stdin and stdout, and Emacs to core.
+
+(defconst deltachat--webxdc-helper "# deltachat-webxdc.py -- runs one webxdc app of deltachat.el in a window.
+#
+# Started by Emacs as: python deltachat-webxdc.py APP.xdc CONFIG-JSON
+# It shows the app in a sandboxed Qt WebEngine view: the files come from
+# the zip under the webxdc: scheme, every other request is blocked, and
+# WebRTC has no way out.  The webxdc API is a script in the page that
+# talks to this program over a web channel, and this program to Emacs over
+# stdin and stdout, one JSON object per line; Emacs talks to core.
+#
+# Written without double quotes and backslashes, so that it can live in
+# an Emacs Lisp string.
+
+import base64, json, mimetypes, os, sys, threading, zipfile
+
+NL = chr(10)
+# WebRTC may only go through the proxy, which is not there
+CHROMIUM = ['--webrtc-ip-handling-policy=disable_non_proxied_udp', '--force-webrtc-ip-handling-policy',
+            '--proxy-server=socks5://127.0.0.1:9', '--proxy-bypass-list=<-loopback>']
+
+from PySide6.QtCore import QByteArray, QBuffer, QFile, QIODevice, QObject, QUrl, Signal, Slot
+from PySide6.QtNetwork import QNetworkProxy
+from PySide6.QtWebChannel import QWebChannel
+from PySide6.QtWebEngineCore import (QWebEnginePage, QWebEngineProfile, QWebEngineScript,
+                                     QWebEngineSettings, QWebEngineUrlRequestInterceptor,
+                                     QWebEngineUrlRequestJob, QWebEngineUrlScheme,
+                                     QWebEngineUrlSchemeHandler)
+from PySide6.QtWebEngineWidgets import QWebEngineView
+from PySide6.QtWidgets import QApplication, QFileDialog, QMainWindow
+
+ALLOWED = ('webxdc', 'data', 'blob')
+# a second wall after the interceptor; Q is the single quote CSP needs
+Q = bytes([39])
+CSP = b'default-src webxdc: data: blob: ' + Q + b'unsafe-inline' + Q + b' ' + Q + b'unsafe-eval' + Q
+
+
+class Page(QWebEnginePage):
+    # what the app logs goes to Emacs, for its log and for tests
+    def javaScriptConsoleMessage(self, level, text, line, source):
+        emit({'op': 'console', 'text': text})
+
+# WebRTC could reach the internet past everything else, so it goes, in every frame
+NO_WEBRTC = '''
+(function () {
+  var names = ['RTCPeerConnection', 'webkitRTCPeerConnection', 'RTCDataChannel', 'RTCIceCandidate',
+               'RTCSessionDescription', 'RTCRtpSender', 'RTCRtpReceiver', 'RTCRtpTransceiver',
+               'RTCIceTransport', 'RTCDtlsTransport', 'RTCSctpTransport', 'RTCCertificate',
+               'RTCEncodedAudioFrame', 'RTCEncodedVideoFrame', 'RTCRtpScriptTransform'];
+  function scrub(w) {
+    try {
+      if (!w || w.__noWebrtc) return;
+      names.forEach(function (name) {
+        try { Object.defineProperty(w, name, {value: undefined, writable: false, configurable: false}); }
+        catch (e) {}
+      });
+      Object.defineProperty(w, '__noWebrtc', {value: true});
+      w.open = function () { return null; };
+      for (var i = 0; i < w.length; i++) scrub(w[i]);
+    } catch (e) {}
+  }
+  scrub(window);
+  // frames without a document of their own, like about:blank, get no user
+  // scripts; every way the page can add one scrubs the frames right after
+  function scrubAll() { for (var i = 0; i < window.length; i++) scrub(window[i]); }
+  function wrap(proto, name) {
+    var d = Object.getOwnPropertyDescriptor(proto, name);
+    if (!d) return;
+    if (typeof d.value === 'function') {
+      var f = d.value;
+      d.value = function () { var r = f.apply(this, arguments); scrubAll(); return r; };
+    } else if (d.set) {
+      var set = d.set;
+      d.set = function (v) { set.call(this, v); scrubAll(); };
+    }
+    Object.defineProperty(proto, name, d);
+  }
+  [[Node.prototype, ['appendChild', 'insertBefore', 'replaceChild']],
+   [Element.prototype, ['append', 'prepend', 'after', 'before', 'replaceWith', 'replaceChildren',
+                        'insertAdjacentElement', 'insertAdjacentHTML', 'innerHTML', 'outerHTML',
+                        'setHTMLUnsafe']],
+   [ShadowRoot.prototype, ['innerHTML', 'setHTMLUnsafe']],
+   [Document.prototype, ['write', 'writeln', 'append', 'prepend', 'replaceChildren']],
+   [Range.prototype, ['insertNode', 'surroundContents']]].forEach(function (pair) {
+     pair[1].forEach(function (name) { wrap(pair[0], name); });
+  });
+  ['contentWindow', 'contentDocument'].forEach(function (name) {
+    var d = Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, name);
+    var get = d.get;
+    d.get = function () { var r = get.call(this); scrubAll(); return r; };
+    Object.defineProperty(HTMLIFrameElement.prototype, name, d);
+  });
+  new MutationObserver(scrubAll).observe(document, {childList: true, subtree: true});
+})();
+'''
+
+SHIM = '''
+(function () {
+  var config = CONFIG_JSON, bridge = null, queue = [], pending = {}, next = 1;
+  var listener = null, serial = 0, fetching = null, again = false, realtime = null;
+  function post(m) { if (bridge) bridge.send(JSON.stringify(m)); else queue.push(m); }
+  function call(op, args) {
+    return new Promise(function (resolve, reject) {
+      var id = next++; pending[id] = [resolve, reject]; args.op = op; args.id = id; post(args);
+    });
+  }
+  function fetchUpdates() {
+    if (!listener) return Promise.resolve();
+    if (fetching) { again = true; return fetching; }
+    fetching = call('getUpdates', {serial: serial}).then(function (updates) {
+      updates.forEach(function (u) { serial = u.serial; listener(u); });
+      fetching = null;
+      if (again) { again = false; return fetchUpdates(); }
+    });
+    return fetching;
+  }
+  function toBase64(bytes) {
+    var s = ''; for (var i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]);
+    return btoa(s);
+  }
+  function fromBase64(b64) {
+    var s = atob(b64), bytes = new Uint8Array(s.length);
+    for (var i = 0; i < s.length; i++) bytes[i] = s.charCodeAt(i);
+    return bytes;
+  }
+  new QWebChannel(qt.webChannelTransport, function (channel) {
+    bridge = channel.objects.bridge;
+    bridge.deliver.connect(function (text) {
+      var m = JSON.parse(text);
+      if (m.op === 'result' && pending[m.id]) {
+        var p = pending[m.id]; delete pending[m.id];
+        if (m.error) p[1](new Error(m.error)); else p[0](m.result);
+      } else if (m.op === 'updates') { fetchUpdates(); }
+      else if (m.op === 'realtime' && realtime) { realtime(new Uint8Array(m.data)); }
+    });
+    queue.forEach(function (m) { bridge.send(JSON.stringify(m)); }); queue = [];
+  });
+  window.webxdc = {
+    selfAddr: config.selfAddr,
+    selfName: config.selfName,
+    sendUpdateInterval: 1000,
+    sendUpdateMaxSize: 128000,
+    setUpdateListener: function (cb, startSerial) {
+      listener = cb; serial = startSerial || 0; return fetchUpdates();
+    },
+    sendUpdate: function (update, descr) {
+      post({op: 'sendUpdate', update: update, descr: descr || ''});
+    },
+    sendToChat: function (content) {
+      var file = content.file;
+      function send(b64) {
+        return call('sendToChat', {text: content.text || null,
+                                   file: file ? {name: file.name, base64: b64} : null});
+      }
+      if (!file) return send(null);
+      if (file.base64 !== undefined) return send(file.base64);
+      if (file.plainText !== undefined) return send(toBase64(new TextEncoder().encode(file.plainText)));
+      return file.blob.arrayBuffer().then(function (b) { return send(toBase64(new Uint8Array(b))); });
+    },
+    importFiles: function (filter) {
+      return call('importFiles', {filter: filter || {}}).then(function (files) {
+        return files.map(function (f) { return new File([fromBase64(f.base64)], f.name); });
+      });
+    },
+    joinRealtimeChannel: function () {
+      post({op: 'joinRealtime'});
+      return {
+        setListener: function (cb) { realtime = cb; },
+        send: function (data) { post({op: 'sendRealtime', data: Array.from(data)}); },
+        leave: function () { realtime = null; post({op: 'leaveRealtime'}); }
+      };
+    }
+  };
+})();
+'''
+
+
+def emit(message):
+    sys.stdout.write(json.dumps(message) + NL)
+    sys.stdout.flush()
+
+
+class Files(QWebEngineUrlSchemeHandler):
+    # the files of the app, from its zip
+    def __init__(self, path, parent):
+        super().__init__(parent)
+        self.zip = zipfile.ZipFile(path)
+
+    def requestStarted(self, job):
+        name = job.requestUrl().path().lstrip('/') or 'index.html'
+        if name == 'webxdc.js':
+            # the API is in the page already, before the app runs
+            data, mime = b'', 'text/javascript'
+        else:
+            try:
+                data = self.zip.read(name)
+            except KeyError:
+                job.fail(QWebEngineUrlRequestJob.Error.UrlNotFound)
+                return
+            mime = mimetypes.guess_type(name)[0] or 'application/octet-stream'
+        # inherited by frames without a document of their own, like about:blank
+        job.setAdditionalResponseHeaders({QByteArray(b'Content-Security-Policy'): [QByteArray(CSP)]})
+        buffer = QBuffer(job)
+        buffer.setData(QByteArray(data))
+        buffer.open(QIODevice.OpenModeFlag.ReadOnly)
+        job.reply(QByteArray(mime.encode()), buffer)
+
+
+class Sandbox(QWebEngineUrlRequestInterceptor):
+    # nothing leaves the app: no internet, no local files
+    def interceptRequest(self, info):
+        if info.requestUrl().scheme() not in ALLOWED:
+            info.block(True)
+
+
+class Bridge(QObject):
+    deliver = Signal(str)
+    from_emacs = Signal(str)
+
+    def __init__(self, window):
+        super().__init__()
+        self.window = window
+        self.from_emacs.connect(self.handle)
+
+    @Slot(str)
+    def send(self, text):
+        message = json.loads(text)
+        if message.get('op') == 'importFiles':
+            self.deliver.emit(json.dumps({'op': 'result', 'id': message['id'],
+                                          'result': self.import_files(message.get('filter', {}))}))
+        else:
+            emit(message)
+
+    def import_files(self, filter):
+        patterns = ' '.join('*' + e if e.startswith('.') else e
+                            for e in (filter.get('extensions') or filter.get('mimeTypes') or []))
+        if filter.get('multiple'):
+            names = QFileDialog.getOpenFileNames(self.window, 'Import', '', patterns)[0]
+        else:
+            name = QFileDialog.getOpenFileName(self.window, 'Import', '', patterns)[0]
+            names = [name] if name else []
+        files = []
+        for name in names:
+            with open(name, 'rb') as f:
+                files.append({'name': os.path.basename(name),
+                              'base64': base64.b64encode(f.read()).decode()})
+        return files
+
+    @Slot(str)
+    def handle(self, line):
+        message = json.loads(line)
+        if message.get('op') == 'raise':
+            self.window.show()
+            self.window.raise_()
+            self.window.activateWindow()
+        elif message.get('op') == 'close':
+            self.window.close()
+        else:
+            self.deliver.emit(line)
+
+
+def read_emacs(bridge):
+    for line in sys.stdin:
+        if line.strip():
+            bridge.from_emacs.emit(line.strip())
+    # Emacs went away
+    bridge.from_emacs.emit(json.dumps({'op': 'close'}))
+
+
+def main():
+    path, config = sys.argv[1], json.loads(sys.argv[2])
+    scheme = QWebEngineUrlScheme(b'webxdc')
+    scheme.setSyntax(QWebEngineUrlScheme.Syntax.Host)
+    scheme.setFlags(QWebEngineUrlScheme.Flag.SecureScheme)
+    QWebEngineUrlScheme.registerScheme(scheme)
+    # the Chromium switches go on the command line, where Qt WebEngine reads them
+    app = QApplication(sys.argv[:1] + CHROMIUM)
+    # whatever finds a way past the interceptor meets a proxy that is not there
+    QNetworkProxy.setApplicationProxy(QNetworkProxy(QNetworkProxy.ProxyType.Socks5Proxy, '127.0.0.1', 9))
+
+    profile = QWebEngineProfile(config['profile'], app)
+    profile.setPersistentStoragePath(config['storage'])
+    profile.setHttpCacheType(QWebEngineProfile.HttpCacheType.NoCache)
+    sandbox = Sandbox(profile)
+    profile.setUrlRequestInterceptor(sandbox)
+    files = Files(path, profile)
+    profile.installUrlSchemeHandler(b'webxdc', files)
+
+    qwebchannel = QFile(':/qtwebchannel/qwebchannel.js')
+    qwebchannel.open(QIODevice.OpenModeFlag.ReadOnly)
+    script = QWebEngineScript()
+    script.setName('webxdc')
+    script.setSourceCode(bytes(qwebchannel.readAll()).decode() +
+                         SHIM.replace('CONFIG_JSON', json.dumps({'selfAddr': config['selfAddr'],
+                                                                 'selfName': config['selfName']})))
+    script.setInjectionPoint(QWebEngineScript.InjectionPoint.DocumentCreation)
+    script.setWorldId(QWebEngineScript.ScriptWorldId.MainWorld)
+    script.setRunsOnSubFrames(False)
+    profile.scripts().insert(script)
+    guard = QWebEngineScript()
+    guard.setName('no-webrtc')
+    guard.setSourceCode(NO_WEBRTC)
+    guard.setInjectionPoint(QWebEngineScript.InjectionPoint.DocumentCreation)
+    guard.setWorldId(QWebEngineScript.ScriptWorldId.MainWorld)
+    guard.setRunsOnSubFrames(True)
+    profile.scripts().insert(guard)
+
+    window = QMainWindow()
+    window.setWindowTitle(config['title'])
+    window.resize(480, 720)
+    view = QWebEngineView(window)
+    page = Page(profile, view)
+    settings = page.settings()
+    settings.setAttribute(QWebEngineSettings.WebAttribute.LocalContentCanAccessRemoteUrls, False)
+    settings.setAttribute(QWebEngineSettings.WebAttribute.LocalContentCanAccessFileUrls, False)
+    settings.setAttribute(QWebEngineSettings.WebAttribute.PluginsEnabled, False)
+    settings.setAttribute(QWebEngineSettings.WebAttribute.DnsPrefetchEnabled, False)
+    bridge = Bridge(window)
+    channel = QWebChannel(page)
+    channel.registerObject('bridge', bridge)
+    page.setWebChannel(channel)
+    view.setPage(page)
+    window.setCentralWidget(view)
+    page.loadFinished.connect(lambda ok: emit({'op': 'loaded', 'ok': ok}))
+    view.load(QUrl('webxdc://app/index.html'))
+    window.show()
+    threading.Thread(target=read_emacs, args=(bridge,), daemon=True).start()
+    code = app.exec()
+    # the page and the profile go before the application
+    del view, page
+    sys.exit(code)
+
+
+main()
+"
+  "The Python program that runs one app; see its first lines.")
+
+(defvar deltachat--apps (make-hash-table :test #'equal)
+  "The running apps, (ACCOUNT . MSG) to their process.")
+
+(defvar deltachat--webxdc-helper-file nil "Where the helper was written for this session.")
+(defvar deltachat--webxdc-python-found nil "The Python found to run apps, once looked for.")
+
+(defun deltachat--webxdc-python ()
+  "Return the command running the helper, looking for one the first time."
+  (or deltachat-webxdc-python
+      deltachat--webxdc-python-found
+      (setq deltachat--webxdc-python-found
+            (or (seq-some (lambda (name)
+                            (when-let* ((python (executable-find name)))
+                              (and (eql 0 (call-process python nil nil nil "-c"
+                                                        "import PySide6.QtWebEngineWidgets"))
+                                   (list python))))
+                          '("python3" "python"))
+                (when-let* ((uv (executable-find "uv")))
+                  (list uv "run" "--quiet" "--no-project" "--with" "PySide6" "python"))
+                (user-error "Apps need Python with PySide6: pip install PySide6, or install uv")))))
+
+(defun deltachat--webxdc-helper-file ()
+  (unless (and deltachat--webxdc-helper-file (file-exists-p deltachat--webxdc-helper-file))
+    (setq deltachat--webxdc-helper-file
+          (make-temp-file "deltachat-webxdc-" nil ".py" deltachat--webxdc-helper)))
+  deltachat--webxdc-helper-file)
+
+(defun deltachat-open-app ()
+  "Run the app (webxdc) of the message at point in a window of its own.
+It runs already, its window comes to the front."
+  (interactive)
+  (let* ((account deltachat--account)
+         (msg (deltachat--msg-at-point))
+         (key (cons account msg))
+         (proc (gethash key deltachat--apps)))
+    (if (and (processp proc) (process-live-p proc))
+        (deltachat--app-send account msg '((op . "raise")))
+      (let* ((data (deltachat--fetch account msg))
+             (file (or (alist-get 'file data) (user-error "This message has no app")))
+             (info (deltachat-call-sync "get_webxdc_info" account msg))
+             (title (string-join (delq nil (list (alist-get 'name info)
+                                                 (let ((doc (alist-get 'document info)))
+                                                   (and doc (not (string-empty-p doc)) doc))))
+                                 " - "))
+             (config `((title . ,title)
+                       (selfAddr . ,(alist-get 'selfAddr info))
+                       (selfName . ,(or (deltachat-call-sync "get_config" account "displayname")
+                                        (alist-get 'selfAddr info)))
+                       (profile . ,(format "webxdc-%d-%d" account msg))
+                       (storage . ,(expand-file-name (format "webxdc/%d-%d" account msg)
+                                                     (deltachat--accounts-dir)))))
+             (command (append (deltachat--webxdc-python)
+                              (list (deltachat--webxdc-helper-file) file (json-serialize config))))
+             (partial nil))
+        (setq proc (make-process
+                    :name (format "dc-app %s" title) :command command :connection-type 'pipe
+                    :coding 'utf-8-unix :noquery t
+                    :stderr (get-buffer-create " *deltachat-app-stderr*")
+                    :filter (lambda (_proc string)
+                              (let ((data (concat partial string)) (start 0) end)
+                                (while (setq end (string-search "\n" data start))
+                                  (when (> end start)
+                                    (deltachat--app-message account msg (substring data start end)))
+                                  (setq start (1+ end)))
+                                (setq partial (substring data start))))
+                    :sentinel (lambda (proc _event)
+                                (unless (process-live-p proc)
+                                  (when (eq (gethash key deltachat--apps) proc) (remhash key deltachat--apps))
+                                  (ignore-errors (deltachat-call "leave_webxdc_realtime" (list account msg)))))))
+        (puthash key proc deltachat--apps)
+        (message "Starting %s%s" title
+                 (if (member "--with" (deltachat--webxdc-python))
+                     "; the first time, uv fetches PySide6, which takes a while" ""))
+        proc))))
+
+(defun deltachat--app-send (account msg message)
+  "Send MESSAGE, an alist, to the app MSG of ACCOUNT if it runs."
+  (let ((proc (gethash (cons account msg) deltachat--apps)))
+    (when (and (processp proc) (process-live-p proc))
+      (process-send-string proc (concat (if (stringp message) message (json-serialize message)) "\n")))))
+
+(defun deltachat--app-message (account msg line)
+  "Act on LINE from the app MSG of ACCOUNT: a call of the webxdc API."
+  (let* ((m (condition-case nil
+                (json-parse-string line :object-type 'alist :array-type 'array
+                                   :null-object :null :false-object :false)
+              (error nil)))
+         (op (alist-get 'op m))
+         (id (alist-get 'id m))
+         (reply (lambda (result) (deltachat--app-send account msg `((op . "result") (id . ,id) (result . ,result))))))
+    (pcase op
+      ("sendUpdate"
+       (deltachat-call "send_webxdc_status_update"
+                       (list account msg (json-serialize (alist-get 'update m))
+                             (let ((d (alist-get 'descr m))) (if (stringp d) d :null)))))
+      ("getUpdates"
+       (deltachat-call "get_webxdc_status_updates" (list account msg (alist-get 'serial m))
+                       ;; core hands over the updates as JSON text, passed on as it is
+                       (lambda (json)
+                         (deltachat--app-send account msg (format "{\"op\":\"result\",\"id\":%d,\"result\":%s}"
+                                                                  id json)))))
+      ("sendToChat" (deltachat--app-send-to-chat account m) (funcall reply t))
+      ("joinRealtime" (deltachat-call "send_webxdc_realtime_advertisement" (list account msg)))
+      ("sendRealtime" (deltachat-call "send_webxdc_realtime_data" (list account msg (alist-get 'data m))))
+      ("leaveRealtime" (deltachat-call "leave_webxdc_realtime" (list account msg)))
+      ("console" (deltachat--log "app %d: %s" msg (alist-get 'text m)))
+      (_ (deltachat--log "app %d: %s" msg line)))))
+
+(defun deltachat--app-send-to-chat (account m)
+  "Let the user choose a chat whose draft gets the text and file the app M sends."
+  (let* ((file (alist-get 'file m))
+         (text (alist-get 'text m))
+         (path (when (and (consp file) (stringp (alist-get 'name file)))
+                 (let ((path (expand-file-name (file-name-nondirectory (alist-get 'name file))
+                                               (make-temp-file "deltachat-app-" t))))
+                   (let ((coding-system-for-write 'no-conversion))
+                     (write-region (base64-decode-string (alist-get 'base64 file)) nil path nil 'silent))
+                   path)))
+         (shared `((text . ,(and (stringp text) text)) (file . ,path)
+                   (fileName . ,(and path (file-name-nondirectory path))))))
+    (with-current-buffer (deltachat--forward-list account nil)
+      (setq deltachat--share shared mode-name "Share from the app"))
+    (select-frame-set-input-focus (selected-frame))
+    (message "RET on a chat puts what the app sends into its draft, q cancels")))
 
 ;;;; Sharing a contact
 
