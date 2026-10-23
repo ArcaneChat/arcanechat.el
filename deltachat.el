@@ -589,6 +589,7 @@ It shows above the prompt.")
   (define-key map (kbd "M-RET") #'newline)
   (define-key map (kbd "C-c C-r") #'deltachat-reply)
   (define-key map (kbd "C-c C-u") #'deltachat-cancel-reply)
+  (define-key map (kbd "C-c M-r") #'deltachat-reply-privately)
   (define-key map (kbd "C-c C-a") #'deltachat-attach)
   (define-key map (kbd "C-c C-e") #'deltachat-react)
   (define-key map (kbd "C-c C-w") #'deltachat-edit)
@@ -1206,23 +1207,24 @@ A message quoted from another chat opens that chat."
           (with-current-buffer (deltachat-open-chat deltachat--account chat)
             (deltachat--goto-message id)))))))
 
-(defun deltachat--reply-line (author color text)
+(defun deltachat--reply-line (author color text &optional chat)
   "Return the line showing the message the next one replies to.
-AUTHOR, COLOR and TEXT describe it; [Discard] after it cancels the reply."
+AUTHOR, COLOR and TEXT describe it, CHAT is where it is if not here;
+[Discard] after it cancels the reply."
   (concat (deltachat--quote-link
            (concat (deltachat--tint "> " color 'deltachat-quote)
                    (when author
                      (concat (deltachat--name author color) (deltachat--tint ": " color 'deltachat-quote)))
                    (deltachat--tint (deltachat--first-line text 60) color 'deltachat-quote))
-           deltachat--quote deltachat--chat)
+           deltachat--quote (or chat deltachat--chat))
           " "
           (make-text-button "[Discard]" nil 'action (lambda (_) (deltachat-cancel-reply)))
           "\n"))
 
 (defun deltachat--set-quote (id &optional info)
   "Make the next message a reply to message ID, shown above the prompt.
-nil ID means no reply.  INFO is (AUTHOR COLOR TEXT); without it, the
-message is fetched for them."
+nil ID means no reply.  INFO is (AUTHOR COLOR TEXT CHAT), CHAT being
+where the message is; without INFO, the message is fetched for them."
   (setq deltachat--quote id
         deltachat--quote-info
         (and id (or info
@@ -1233,7 +1235,8 @@ message is fetched for them."
                               (or (alist-get 'overrideSenderName msg) (alist-get 'displayName sender)))
                             (alist-get 'color sender)
                             (if (and text (not (string-empty-p text))) text
-                              (or (alist-get 'fileName msg) "")))))))
+                              (or (alist-get 'fileName msg) ""))
+                            (alist-get 'chatId msg))))))
   (deltachat--draw-prompt))
 
 (defun deltachat--image-file-p (file)
@@ -1657,7 +1660,8 @@ Its quote and file become the reply and the waiting file."
         (deltachat--set-quote (alist-get 'messageId quoted)
                               (list (alist-get 'authorDisplayName quoted)
                                     (alist-get 'authorDisplayColor quoted)
-                                    (or (alist-get 'text quoted) "")))))
+                                    (or (alist-get 'text quoted) "")
+                                    (alist-get 'chatId quoted)))))
     (let ((file (alist-get 'file draft)))
       (deltachat--set-attachment (and file (cons file (or (alist-get 'fileName draft)
                                                           (file-name-nondirectory file))))))
@@ -1672,6 +1676,21 @@ Its quote and file become the reply and the waiting file."
   (interactive)
   (deltachat--set-quote (deltachat--msg-at-point))
   (goto-char (point-max)))
+
+(defun deltachat-reply-privately ()
+  "Reply to the message at point in the one-to-one chat with its sender.
+That chat opens with the message as its reply; in a one-to-one chat
+this is a plain reply."
+  (interactive)
+  (let* ((id (deltachat--msg-at-point))
+         (from (alist-get 'fromId (deltachat--fetch deltachat--account id))))
+    (when (eql from 1) (user-error "That is my own message"))
+    (if (equal (alist-get 'chatType deltachat--info) "Single")
+        (deltachat-reply)
+      (let ((chat (deltachat-call-sync "create_chat_by_contact_id" deltachat--account from)))
+        (with-current-buffer (deltachat-open-chat deltachat--account chat)
+          (deltachat--set-quote id)
+          (goto-char (point-max)))))))
 
 (defun deltachat-cancel-reply ()
   "Send the next message without quote."

@@ -425,6 +425,39 @@
                                                                  (deltachat-e2e--chat-named alice "Alice's news")))
                        "OutBroadcast"))))))
 
+(ert-deftest deltachat-e2e-reply-privately-and-follow-the-quote-back ()
+  (deltachat-e2e--with-dir
+    (deltachat-start)
+    (pcase-let* ((`(,alice ,bob ,alice-chat ,bob-chat) (deltachat-e2e--pair))
+                 (group (deltachat-call-sync "create_group_chat" alice "Committee" :false)))
+      (deltachat-call-sync "add_contact_to_chat" alice group
+                           (car (deltachat-call-sync "get_chat_contacts" alice alice-chat)))
+      (deltachat-call-sync "misc_send_text_message" alice group "welcome")
+      (let* ((bob-group (deltachat-e2e--wait "the group at Bob"
+                                             (lambda () (deltachat-e2e--chat-named bob "Committee"))))
+             (alice-group-buf (deltachat--chat-buffer alice group t))
+             (bob-private-buf (deltachat--chat-buffer bob bob-chat t)))
+        (deltachat-call-sync "misc_send_text_message" bob bob-group "who takes the minutes?")
+        (deltachat-e2e--wait "Bob's question in the group at Alice"
+                             (lambda () (deltachat-e2e--has alice-group-buf "Bob: who takes the minutes")))
+        ;; Alice answers him privately
+        (deltachat-e2e--goto alice-group-buf "Bob: who takes")
+        (with-current-buffer alice-group-buf (deltachat-reply-privately))
+        (with-current-buffer (deltachat--chat-buffer alice alice-chat)
+          (should (eq (window-buffer) (current-buffer)))
+          (goto-char (point-max))
+          (insert "I can do it")
+          (deltachat-return))
+        ;; Bob gets it in their private chat, quoting the group message
+        (deltachat-e2e--wait "the private answer at Bob"
+                             (lambda () (deltachat-e2e--has bob-private-buf "who takes the minutes.*\n  I can do it")))
+        ;; and the quote takes him to the group, at his question
+        (deltachat-e2e--goto bob-private-buf "> .*who takes the minutes")
+        (with-current-buffer bob-private-buf (forward-char 4) (deltachat-return))
+        (should (eq (window-buffer) (deltachat--chat-buffer bob bob-group)))
+        (with-current-buffer (window-buffer)
+          (should (string-match-p "me: who takes the minutes" (thing-at-point 'line t))))))))
+
 (ert-deftest deltachat-e2e-two-profiles-chat ()
   (deltachat-e2e--with-dir
     (deltachat-start)

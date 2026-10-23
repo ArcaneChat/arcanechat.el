@@ -102,6 +102,7 @@ In a chat:
 | RET        | send the input; on a message with a file, open it; elsewhere above, go to the input |
 | M-RET      | new line in the input                                 |
 | C-c C-r    | reply to the message at point, quoting it             |
+| C-c M-r    | reply privately: open the chat with the sender, quoting the message |
 | C-c C-u    | cancel the reply                                      |
 | C-c C-a    | attach a file; RET sends it with the input text       |
 | C-c C-e    | react to the message at point; empty takes it back    |

@@ -968,6 +968,50 @@ Timers are not started; BODY calls `deltachat--flush' itself."
                 (should (eql (get-text-property (point) 'deltachat-msg) 2)))
             (kill-buffer buf)))))))
 
+(ert-deftest deltachat-test-reply-privately ()
+  (defvar deltachat-test--msgs)
+  (let ((deltachat-test--msgs (list (deltachat-test--msg 1 'text "group plans")
+                                    (deltachat-test--msg 2 'fromId 1 'text "mine")))
+        (type "Group") opened)
+    (deltachat-test--with-server
+        (let ((answers (deltachat-test--answers 'deltachat-test--msgs)))
+          (lambda (method params)
+            (pcase method
+              ("get_full_chat_by_id" `((name . ,(if (eql (nth 1 params) 10) "Trip" "Alice"))
+                                       (id . ,(nth 1 params))
+                                       (chatType . ,(if (eql (nth 1 params) 10) type "Single"))))
+              ("create_chat_by_contact_id" (should (equal params '(1 11))) 33)
+              (_ (funcall answers method params)))))
+      (cl-letf (((symbol-function 'deltachat-open-chat)
+                 (lambda (a c) (setq opened (list a c)) (set-buffer (deltachat--chat-buffer a c t)))))
+        (let ((group (deltachat--chat-buffer 1 10 t)) private)
+          (unwind-protect
+              (with-current-buffer group
+                (should (eq (lookup-key deltachat-chat-mode-map (kbd "C-c M-r")) #'deltachat-reply-privately))
+                ;; on Alice's message in the group: her private chat opens, quoting it
+                (goto-char (point-min))
+                (search-forward "group plans")
+                (deltachat-reply-privately)
+                (should (equal opened '(1 33)))
+                (setq private (deltachat--chat-buffer 1 33))
+                (should-not deltachat--quote)
+                (with-current-buffer private
+                  (should (eql deltachat--quote 1))
+                  (should (string-match-p "> Alice: group plans \\[Discard\\]\n> \\'" (buffer-string)))
+                  ;; the reply's link leads back to the group
+                  (setq opened nil)
+                  (goto-char deltachat--prompt-marker)
+                  (forward-char 3)
+                  (deltachat-return)
+                  (should (equal opened '(1 10))))
+                ;; my own message has nobody to reply to privately
+                (with-current-buffer group
+                  (goto-char (point-min))
+                  (search-forward "me: mine")
+                  (should-error (deltachat-reply-privately) :type 'user-error)))
+            (kill-buffer group)
+            (when (buffer-live-p private) (kill-buffer private))))))))
+
 (ert-deftest deltachat-test-drafts-are-kept-in-core ()
   (defvar deltachat-test--msgs)
   (let* ((deltachat-test--msgs (list (deltachat-test--msg 1)))
