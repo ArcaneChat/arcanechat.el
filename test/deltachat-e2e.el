@@ -807,15 +807,15 @@
         (forward-char 4)
         (deltachat-return)
         (should (string-match-p "me: hallo Alice" (thing-at-point 'line t))))
-      (deltachat-e2e--wait "the reaction at Bob" (lambda () (deltachat-e2e--has bob-buf "\\[👍 1\\]")))
+      (deltachat-e2e--wait "the reaction at Bob" (lambda () (deltachat-e2e--has bob-buf "\\[👍\u00a01\\]")))
       ;; Bob clicks it to react the same, Alice then takes hers back with a click
-      (deltachat-e2e--goto bob-buf "\\[👍 1\\]")
+      (deltachat-e2e--goto bob-buf "\\[👍\u00a01\\]")
       (with-current-buffer bob-buf (push-button))
-      (deltachat-e2e--wait "both reactions at Alice" (lambda () (deltachat-e2e--has alice-buf "\\[👍 2\\]")))
-      (deltachat-e2e--goto alice-buf "\\[👍 2\\]")
+      (deltachat-e2e--wait "both reactions at Alice" (lambda () (deltachat-e2e--has alice-buf "\\[👍\u00a02\\]")))
+      (deltachat-e2e--goto alice-buf "\\[👍\u00a02\\]")
       (with-current-buffer alice-buf (push-button))
-      (deltachat-e2e--wait "only Bob's reaction left" (lambda () (and (deltachat-e2e--has bob-buf "\\[👍 1\\]")
-                                                                        (deltachat-e2e--has alice-buf "\\[👍 1\\]"))))
+      (deltachat-e2e--wait "only Bob's reaction left" (lambda () (and (deltachat-e2e--has bob-buf "\\[👍\u00a01\\]")
+                                                                        (deltachat-e2e--has alice-buf "\\[👍\u00a01\\]"))))
       (should-not (deltachat-e2e--has alice-buf "me: 👍"))
 
       ;; Bob sends a file with a text, Alice opens it

@@ -139,7 +139,7 @@ Timers are not started; BODY calls `deltachat--flush' itself."
     (should (string-match-p "Alice: " text))
     (should (string-match-p "> Bob: what was said" text))
     (should (string-match-p "two\n  lines" text))
-    (should (string-match-p "\\[👍 2\\]" text))
+    (should (string-match-p "\\[👍\u00a02\\]" text))
     (should (eql (get-text-property 0 'deltachat-msg text) 5))
     (should (get-text-property 0 'read-only text))))
 
@@ -369,7 +369,9 @@ Timers are not started; BODY calls `deltachat--flush' itself."
                (deltachat-test--msg 5 'reactions
                                     '((reactions . (((emoji . "👍") (count . 1) (isFromSelf . nil))
                                                     ((emoji . "😂") (count . 2) (isFromSelf . t)))))))))
-    (should (string-match-p "\\[👍 1\\] \\[😂 2\\]" text))
+    ;; no-break spaces inside and between, so that a wrapped line takes the whole
+    ;; list of reactions to the next line, never half of one
+    (should (string-match-p "  \\[👍\u00a01\\]\u00a0\\[😂\u00a02\\]" text))
     (should-not (string-match-p "," (substring text (string-match "\\[👍" text))))
     ;; mine stands out
     (should (memq 'bold (ensure-list (get-text-property (string-match "\\[😂" text) 'face text))))

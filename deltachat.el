@@ -678,6 +678,8 @@ Type after the prompt and press RET to send.
   ;; revert-buffer draws the chat anew, keeping the input
   (setq-local revert-buffer-function (lambda (&rest _) (deltachat--load-info) (deltachat--render)))
   (visual-line-mode 1)
+  ;; the no-break spaces of the reactions look like spaces
+  (setq-local nobreak-char-display nil)
   (add-hook 'window-buffer-change-functions #'deltachat--shown nil t)
   (add-hook 'kill-buffer-hook #'deltachat--forget nil t))
 
@@ -864,7 +866,8 @@ After the oldest comes the newest again.  EVENT is the click on the banner."
 (define-derived-mode deltachat-pinned-mode special-mode "Delta Chat pinned"
   "The pinned messages of a chat, drawn as in the chat; RET goes to one there.
 \\{deltachat-pinned-mode-map}"
-  (visual-line-mode 1))
+  (visual-line-mode 1)
+  (setq-local nobreak-char-display nil))
 
 (defvar-local deltachat--pinned-chat nil "The chat buffer whose pinned messages these are.")
 
@@ -1408,7 +1411,7 @@ Font lock removes plain faces when it is on, for example because a
 It reacts the same, or takes my reaction back if it is mine."
   (let ((emoji (alist-get 'emoji reaction))
         (mine (alist-get 'isFromSelf reaction)))
-    (make-text-button (format "[%s %d]" emoji (alist-get 'count reaction)) nil
+    (make-text-button (format "[%s\u00a0%d]" emoji (alist-get 'count reaction)) nil
                       'face (if mine '(bold button) 'button)
                       'help-echo (if mine "take my reaction back" (format "react with %s too" emoji))
                       'action (lambda (_)
@@ -1456,8 +1459,10 @@ It reacts the same, or takes my reaction back if it is mine."
                   "\n  ")))
              (replace-regexp-in-string "\n" "\n  " body)
              (when (alist-get 'isEdited msg) (propertize " (edited)" 'face 'deltachat-time))
+             ;; no-break spaces in and between the buttons: when they do not fit
+             ;; after the text, all of them go to the next line together
              (when reactions
-               (concat "  " (mapconcat (lambda (r) (deltachat--reaction-button id r)) reactions " ")))
+               (concat "  " (mapconcat (lambda (r) (deltachat--reaction-button id r)) reactions "\u00a0")))
              (deltachat--state-mark msg)
              (when-let* ((err (and self (eql (alist-get 'state msg) 24) (alist-get 'error msg))))
                (propertize (concat "\n  not sent: " err) 'face 'deltachat-failed))))))
