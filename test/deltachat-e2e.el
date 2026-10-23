@@ -698,6 +698,39 @@
           (dolist (group groups) (should-not (memql group left))))
         (deltachat-e2e--wait "the list without them" (lambda () (not (deltachat-e2e--in-list list "Fay" "one  "))))))))
 
+(ert-deftest deltachat-e2e-forward-across-profiles ()
+  (deltachat-e2e--with-dir
+    (deltachat-start)
+    (let* ((fay (deltachat-create-profile deltachat-e2e-relay "Fay"))
+           (gus (deltachat-create-profile deltachat-e2e-relay "Gus"))
+           (fay-self (deltachat-call-sync "create_chat_by_contact_id" fay 1))
+           (gus-self (deltachat-call-sync "create_chat_by_contact_id" gus 1))
+           (group (deltachat-call-sync "create_group_chat" fay "plans" :false))
+           (text-of (lambda (account chat)
+                      (mapcar (lambda (m) (alist-get 'text (cdr m)))
+                              (deltachat-call-sync "get_messages" account
+                                                   (vconcat (deltachat-call-sync "get_message_ids" account chat
+                                                                                 :false :false))))))
+           (buf (progn (deltachat-call-sync "misc_send_text_message" fay fay-self "pass it on")
+                       (deltachat-open-chat fay fay-self))))
+      (deltachat-e2e--wait "the message" (lambda () (deltachat-e2e--has buf "pass it on")))
+      (cl-flet ((forward-to (profile chat)
+                  (let ((list (with-current-buffer buf (deltachat-e2e--goto buf "pass it on") (deltachat-forward))))
+                    (deltachat-e2e--wait "the chats to forward to" (lambda () (deltachat-e2e--in-list list profile chat)))
+                    ;; no device chat to forward to
+                    (with-current-buffer list
+                      (should-not (string-match-p "Device messages" (buffer-string)))
+                      (deltachat-e2e--in-list list profile chat)
+                      (deltachat-forward-here)))))
+        ;; to another profile
+        (forward-to "Gus" "Saved messages")
+        (deltachat-e2e--wait "the message at Gus" (lambda () (member "pass it on" (funcall text-of gus gus-self))))
+        ;; and to a group of the same profile
+        (forward-to "Fay" "plans  ")
+        (deltachat-e2e--wait "the message in the group" (lambda () (member "pass it on" (funcall text-of fay group))))
+        (should (eq (window-buffer) (deltachat--chat-buffer fay group)))
+        (deltachat-e2e--wait "the forwarded mark" (lambda () (deltachat-e2e--has (window-buffer) "Forwarded\n  pass it on")))))))
+
 (ert-deftest deltachat-e2e-two-profiles-chat ()
   (deltachat-e2e--with-dir
     (deltachat-start)

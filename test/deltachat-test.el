@@ -2299,5 +2299,74 @@ Timers are not started; BODY calls `deltachat--flush' itself."
                   (should (equal (reverse (calls-of "delete_chat")) '((1 10) (1 12))))))
             (kill-buffer buf)))))))
 
+(ert-deftest deltachat-test-forward-messages ()
+  (defvar deltachat-test--msgs)
+  (let ((deltachat-test--msgs (list (deltachat-test--msg 1 'text "first") (deltachat-test--msg 2 'text "second")))
+        opened)
+    (deltachat-test--with-server
+        (let ((answers (deltachat-test--answers 'deltachat-test--msgs)))
+          (lambda (method params)
+            (pcase method
+              ("get_all_account_ids" '(1 2))
+              ("get_account_info" (if (eql (car params) 1) '((kind . "Configured") (displayName . "Work"))
+                                    '((kind . "Configured") (displayName . "Home"))))
+              ("get_chatlist_entries" (if (eql (car params) 1) '(11 13 14 15) '(20)))
+              ("get_chatlist_items_by_entries"
+               (cl-loop for id across (nth 1 params)
+                        collect (cons (intern (number-to-string id))
+                                      `((kind . "ChatListItem") (id . ,id) (name . ,(format "chat %d" id))
+                                        (isContactRequest . ,(eql id 13)) (isDeviceTalk . ,(eql id 14))
+                                        (chatType . ,(if (eql id 15) "Group" "Single"))
+                                        (isSelfInGroup . ,(not (eql id 15)))))))
+              ("get_full_chat_by_id" `((name . ,(format "chat %d" (nth 1 params))) (canSend . t)))
+              (_ (funcall answers method params)))))
+      (cl-letf (((symbol-function 'deltachat-open-chat) (lambda (a c) (setq opened (list a c)) (current-buffer))))
+        (let ((buf (deltachat--chat-buffer 1 10 t)) forward)
+          (unwind-protect
+              (progn
+                (should (eq (lookup-key deltachat-chat-mode-map (kbd "C-c C-f")) #'deltachat-forward))
+                (with-current-buffer buf
+                  (goto-char (point-min))
+                  (search-forward "second")
+                  (setq calls nil)
+                  (setq forward (deltachat-forward)))
+                (with-current-buffer forward
+                  (should (derived-mode-p 'deltachat-forward-mode))
+                  (should (string-match-p "\\`\\*dc forward" (buffer-name)))
+                  ;; the chat list of all profiles, as for forwarding: DC_GCL_FOR_FORWARDING | DC_GCL_NO_SPECIALS
+                  (should (equal (sort (mapcar #'cadr (seq-filter (lambda (c) (equal (car c) "get_chatlist_entries")) calls)) #'<)
+                                 '(1 2)))
+                  (should (seq-every-p (lambda (c) (or (not (equal (car c) "get_chatlist_entries")) (eql (nth 2 c) 10))) calls))
+                  ;; contact requests, the device chat and groups left cannot be written to
+                  (should (string-match-p "chat 11" (buffer-string)))
+                  (should (string-match-p "chat 20" (buffer-string)))
+                  (should-not (string-match-p "chat 1[345]" (buffer-string)))
+                  ;; RET on a chat of another profile forwards there, and opens it
+                  (goto-char (point-min))
+                  (search-forward "chat 20")
+                  (deltachat-forward-here)
+                  (should (equal (cdr (assoc "forward_messages_to_account" calls)) '(1 [2] 2 20)))
+                  (should (equal opened '(2 20)))
+                  (should-not (buffer-live-p forward)))
+                ;; with a region, all the messages in it, to a chat of the same profile
+                (with-current-buffer buf
+                  (goto-char (point-min))
+                  (search-forward "first")
+                  (push-mark (point) t t)
+                  (search-forward "second")
+                  (let ((transient-mark-mode t))
+                    (setq forward (deltachat-forward))))
+                (with-current-buffer forward
+                  (goto-char (point-min))
+                  (search-forward "chat 11")
+                  (deltachat-forward-here)
+                  (should (equal (cdr (assoc "forward_messages" calls)) '(1 [1 2] 11))))
+                ;; a forwarded message says so, as in other clients
+                (should (string-match-p "\\`[-0-9: ]+ Alice: Forwarded\n  hi\n\\'"
+                                        (deltachat--format-message
+                                         (deltachat-test--msg 3 'text "hi" 'isForwarded t)))))
+            (when (buffer-live-p forward) (kill-buffer forward))
+            (kill-buffer buf)))))))
+
 (provide 'deltachat-test)
 ;;; deltachat-test.el ends here

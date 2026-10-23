@@ -654,6 +654,7 @@ It shows above the prompt.")
   (define-key map (kbd "C-c C-b") #'deltachat-pinned-list)
   (define-key map (kbd "C-c C-j") #'deltachat-pinned-next)
   (define-key map (kbd "C-c C-t") #'deltachat-pin)
+  (define-key map (kbd "C-c C-f") #'deltachat-forward)
   (define-key map (kbd "C-c C-SPC") #'deltachat-next-unread))
 
 (define-derived-mode deltachat-chat-mode text-mode "DC"
@@ -1426,6 +1427,7 @@ It reacts the same, or takes my reaction back if it is mine."
              head
              (deltachat--name name color)
              ": "
+             (when (alist-get 'isForwarded msg) (propertize "Forwarded\n  " 'face 'deltachat-info))
              (when quoted
                (let ((qcolor (alist-get 'authorDisplayColor quoted)))
                  (concat
@@ -2267,7 +2269,8 @@ A profile header is refused."
     (setq deltachat--list-collapsed
           (if (memql account deltachat--list-collapsed) (delq account deltachat--list-collapsed)
             (cons account deltachat--list-collapsed)))
-    (when deltachat--list-last (apply #'deltachat--print-list deltachat--list-last))
+    (when deltachat--list-last
+      (apply #'deltachat--print-list (append deltachat--list-last (list (current-buffer)))))
     ;; the cursor on the header of that profile
     (goto-char (point-min))
     (while (and (not (equal (tabulated-list-get-id) (list :profile account))) (zerop (forward-line 1))))
@@ -2518,14 +2521,16 @@ With IMAGES, its avatar shows; COLLAPSED says its chats are hidden."
                                 (when (> fresh 0) (format ", %d new" fresh)))
                         'face 'shadow))))
 
-(defun deltachat--refresh-list-async ()
-  "Load the chat list again if it is on screen, else when it shows next."
-  (let ((buf (get-buffer "*deltachat*")))
-    (setq deltachat--list-stale (and buf (not (deltachat--visible-p buf))))
-    (when (and buf (not deltachat--list-stale))
+(defun deltachat--refresh-list-async (&optional buf)
+  "Load the chat list again if it is on screen, else when it shows next.
+With BUF, a list to forward to, load that one."
+  (let* ((buf (or buf (get-buffer "*deltachat*")))
+         (forward (and buf (buffer-local-value 'deltachat--forward buf))))
+    (unless forward (setq deltachat--list-stale (and buf (not (deltachat--visible-p buf)))))
+    (when (and buf (or forward (not deltachat--list-stale)))
       (let ((query (or (buffer-local-value 'deltachat--list-query buf) :null))
-            ;; DC_GCL_ARCHIVED_ONLY
-            (flags (if (buffer-local-value 'deltachat--list-archived buf) 1 :null)))
+            ;; DC_GCL_FOR_FORWARDING | DC_GCL_NO_SPECIALS, or DC_GCL_ARCHIVED_ONLY
+            (flags (cond (forward 10) ((buffer-local-value 'deltachat--list-archived buf) 1) (t :null))))
       (deltachat--with-accounts
        (lambda (accounts)
          (deltachat--gather
@@ -2543,13 +2548,27 @@ With IMAGES, its avatar shows; COLLAPSED says its chats are hidden."
                                 (funcall k (list account nil nil))
                               (deltachat--call-k "get_chatlist_items_by_entries"
                                                  (list (car account) (vconcat ids))
-                                                 (lambda (items) (funcall k (list account ids items)))))))))))
+                                                 (lambda (items)
+                                                   (funcall k (list account
+                                                                    (if forward (deltachat--forwardable ids items) ids)
+                                                                    items)))))))))))
                   accounts)
-          (lambda (lists) (deltachat--print-list accounts lists)))))))))
+          (lambda (lists) (deltachat--print-list accounts lists buf)))))))))
 
-(defun deltachat--print-list (accounts lists)
-  "Show the chat LISTS, each (ACCOUNT IDS ITEMS), of ACCOUNTS."
-  (deltachat--in (get-buffer "*deltachat*")
+(defun deltachat--forwardable (ids items)
+  "Return the chats among IDS, with ITEMS, that messages can be forwarded to.
+Core leaves out most others, but not when searching."
+  (seq-remove (lambda (id)
+                (let ((item (deltachat--lookup items id)))
+                  (or (alist-get 'isContactRequest item) (alist-get 'isDeviceTalk item)
+                      (equal (alist-get 'chatType item) "InBroadcast")
+                      (and (equal (alist-get 'chatType item) "Group") (not (alist-get 'isSelfInGroup item))))))
+              ids))
+
+(defun deltachat--print-list (accounts lists &optional buf)
+  "Show the chat LISTS, each (ACCOUNT IDS ITEMS), of ACCOUNTS in BUF, the chat list
+by default."
+  (deltachat--in (or buf (get-buffer "*deltachat*"))
     (setq deltachat--list-last (list accounts lists))
     (let* ((images (and deltachat-list-avatars (display-images-p) (image-type-available-p 'svg)))
            (format (vconcat '(("New" 4 nil :right-align t))
@@ -2703,6 +2722,86 @@ as after waking up, so that it reconnects right away."
   (pcase-let ((`(,account . ,chat) (deltachat--list-chat-at-point)))
     (deltachat-call-sync "accept_chat" account chat)
     (deltachat-list-refresh)))
+
+;;;; Forwarding
+
+(defvar-local deltachat--forward nil
+  "In a list to forward to, (ACCOUNT . IDS): the messages IDS of ACCOUNT.")
+
+(defvar deltachat-forward-mode-map (make-sparse-keymap) "Keymap of `deltachat-forward-mode'.")
+
+(let ((map deltachat-forward-mode-map))
+  (set-keymap-parent map tabulated-list-mode-map)
+  (define-key map (kbd "RET") #'deltachat-forward-here)
+  (define-key map (kbd "TAB") #'deltachat-list-toggle-profile)
+  (define-key map (kbd "/") #'deltachat-forward-search)
+  (define-key map (kbd "g") #'deltachat-forward-refresh)
+  (define-key map (kbd "q") #'deltachat-forward-cancel))
+
+(define-derived-mode deltachat-forward-mode tabulated-list-mode "Delta Chat forward"
+  "The chats of all profiles to forward messages to.
+\\{deltachat-forward-mode-map}"
+  (setq tabulated-list-padding 1))
+
+(defun deltachat--msgs-in (beg end)
+  "Return the ids of the messages from BEG to END, oldest first."
+  (let ((pos beg) ids)
+    (while (< pos end)
+      (let ((id (get-text-property pos 'deltachat-msg)))
+        (when (and id (not (memql id ids))) (push id ids)))
+      (setq pos (next-single-property-change pos 'deltachat-msg nil end)))
+    (nreverse ids)))
+
+(defun deltachat-forward ()
+  "Forward the message at point, or the messages in the region, to a chat.
+The chat is chosen in a list of the chats of all profiles that can be
+written to; RET there forwards.  Return that list."
+  (interactive)
+  (let ((ids (if (use-region-p)
+                 (or (deltachat--msgs-in (region-beginning) (region-end)) (user-error "No message in the region"))
+               (list (deltachat--msg-at-point))))
+        (account deltachat--account)
+        (buf (get-buffer-create "*dc forward*")))
+    (deactivate-mark)
+    (with-current-buffer buf
+      (deltachat-forward-mode)
+      (setq deltachat--forward (cons account ids)
+            mode-name (format "Forward %s" (deltachat--count-of (length ids) "%d message" "%d messages"))))
+    (pop-to-buffer buf)
+    (deltachat--refresh-list-async buf)
+    (message "RET on a chat forwards there, / searches, q cancels")
+    buf))
+
+(defun deltachat-forward-here ()
+  "Forward the messages to the chat on this line, and open it."
+  (interactive)
+  (pcase-let* ((`(,account . ,chat) (deltachat--list-chat-at-point))
+               (`(,from . ,ids) deltachat--forward)
+               (full (deltachat-call-sync "get_full_chat_by_id" account chat)))
+    (unless (eq (alist-get 'canSend full) t) (user-error "Cannot write to %s" (alist-get 'name full)))
+    (if (eql account from)
+        (deltachat-call-sync "forward_messages" from (vconcat ids) chat)
+      (deltachat-call-sync "forward_messages_to_account" from (vconcat ids) account chat))
+    (quit-window t)
+    (deltachat-open-chat account chat)
+    (message "Forwarded %s to %s" (deltachat--count-of (length ids) "%d message" "%d messages")
+             (alist-get 'name full))))
+
+(defun deltachat-forward-search (query)
+  "Show only the chats matching QUERY; an empty QUERY shows all chats."
+  (interactive (list (read-string "Search chats (empty shows all): ")))
+  (setq deltachat--list-query (unless (string-empty-p (string-trim query)) (string-trim query)))
+  (deltachat--refresh-list-async (current-buffer)))
+
+(defun deltachat-forward-refresh ()
+  "Load the chats to forward to again."
+  (interactive)
+  (deltachat--refresh-list-async (current-buffer)))
+
+(defun deltachat-forward-cancel ()
+  "Forward nothing."
+  (interactive)
+  (quit-window t))
 
 ;;;; The contact list
 
