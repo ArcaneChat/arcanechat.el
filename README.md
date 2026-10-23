@@ -129,8 +129,9 @@ In a chat:
 
 | Key        | Does                                                  |
 |------------|-------------------------------------------------------|
-| RET        | send the input; on a message with a file, open it; elsewhere above, go to the input |
-| M-RET      | new line in the input                                 |
+| RET        | send the input; on a message with a file, open it; on a quote, go to the quoted message |
+| C-RET      | send the input; above it, go to the input             |
+| S-RET      | new line in the input (M-RET too, as a terminal cannot tell S-RET from RET) |
 | C-c C-r    | reply to the message at point, quoting it             |
 | C-c M-r    | reply privately: open the chat with the sender, quoting the message |
 | C-c C-u    | cancel the reply                                      |
@@ -223,6 +224,8 @@ the message shows in the echo area. `deltachat-notify` set to nil turns it off,
 and `deltachat-incoming-message-functions` runs for every arriving message.
 `C-c C-x` uses `xdg-open` (on macOS `open`, on Windows the shell),
 `deltachat-external-open-command` changes it.
+`deltachat-enter-sends` set to nil makes RET in the input a new line,
+so that only C-RET sends.
 `M-x customize-group RET deltachat` lists all options.
 
 

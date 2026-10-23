@@ -263,16 +263,22 @@ Timers are not started; BODY calls `deltachat--flush' itself."
             (beginning-of-line)
             (deltachat-return)
             (should (equal opened image))
-            ;; a message without a file takes RET to the input
+            ;; on a message without a file RET stays, C-RET goes to the input
             (setq opened nil)
             (goto-char (point-min))
             (deltachat-return)
             (should-not opened)
+            (should (= (point) (point-min)))
+            (deltachat-control-return)
             (should (= (point) (point-max)))
-            ;; so does a shared contact, outside its button
+            ;; so on a shared contact, outside its button
             (goto-char (point-min))
             (search-forward "Carol")
-            (deltachat-return)
+            (let ((here (point)))
+              (deltachat-return)
+              (should (= (point) here)))
+            (should-not opened)
+            (deltachat-control-return)
             (should-not opened)
             (should (= (point) (point-max)))
             ;; the preview of the file waiting to be sent opens it too
@@ -954,11 +960,12 @@ Timers are not started; BODY calls `deltachat--flush' itself."
                   (goto-char (point-min))
                   (deltachat-goto-quote (list 'mouse-1 (list (selected-window) pos '(0 . 0) 0))))
                 (should (eql (get-text-property (point) 'deltachat-msg) 1))
-                ;; a quote without its message stays text: RET goes to the input
+                ;; a quote without its message stays text: RET stays there
                 (goto-char (point-min))
                 (search-forward "said some")
-                (deltachat-return)
-                (should (= (point) (point-max)))
+                (let ((here (point)))
+                  (deltachat-return)
+                  (should (= (point) here)))
                 ;; the reply waiting above the prompt leads to its message as well
                 (goto-char (point-min))
                 (search-forward "in between")
@@ -2438,6 +2445,37 @@ Timers are not started; BODY calls `deltachat--flush' itself."
                   (should (equal (cdr (assoc "delete_messages" calls)) '(1 [2])))))
             (kill-buffer buf)
             (delete-directory dir t)))))))
+
+(ert-deftest deltachat-test-enter-sends-or-not ()
+  (defvar deltachat-test--msgs)
+  (let ((deltachat-test--msgs (list (deltachat-test--msg 1 'text "hi"))))
+    (deltachat-test--with-server (deltachat-test--answers 'deltachat-test--msgs)
+      (let ((buf (deltachat--chat-buffer 1 10 t)))
+        (unwind-protect
+            (with-current-buffer buf
+              (should (eq (lookup-key deltachat-chat-mode-map (kbd "C-<return>")) #'deltachat-control-return))
+              (should (eq (lookup-key deltachat-chat-mode-map (kbd "S-<return>")) #'newline))
+              (should (eq deltachat-enter-sends t))
+              (cl-flet ((sent () (mapcar (lambda (c) (alist-get 'text (nth 3 c)))
+                                         (seq-filter (lambda (c) (equal (car c) "send_msg")) calls))))
+                ;; RET sends by default
+                (goto-char (point-max))
+                (insert "one")
+                (deltachat-return)
+                (should (equal (sent) '("one")))
+                ;; without, RET is a new line, and C-RET sends
+                (let ((deltachat-enter-sends nil))
+                  (insert "two")
+                  (deltachat-return)
+                  (insert "lines")
+                  (should (equal (sent) '("one")))
+                  (deltachat-control-return)
+                  (should (equal (car (sent)) "two\nlines")))
+                ;; C-RET sends with it too
+                (insert "three")
+                (deltachat-control-return)
+                (should (equal (car (sent)) "three"))))
+          (kill-buffer buf))))))
 
 (provide 'deltachat-test)
 ;;; deltachat-test.el ends here

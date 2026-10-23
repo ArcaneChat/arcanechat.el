@@ -72,6 +72,11 @@ message shows in the echo area instead."
                  (const :tag "Default message sound" "message-new-instant")
                  (string :tag "XDG sound name")))
 
+(defcustom deltachat-enter-sends t
+  "Whether RET in the input sends it.
+Otherwise RET starts a new line, and C-RET sends."
+  :type 'boolean)
+
 (defcustom deltachat-color-text t
   "Whether message text is drawn in the color of its sender.
 Quotes then take the color of their author.  Names are always
@@ -633,6 +638,9 @@ It shows above the prompt.")
 ;; bound outside the defvar, so that loading a new version updates them
 (let ((map deltachat-chat-mode-map))
   (define-key map (kbd "RET") #'deltachat-return)
+  (define-key map (kbd "C-<return>") #'deltachat-control-return)
+  (define-key map (kbd "S-<return>") #'newline)
+  ;; a terminal sends RET for S-RET and C-RET
   (define-key map (kbd "M-RET") #'newline)
   (define-key map (kbd "C-c C-r") #'deltachat-reply)
   (define-key map (kbd "C-c C-u") #'deltachat-cancel-reply)
@@ -1759,14 +1767,19 @@ The quote and the waiting file go with it, and the draft is gone."
     (delete-region deltachat--input-marker (point-max))))
 
 (defun deltachat-return ()
-  "Send the input.
-Above it, open the file of the message at point, or go to the input."
+  "Send the input, or start a new line in it if `deltachat-enter-sends' is nil.
+Above it, open the file of the message at point, or go to the quoted message."
   (interactive)
-  (cond ((>= (point) deltachat--input-marker) (deltachat-send-input))
+  (cond ((>= (point) deltachat--input-marker)
+         (if deltachat-enter-sends (deltachat-send-input) (newline)))
         ((get-text-property (point) 'deltachat-quote-msg) (deltachat-goto-quote))
         ((get-text-property (point) 'deltachat-opens)
-         (funcall deltachat-open-file-function (get-text-property (point) 'deltachat-opens)))
-        (t (goto-char (point-max)))))
+         (funcall deltachat-open-file-function (get-text-property (point) 'deltachat-opens)))))
+
+(defun deltachat-control-return ()
+  "Send the input; above it, go to the input."
+  (interactive)
+  (if (>= (point) deltachat--input-marker) (deltachat-send-input) (goto-char (point-max))))
 
 (defun deltachat-send-input ()
   "Send what is typed after the prompt."
