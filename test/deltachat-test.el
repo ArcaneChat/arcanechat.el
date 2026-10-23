@@ -1708,17 +1708,19 @@ Timers are not started; BODY calls `deltachat--flush' itself."
               (deltachat-list-pin)
               (should (equal (nthcdr 1 (assoc "set_chat_visibility" calls)) '(1 11 "Pinned")))
               (should (equal (mapcar #'car tabulated-list-entries) '((1 . 11) (1 . 10))))
-              (should (string-match-p "chat 11 (pinned)" (buffer-string)))
+              (should (string-match-p "\\* chat 11 " (buffer-string)))
+              (should-not (string-match-p "(pinned)" (buffer-string)))
               (should (equal (tabulated-list-get-id) '(1 . 11)))
               ;; p again unpins
               (deltachat-list-pin)
               (should (equal (nthcdr 1 (assoc "set_chat_visibility" calls)) '(1 11 "Normal")))
-              (should-not (string-match-p "(pinned)" (buffer-string))))
+              (should-not (string-match-p "\\* chat 11" (buffer-string))))
           (kill-buffer buf))))))
 
 (ert-deftest deltachat-test-chat-list-colors-and-avatars ()
   (let ((items '((10 . ((name . "Trip") (color . "#2e7d32") (freshMessageCounter . 0)))
-                 (11 . ((name . "News") (color . "#1565c0") (freshMessageCounter . 3)))
+                 (11 . ((name . "News") (color . "#1565c0") (freshMessageCounter . 3)
+                        (summaryText2 . "hello there")))
                  (12 . ((name . "Quiet") (color . "#6a1b9a") (isMuted . t) (freshMessageCounter . 0))))))
     (deltachat-test--with-server
         (lambda (method params)
@@ -1742,7 +1744,9 @@ Timers are not started; BODY calls `deltachat--flush' itself."
                 (should (equal (plist-get (face-of "Trip") :foreground) "#2e7d32"))
                 (should-not (plist-get (face-of "Trip") :weight))
                 (should (equal (face-of "News") '(:foreground "#1565c0" :weight bold)))
-                (should (eq (face-of "Quiet") 'shadow)))
+                (should (eq (face-of "Quiet") 'shadow))
+                ;; the last message stays in the background, gray
+                (should (eq (face-of "hello there") 'shadow)))
               ;; in a terminal there is no room for images
               (should-not (seq-find (lambda (column) (equal (car column) "")) tabulated-list-format)))
           (kill-buffer buf)))))

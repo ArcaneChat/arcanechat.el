@@ -2256,9 +2256,9 @@ a column of chat images goes in front of the names."
                      (name-face (cond ((alist-get 'isMuted item) 'shadow)
                                       (color `(:foreground ,color ,@(when (> fresh 0) '(:weight bold))))
                                       (t face)))
-                     (name (concat (alist-get 'name item)
+                     (name (concat (when (alist-get 'isPinned item) "* ")
+                                   (alist-get 'name item)
                                    (when (alist-get 'isContactRequest item) " (request)")
-                                   (when (alist-get 'isPinned item) " (pinned)")
                                    (when (alist-get 'isMuted item) " (muted)")))
                      (summary (string-join (seq-remove #'string-empty-p
                                                        (delq nil (list (alist-get 'summaryText1 item)
@@ -2271,7 +2271,7 @@ a column of chat images goes in front of the names."
                              (list (if (> fresh 0) (propertize (number-to-string fresh) 'face face) ""))
                              (when images (list (or (deltachat--list-avatar item) "")))
                              (list (if name-face (propertize name 'face name-face) name)
-                                   (replace-regexp-in-string "\n" " " summary))))
+                                   (propertize (replace-regexp-in-string "\n" " " summary) 'face 'shadow))))
                       entries)))))))
     (nreverse entries)))
 
