@@ -2110,5 +2110,44 @@ Timers are not started; BODY calls `deltachat--flush' itself."
                 (should (string-match-p "\\`▾ Work (muted) +1 chat\n" (buffer-string))))
             (kill-buffer buf)))))))
 
+(ert-deftest deltachat-test-mark-a-chat-read-or-unread ()
+  (let ((fresh 2) closed)
+    (deltachat-test--with-server
+        (lambda (method params)
+          (pcase method
+            ("get_all_account_ids" '(1))
+            ("get_account_info" '((kind . "Configured") (displayName . "Alice")))
+            ("get_chatlist_entries" '(10))
+            ("get_chatlist_items_by_entries"
+             `((,(intern "10") (kind . "ChatListItem") (id . 10) (name . "Bob") (freshMessageCounter . ,fresh))))
+            ("get_fresh_msg_cnt" fresh)
+            ("get_basic_chat_info" '((name . "Bob") (id . 10)))
+            ("marknoticed_chat" (setq fresh 0) nil)
+            ("markfresh_chat" (setq fresh 1) nil)))
+      (cl-letf (((symbol-function 'notifications-close-notification) (lambda (id) (push id closed))))
+        (let ((buf (get-buffer-create "*deltachat*")) (deltachat--dbus t))
+          (puthash '(1 . 10) 7 deltachat--notifications)
+          (setq deltachat--activity (list (cons '(1 . 10) (cons "Bob" 2))))
+          (unwind-protect
+              (with-current-buffer buf
+                (deltachat-list-mode)
+                (set-window-buffer (selected-window) buf)
+                (deltachat-list-refresh)
+                (should (eq (lookup-key deltachat-list-mode-map "r") #'deltachat-list-toggle-read))
+                (goto-char (point-min))
+                (should (string-match-p "^ +2 +Bob" (buffer-string)))
+                ;; with new messages, r marks the chat read, and its count and notification go
+                (deltachat-list-toggle-read)
+                (should (equal (cdr (assoc "marknoticed_chat" calls)) '(1 10)))
+                (should-not deltachat--activity)
+                (should (equal closed '(7)))
+                (should-not (string-match-p "^ +2 +Bob" (buffer-string)))
+                (should (equal (tabulated-list-get-id) '(1 . 10)))
+                ;; without, unread
+                (deltachat-list-toggle-read)
+                (should (equal (cdr (assoc "markfresh_chat" calls)) '(1 10)))
+                (should (string-match-p "^ +1 +Bob" (buffer-string))))
+            (kill-buffer buf)))))))
+
 (provide 'deltachat-test)
 ;;; deltachat-test.el ends here

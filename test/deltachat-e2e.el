@@ -632,6 +632,27 @@
         (should (equal (deltachat-call-sync "get_config" fay "is_muted") "0"))
         (deltachat-e2e--wait "the header" (lambda () (string-match-p "^▾ .*Fay  " (buffer-string))))))))
 
+(ert-deftest deltachat-e2e-mark-a-chat-read-or-unread ()
+  (deltachat-e2e--with-dir
+    (deltachat-start)
+    (let* ((alice (deltachat-create-profile deltachat-e2e-relay "Alice"))
+           (bob (deltachat-create-profile deltachat-e2e-relay "Bob"))
+           (bob-chat (deltachat-join bob (deltachat-invite-link alice)))
+           (alice-chat (deltachat-e2e--wait "the handshake" (lambda () (deltachat-e2e--chat-named alice "Bob")) 120))
+           (list (deltachat)))
+      (deltachat-call-sync "accept_chat" alice alice-chat)
+      (deltachat-call-sync "misc_send_text_message" bob bob-chat "read me")
+      (deltachat-e2e--wait "the message at Alice"
+                           (lambda () (> (deltachat-call-sync "get_fresh_msg_cnt" alice alice-chat) 0)) 60)
+      (with-current-buffer list
+        (deltachat-list-refresh)
+        (deltachat-e2e--wait "Bob in the list" (lambda () (deltachat-e2e--in-list list "Alice" "Bob")))
+        (deltachat-list-toggle-read)
+        (should (= (deltachat-call-sync "get_fresh_msg_cnt" alice alice-chat) 0))
+        (deltachat-e2e--in-list list "Alice" "Bob")
+        (deltachat-list-toggle-read)
+        (should (= (deltachat-call-sync "get_fresh_msg_cnt" alice alice-chat) 1))))))
+
 (ert-deftest deltachat-e2e-two-profiles-chat ()
   (deltachat-e2e--with-dir
     (deltachat-start)

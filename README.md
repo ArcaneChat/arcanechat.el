@@ -87,6 +87,7 @@ In the chat list:
 | g         | refresh, telling core first to reconnect if needed |
 | u         | only chats with unread messages, again for all |
 | l         | leave the group on the line, or delete the chat |
+| r         | mark the chat on the line read if it has new messages, else unread |
 | p         | pin the chat on the line to the top, or unpin it |
 | e         | archive the chat on the line, or unarchive it    |
 | m         | mute the chat on the line for 1 hour to forever, or unmute it |
