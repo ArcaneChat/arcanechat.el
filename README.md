@@ -143,6 +143,7 @@ In a chat:
 | C-c M-r    | reply privately: open the chat with the sender, quoting the message |
 | C-c C-u    | cancel the reply                                      |
 | C-c C-a    | attach a file; RET sends it with the input text       |
+| C-c M-y    | attach the image on the clipboard, a screenshot or an image copied from a web page |
 | C-c C-e    | react to the message at point; empty takes it back    |
 | C-c C-w    | edit my message at point                              |
 | C-c C-k    | delete the message at point; with C-u for everyone    |
@@ -194,6 +195,10 @@ A contact request shows above the prompt as `Contact Request [Accept] [Block]`,
 or `[Delete]` for a group; `C-c C-y` accepts too.
 A reply shows above the prompt as the quoted message with a `[Discard]` button
 (or `C-c C-u`), and a waiting file under it.
+In a graphical Emacs, `C-y` in a chat attaches the image on the clipboard when the
+clipboard holds an image and no text, as after a screenshot; with text it pastes the
+text as ever. `C-c M-y` always takes the image, for an image copied together with text,
+and on Emacs 29 and later `M-x yank-media` does the same.
 An attached file waits above the prompt, an image with a small preview,
 until RET sends it with the text; its `[Discard]` button takes it back.
 Closing a chat keeps what was typed, the file and the reply as the chat's draft in core,

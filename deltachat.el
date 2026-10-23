@@ -696,6 +696,8 @@ It shows above the prompt.")
   (define-key map (kbd "C-c C-t") #'deltachat-pin)
   (define-key map (kbd "C-c C-f") #'deltachat-forward)
   (define-key map (kbd "C-c M-f") #'deltachat-share)
+  (define-key map (kbd "C-c M-y") #'deltachat-paste-image)
+  (define-key map [remap yank] #'deltachat-yank)
   (define-key map (kbd "C-c C-m") #'deltachat-mark-message)
   (define-key map (kbd "C-c C-/") #'deltachat-search-messages)
   ;; a terminal sends C-_ for C-/
@@ -716,6 +718,9 @@ Type after the prompt and press RET to send.
   (visual-line-mode 1)
   ;; the no-break spaces of the reactions look like spaces
   (setq-local nobreak-char-display nil)
+  ;; M-x yank-media pastes an image from the clipboard as the file to send
+  (when (fboundp 'yank-media-handler)
+    (yank-media-handler "image/.*" #'deltachat--yank-image))
   (add-hook 'window-buffer-change-functions #'deltachat--shown nil t)
   (add-hook 'kill-buffer-hook #'deltachat--forget nil t))
 
@@ -1488,6 +1493,55 @@ where the message is; without INFO, the message is fetched for them."
 (defun deltachat--set-attachment (attachment)
   (setq deltachat--attachment attachment)
   (deltachat--draw-prompt))
+
+(defun deltachat-paste-image ()
+  "Attach the image on the clipboard, like a screenshot or an image
+copied from a web page; RET sends it with the text typed."
+  (interactive)
+  (let ((found (seq-some (lambda (type)
+                           (let ((data (ignore-errors (gui-get-selection 'CLIPBOARD type))))
+                             (and (stringp data) (> (length data) 0) (cons type data))))
+                         '(image/png image/jpeg image/gif image/webp))))
+    (unless found (user-error "No image on the clipboard"))
+    (deltachat--yank-image (car found) (cdr found))))
+
+(defun deltachat--bytes (data)
+  "Return DATA from the clipboard as the bytes it stands for.
+X hands them over as a string of characters up to 255, or of raw bytes,
+which written as they are would come out as UTF-8."
+  (if (not (multibyte-string-p data)) data
+    (apply #'unibyte-string
+           (mapcar (lambda (c) (cond ((< c 256) c)
+                                     ((eq (char-charset c) 'eight-bit) (- c #x3fff00))
+                                     (t (error "Not image data: character %d" c))))
+                   data))))
+
+(defun deltachat-yank (&optional arg)
+  "Paste as `yank' does; when the clipboard holds an image and no text,
+like after a screenshot, attach the image instead.  ARG goes to `yank'."
+  (interactive "*P")
+  (if (and (not arg) (display-graphic-p) (deltachat--clipboard-image-only-p))
+      (deltachat-paste-image)
+    (yank arg)))
+
+(defun deltachat--clipboard-image-only-p ()
+  "Whether the clipboard offers an image and no text."
+  (let ((targets (append (ignore-errors (gui-get-selection 'CLIPBOARD 'TARGETS)) nil)))
+    (and (seq-some (lambda (target) (string-prefix-p "image/" (symbol-name target))) targets)
+         (not (seq-some (lambda (target) (memq target '(UTF8_STRING STRING TEXT COMPOUND_TEXT text/plain
+                                                        text/plain\;charset=utf-8)))
+                        targets)))))
+
+(defun deltachat--yank-image (type data)
+  "Attach the image DATA of the mime TYPE, written to a file of its own."
+  (let* ((ext (pcase type ('image/jpeg "jpg") ('image/gif "gif") ('image/webp "webp") (_ "png")))
+         (file (expand-file-name (format-time-string (concat "pasted-%Y%m%d-%H%M%S." ext))
+                                 (make-temp-file "deltachat-paste-" t)))
+         (coding-system-for-write 'no-conversion))
+    (write-region (deltachat--bytes data) nil file nil 'silent)
+    (deltachat--set-attachment (cons file (file-name-nondirectory file)))
+    (goto-char (point-max))
+    (message "The image waits above the prompt; RET sends it")))
 
 (defun deltachat-discard-attachment ()
   "Do not send the file waiting above the prompt."

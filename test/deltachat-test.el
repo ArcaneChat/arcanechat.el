@@ -2823,5 +2823,58 @@ Timers are not started; BODY calls `deltachat--flush' itself."
                 (should (= (point) (point-max)))))
           (dolist (b (list buf target)) (when (buffer-live-p b) (let ((deltachat--process nil)) (kill-buffer b)))))))))
 
+(ert-deftest deltachat-test-paste-an-image-from-the-clipboard ()
+  (defvar deltachat-test--msgs)
+  (let ((deltachat-test--msgs nil)
+        (png (unibyte-string #x89 ?P ?N ?G 13 10 26 10 0 0 0 13 ?I ?H ?D ?R 255 0)))
+    (deltachat-test--with-server (deltachat-test--answers 'deltachat-test--msgs)
+      (let ((buf (deltachat--chat-buffer 1 10 t)) (clipboard nil))
+        (unwind-protect
+            (with-current-buffer buf
+              (should (eq (lookup-key deltachat-chat-mode-map (kbd "C-c M-y")) #'deltachat-paste-image))
+              (cl-letf (((symbol-function 'gui-get-selection)
+                         (lambda (selection type) (and (eq selection 'CLIPBOARD) (cdr (assq type clipboard)))))
+                        ((symbol-function 'display-graphic-p) #'always))
+                ;; text only: nothing to attach
+                (setq clipboard '((STRING . "hello")))
+                (should-error (deltachat-paste-image) :type 'user-error)
+                (should-not deltachat--attachment)
+                ;; a screenshot waits above the prompt as a png file with the same bytes
+                (setq clipboard `((image/png . ,png)))
+                (deltachat-paste-image)
+                (cl-flet ((pasted () (let ((file (car deltachat--attachment)))
+                                       (prog1 (with-temp-buffer (set-buffer-multibyte nil)
+                                                                (insert-file-contents-literally file) (buffer-string))
+                                         (delete-file file)))))
+                  (should (string-suffix-p ".png" (cdr deltachat--attachment)))
+                  (should (equal (pasted) png))
+                  ;; X hands the bytes over as characters, which must not be written as UTF-8
+                  (setq clipboard `((image/png . ,(decode-coding-string png 'latin-1))))
+                  (should (multibyte-string-p (cdr (assq 'image/png clipboard))))
+                  (deltachat-paste-image)
+                  (should (equal (pasted) png))
+                  ;; C-y pastes the image when the clipboard holds only an image, like a screenshot
+                  (setq clipboard `((TARGETS . [TARGETS TIMESTAMP image/png]) (image/png . ,png)))
+                  (setq deltachat--attachment nil)
+                  (goto-char (point-max))
+                  (deltachat-yank)
+                  (should (equal (pasted) png))
+                  ;; and text as ever when there is text, as after copying in a browser or in Emacs
+                  (setq deltachat--attachment nil)
+                  (setq clipboard `((TARGETS . [TARGETS UTF8_STRING STRING image/png]) (image/png . ,png)))
+                  (kill-new "some text")
+                  (deltachat-yank)
+                  (should-not deltachat--attachment)
+                  (should (string-suffix-p "some text" (buffer-string)))
+                  (should (eq (lookup-key deltachat-chat-mode-map [remap yank]) #'deltachat-yank))))
+              ;; on Emacs 29 and later, yank-media pastes it too
+              (when (fboundp 'yank-media-handler)
+                (setq deltachat--attachment nil)
+                (deltachat--yank-image 'image/jpeg "JPEGDATA")
+                (should (string-suffix-p ".jpg" (cdr deltachat--attachment)))
+                (should (assoc "image/.*" (buffer-local-value 'yank-media--registered-handlers buf)))
+                (delete-file (car deltachat--attachment))))
+          (kill-buffer buf))))))
+
 (provide 'deltachat-test)
 ;;; deltachat-test.el ends here
