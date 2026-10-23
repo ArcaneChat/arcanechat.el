@@ -534,6 +534,27 @@ A profile whose setup fails is removed again."
     (deltachat--chatlist-changed)
     account))
 
+(defun deltachat-add-profile (qr name &optional avatar)
+  "Add a profile called NAME, with the image AVATAR, on the relays of QR.
+QR is an invite link or a relay code; empty, core takes the chatmail
+relay that answers fastest.  Name and image are set before the relays."
+  (interactive
+   (let* ((qr (read-string "Invite link or relay code (empty for the fastest relay): "))
+          (name (read-string "Your name: ")))
+     (when (string-empty-p (string-trim name)) (user-error "A profile needs a name"))
+     (list qr name (read-file-name "Your image (empty for none): " nil ""))))
+  (let ((qr (string-trim (or qr "")))
+        (name (string-trim name))
+        (avatar (and avatar (not (string-empty-p avatar)) (expand-file-name avatar))))
+    (when (string-empty-p name) (user-error "A profile needs a name"))
+    (message "Making the profile %s…" name)
+    (prog1 (deltachat--new-account
+            (lambda (account)
+              (deltachat-call-sync "set_config" account "displayname" name)
+              (when avatar (deltachat-call-sync "set_config" account "selfavatar" avatar))
+              (deltachat-call-sync "init_transports" account (if (string-empty-p qr) :null qr))))
+      (message "Made the profile %s" name))))
+
 (defun deltachat-create-profile (relay name)
   "Create a new profile called NAME on the chatmail RELAY, like nine.testrun.org."
   (interactive "sChatmail relay: \nsYour name: ")
@@ -1930,6 +1951,7 @@ The file is copied under its real name first, since core keeps it under another.
   (define-key map (kbd "TAB") #'deltachat-list-toggle-profile)
   (define-key map (kbd "R") #'deltachat-list-relays)
   (define-key map (kbd "D") #'deltachat-list-delete-profile)
+  (define-key map (kbd "+") #'deltachat-add-profile)
   (define-key map (kbd "g") #'deltachat-list-refresh)
   (define-key map (kbd "a") #'deltachat-list-accept)
   (define-key map (kbd "j") #'deltachat-join)
@@ -2110,24 +2132,76 @@ Without a line, ask which."
           (id (car id))
           (t (deltachat--read-account)))))
 
-(defun deltachat-list-relays ()
-  "Show the relays of the profile on this line."
+(defvar deltachat-relays-mode-map (make-sparse-keymap) "Keymap of `deltachat-relays-mode'.")
+
+(let ((map deltachat-relays-mode-map))
+  (define-key map (kbd "a") #'deltachat-relays-add)
+  (define-key map (kbd "d") #'deltachat-relays-remove)
+  (define-key map (kbd "g") #'deltachat-relays-refresh))
+
+(define-derived-mode deltachat-relays-mode special-mode "Delta Chat relays"
+  "The relays of a profile; a adds one, d removes the one at point.
+\\{deltachat-relays-mode-map}"
+  (setq-local revert-buffer-function (lambda (&rest _) (deltachat-relays-refresh))))
+
+(defun deltachat-relays-refresh ()
+  "Load the relays of this profile again."
   (interactive)
-  (let* ((account (deltachat--list-profile-at-point))
-         (name (or (alist-get account (deltachat--accounts)) (format "profile %d" account)))
-         ;; these come with their passwords, which are never shown
-         (transports (deltachat-call-sync "list_transports" account))
+  (let ((inhibit-read-only t)
+        (line (line-number-at-pos))
+        ;; these come with their passwords, which are never shown
+        (transports (deltachat-call-sync "list_transports" deltachat--account)))
+    (erase-buffer)
+    (dolist (transport transports)
+      (let ((addr (alist-get 'addr transport)))
+        (insert (propertize (format "%-28s %s" (cadr (split-string addr "@")) addr) 'deltachat-relay addr)
+                "\n")))
+    (goto-char (point-min))
+    (forward-line (1- (min line (max 1 (length transports)))))))
+
+(defun deltachat--relays-buffer (account)
+  "Return the buffer listing the relays of ACCOUNT, filled."
+  (let* ((name (or (alist-get account (deltachat--accounts)) (format "profile %d" account)))
          (buf (get-buffer-create (format "*dc relays: %s*" name))))
     (with-current-buffer buf
-      (let ((inhibit-read-only t))
-        (erase-buffer)
-        (dolist (transport transports)
-          (let ((addr (alist-get 'addr transport)))
-            (insert (format "%-28s %s\n" (cadr (split-string addr "@")) addr))))
-        (goto-char (point-min)))
-      (special-mode))
+      (deltachat-relays-mode)
+      (setq deltachat--account account)
+      (deltachat-relays-refresh))
+    buf))
+
+(defun deltachat-list-relays ()
+  "Show the relays of the profile on this line; there a adds one, d removes one."
+  (interactive)
+  (let ((buf (deltachat--relays-buffer (deltachat--list-profile-at-point))))
     (pop-to-buffer buf)
     buf))
+
+(defun deltachat-relays-add (relay)
+  "Add RELAY to this profile: a domain, or a dcaccount: or dclogin: code."
+  (interactive (list (read-string "Relay to add, a domain or a dcaccount: code: ")))
+  (let* ((relay (string-trim relay))
+         (qr (if (string-match-p ":" relay) relay (concat "dcaccount:" relay))))
+    (when (string-empty-p relay) (user-error "No relay given"))
+    (message "Adding the relay %s…" relay)
+    (condition-case err
+        (let ((deltachat-timeout (max deltachat-timeout 600)))
+          (deltachat-call-sync "add_transport_from_qr" deltachat--account qr))
+      (error (user-error "%s" (error-message-string err))))
+    (message "Added the relay %s" relay)
+    (deltachat-relays-refresh)))
+
+(defun deltachat-relays-remove ()
+  "Remove the relay at point from this profile, after asking.
+Core keeps the last one."
+  (interactive)
+  (let ((addr (or (get-text-property (line-beginning-position) 'deltachat-relay)
+                  (user-error "No relay here"))))
+    (when (y-or-n-p (format "Remove the relay %s (%s)? " (cadr (split-string addr "@")) addr))
+      (condition-case err
+          (deltachat-call-sync "delete_transport" deltachat--account addr)
+        (error (user-error "%s" (error-message-string err))))
+      (message "Removed the relay %s" addr)
+      (deltachat-relays-refresh))))
 
 (defun deltachat-list-delete-profile ()
   "Delete the profile on this line from this device, after asking.

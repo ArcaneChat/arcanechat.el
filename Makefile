@@ -1,6 +1,8 @@
 EMACS ?= emacs
 RPC_SERVER ?= deltachat-rpc-server
 RELAY ?= ci-chatmail.testrun.org
+# a second relay for the relay tests; empty skips them
+RELAY2 ?=
 BATCH = $(EMACS) -Q --batch -L . -L test
 
 .PHONY: all compile test e2e notify clean
@@ -14,7 +16,7 @@ test:
 	$(BATCH) -l test/deltachat-test.el -f ert-run-tests-batch-and-exit
 
 e2e:
-	DELTACHAT_RPC_SERVER=$(RPC_SERVER) DELTACHAT_TEST_RELAY=$(RELAY) \
+	DELTACHAT_RPC_SERVER=$(RPC_SERVER) DELTACHAT_TEST_RELAY=$(RELAY) DELTACHAT_TEST_RELAY2=$(RELAY2) \
 	  $(BATCH) -l test/deltachat-e2e.el -f ert-run-tests-batch-and-exit
 
 # a graphical Emacs (EMACS_GUI) on a DISPLAY, in a D-Bus session of its own

@@ -1887,6 +1887,79 @@ Timers are not started; BODY calls `deltachat--flush' itself."
                 (should (string-match-p "chat 10" (buffer-string))))
             (kill-buffer buf)))))))
 
+(ert-deftest deltachat-test-add-a-profile ()
+  (let (answers fail)
+    (deltachat-test--with-server
+        (lambda (method _params)
+          (pcase method
+            ("add_account" 5)
+            ("init_transports" (when fail (error "No relay answers")) nil)))
+      (cl-letf (((symbol-function 'read-string) (lambda (&rest _) (pop answers)))
+                ((symbol-function 'read-file-name) (lambda (&rest _) (pop answers)))
+                ((symbol-function 'deltachat-start) #'ignore))
+        (should (eq (lookup-key deltachat-list-mode-map "+") #'deltachat-add-profile))
+        ;; nothing but a name: the fastest relay
+        (setq answers (list "" "Work" ""))
+        (should (eql (call-interactively #'deltachat-add-profile) 5))
+        (should (equal (mapcar (lambda (c) (cons (car c) (cdr c)))
+                               (seq-filter (lambda (c) (member (car c) '("add_account" "set_config" "init_transports" "start_io")))
+                                           (reverse calls)))
+                       '(("add_account") ("set_config" 5 "displayname" "Work")
+                         ("init_transports" 5 :null) ("start_io" 5))))
+        ;; an invite and an avatar: name and avatar first, then the relays
+        (setq answers (list " https://i.delta.chat/#ABC " "Home" "/pics/me.png") calls nil)
+        (call-interactively #'deltachat-add-profile)
+        (should (equal (mapcar #'cdr (seq-filter (lambda (c) (member (car c) '("set_config" "init_transports")))
+                                                 (reverse calls)))
+                       '((5 "displayname" "Home") (5 "selfavatar" "/pics/me.png")
+                         (5 "https://i.delta.chat/#ABC"))))
+        ;; a name is needed
+        (setq answers (list "" "  ") calls nil)
+        (should-error (call-interactively #'deltachat-add-profile) :type 'user-error)
+        (should-not (assoc "add_account" calls))
+        ;; a profile whose relays fail is taken back
+        (setq answers (list "" "Lost" "") fail t calls nil)
+        (should-error (call-interactively #'deltachat-add-profile))
+        (should (equal (cdr (assoc "remove_account" calls)) '(5)))))))
+
+(ert-deftest deltachat-test-add-and-remove-relays ()
+  (let ((relays '("me@nine.testrun.org")) asked)
+    (deltachat-test--with-server
+        (lambda (method params)
+          (pcase method
+            ("get_all_account_ids" '(2))
+            ("get_account_info" '((kind . "Configured") (displayName . "Home")))
+            ("list_transports" (mapcar (lambda (a) `((addr . ,a) (password . "secret"))) relays))
+            ("add_transport_from_qr"
+             (setq relays (append relays (list (concat "me@" (cadr (split-string (nth 1 params) ":")))))) nil)
+            ("delete_transport"
+             (when (= (length relays) 1) (error "Cannot remove the last transport"))
+             (setq relays (delete (nth 1 params) relays)) nil)))
+      (cl-letf (((symbol-function 'read-string) (lambda (&rest _) "chat.example.org"))
+                ((symbol-function 'y-or-n-p) (lambda (prompt) (setq asked prompt) t)))
+        (with-temp-buffer
+          (let ((buf (deltachat--relays-buffer 2)))
+            (unwind-protect
+                (with-current-buffer buf
+                  (should (eq (lookup-key deltachat-relays-mode-map "a") #'deltachat-relays-add))
+                  (should (eq (lookup-key deltachat-relays-mode-map "d") #'deltachat-relays-remove))
+                  ;; a domain alone becomes a dcaccount code
+                  (call-interactively #'deltachat-relays-add)
+                  (should (equal (cdr (assoc "add_transport_from_qr" calls)) '(2 "dcaccount:chat.example.org")))
+                  (should (string-match-p "^chat.example.org +me@chat.example.org$" (buffer-string)))
+                  ;; d removes the relay at point, after asking
+                  (goto-char (point-min))
+                  (deltachat-relays-remove)
+                  (should (string-match-p "Remove the relay nine.testrun.org" asked))
+                  (should (equal (cdr (assoc "delete_transport" calls)) '(2 "me@nine.testrun.org")))
+                  (should-not (string-match-p "nine.testrun.org" (buffer-string)))
+                  ;; the last one stays, and core says why
+                  (goto-char (point-min))
+                  (let ((err (should-error (deltachat-relays-remove) :type 'user-error)))
+                    (should (string-match-p "last transport" (error-message-string err))))
+                  (should-not (string-match-p "secret" (buffer-string))))
+              (kill-buffer buf))))))))
+
 (ert-deftest deltachat-test-events-never-wait-for-the-server ()
   (defvar deltachat-test--msgs)
   (let ((deltachat-test--msgs (list (deltachat-test--msg 1))))

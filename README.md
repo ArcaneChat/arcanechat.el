@@ -63,8 +63,9 @@ To put one there:
   and messages show on both.
 - `M-x deltachat-add-second-device`: the text of the QR code that
   "Add Second Device" on another device shows; the profile comes over the network.
-- `M-x deltachat-create-profile`: a new profile on a chatmail relay,
-  for example `nine.testrun.org`.
+- `+` in the chat list, or `M-x deltachat-add-profile`: a new profile.
+  It asks for an invite link or a relay code like `dcaccount:nine.testrun.org`
+  (empty lets core take the chatmail relay that answers fastest), a name and an image.
 
 Then `i` in the chat list copies the profile's invite link to send to someone,
 and `j` opens someone else's invite link to start a chat.
@@ -78,7 +79,8 @@ In the chat list:
 |-----------|----------------------------------------|
 | RET       | open the chat; on a profile header, hide or show its chats |
 | TAB       | hide or show the chats of the profile on the line |
-| R         | the relays of the profile on the line            |
+| R         | the relays of the profile on the line; there `a` adds one, `d` removes one |
+| +         | add a profile: an invite link or relay code (optional), a name, an image (optional) |
 | D         | delete the profile on the line with all its chats, after asking |
 | g         | refresh, telling core first to reconnect if needed |
 | u         | only chats with unread messages, again for all |
@@ -210,13 +212,14 @@ The server's stderr goes to the buffer ` *deltachat-stderr*`, notes to `*deltach
 ## Tests
 
     make test                    # unit tests, no server needed
-    make e2e RPC_SERVER=/path/to/deltachat-rpc-server RELAY=_cm2.localchat
+    make e2e RPC_SERVER=/path/to/deltachat-rpc-server RELAY=_cm2.localchat RELAY2=_cm3.localchat
 
 The end-to-end tests make two fresh profiles on the relay and let them chat
 through the buffers: messages both ways, delivery and read marks, quoted replies,
 reactions, files, edits, deletion for everyone and the chat list,
 and that a locked accounts directory gives a clear error.
 `RELAY` can be any chatmail relay, `ci-chatmail.testrun.org` for example.
+`RELAY2` is a second relay for adding and removing relays; without it, that part is skipped.
 The end-to-end tests keep notifications off, so that none reach your desktop.
 
     make notify EMACS_GUI=/path/to/graphical/emacs RPC_SERVER=… RELAY=…

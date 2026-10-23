@@ -526,7 +526,8 @@
                                   (buffer-string)))
           (should (= 1 (count-lines (point-min) (point-max))))
           (kill-buffer)))
-      ;; Bob's profile goes, with a yes
+      ;; Bob's profile goes, with a yes, from the list on screen as a user has it
+      (pop-to-buffer-same-window list)
       (cl-letf (((symbol-function 'yes-or-no-p) #'always))
         (with-current-buffer list
           (goto-char (point-min))
@@ -535,6 +536,53 @@
       (should (equal (deltachat-call-sync "get_all_account_ids") (list alice)))
       (ignore bob)
       (deltachat-e2e--wait "Bob gone from the list" (lambda () (not (deltachat-e2e--has list "Bob")))))))
+
+(defvar deltachat-e2e-relay2 (let ((relay (getenv "DELTACHAT_TEST_RELAY2")))
+                                (and relay (not (string-empty-p relay)) relay))
+  "A second relay, for adding one to a profile; without it, that part is skipped.")
+
+(ert-deftest deltachat-e2e-add-a-profile-and-its-relays ()
+  (deltachat-e2e--with-dir
+    (deltachat-start)
+    (let* ((image (make-temp-file "me" nil ".png"))
+           (answers (list (concat "dcaccount:" deltachat-e2e-relay) "Carla" image))
+           account)
+      ;; a small red square
+      (with-temp-file image
+        (set-buffer-multibyte nil)
+        (insert (base64-decode-string "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEUlEQVR4nGM4YWODFTEMLQkAZZlQAVIPr1MAAAAASUVORK5CYII=")))
+      (cl-letf (((symbol-function 'read-string) (lambda (&rest _) (pop answers)))
+                ((symbol-function 'read-file-name) (lambda (&rest _) (pop answers)))
+                ((symbol-function 'y-or-n-p) #'always))
+        (setq account (call-interactively #'deltachat-add-profile))
+        ;; name and image are set, and the profile is on the relay it was given
+        (should (deltachat-call-sync "is_configured" account))
+        (should (equal (deltachat-call-sync "get_config" account "displayname") "Carla"))
+        (should (deltachat-call-sync "get_config" account "selfavatar"))
+        ;; an invite link brings the inviter's relay
+        (setq answers (list (deltachat-invite-link account) "Dora" ""))
+        (let ((dora (call-interactively #'deltachat-add-profile)))
+          (should (equal (deltachat-call-sync "get_config" dora "displayname") "Dora"))
+          (should (string-suffix-p (concat "@" deltachat-e2e-relay)
+                                   (alist-get 'addr (car (deltachat-call-sync "list_transports" dora))))))
+        ;; adding and removing relays needs a second relay
+        (unless deltachat-e2e-relay2 (ert-skip "no second relay, see RELAY2"))
+        (with-current-buffer (deltachat--relays-buffer account)
+          (should (= 1 (count-lines (point-min) (point-max))))
+          (should (string-match-p (concat "^" (regexp-quote deltachat-e2e-relay) " ") (buffer-string)))
+          ;; a second relay, then the first one goes
+          (setq answers (list deltachat-e2e-relay2))
+          (call-interactively #'deltachat-relays-add)
+          (should (= 2 (count-lines (point-min) (point-max))))
+          (goto-char (point-min))
+          (re-search-forward (concat "^" (regexp-quote deltachat-e2e-relay) " "))
+          (deltachat-relays-remove)
+          (should (= 1 (count-lines (point-min) (point-max))))
+          (should (string-match-p (concat "^" (regexp-quote deltachat-e2e-relay2) " ") (buffer-string)))
+          ;; the last one stays
+          (goto-char (point-min))
+          (should-error (deltachat-relays-remove) :type 'user-error)
+          (kill-buffer))))))
 
 (ert-deftest deltachat-e2e-two-profiles-chat ()
   (deltachat-e2e--with-dir
