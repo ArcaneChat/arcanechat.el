@@ -488,6 +488,9 @@ NOW is the time to take as the present."
 (defvar deltachat--account-infos (make-hash-table)
   "The account info of each profile, for its color and image.")
 
+(defvar deltachat--muted-profiles (make-hash-table)
+  "The profiles whose \"is_muted\" config was last seen set.")
+
 (defun deltachat--account-name (id info)
   (puthash id info deltachat--account-infos)
   (or (alist-get 'displayName info) (format "profile %d" id)))
@@ -1596,8 +1599,18 @@ Without IDS, all messages in the buffer count."
 
 (defun deltachat--notify (account chat msg count)
   "Notify about MSG in CHAT of ACCOUNT, the COUNTth not seen there.
-One notification per chat, updated in place; none for a muted chat.
-A failing notification never stops the handling of the message."
+One notification per chat, updated in place; none for a muted chat
+or a muted profile.  A failing notification never stops the handling
+of the message."
+  (deltachat--call-k
+   "get_config" (list account "is_muted")
+   (lambda (muted)
+     (if (equal muted "1") (puthash account t deltachat--muted-profiles)
+       (remhash account deltachat--muted-profiles)
+       (deltachat--notify-unmuted account chat msg count)))))
+
+(defun deltachat--notify-unmuted (account chat msg count)
+  "Notify about MSG in CHAT of ACCOUNT, a profile not muted."
   (deltachat--call-k
    "get_basic_chat_info" (list account chat)
    (lambda (info)
@@ -1964,6 +1977,7 @@ The file is copied under its real name first, since core keeps it under another.
   (define-key map (kbd "n") #'deltachat-new-chat)
   (define-key map (kbd "e") #'deltachat-list-archive)
   (define-key map (kbd "m") #'deltachat-list-mute)
+  (define-key map (kbd "M") #'deltachat-list-mute-profile)
   (define-key map (kbd "p") #'deltachat-list-pin)
   (define-key map (kbd "I") #'deltachat-list-chat-invite-link)
   (define-key map (kbd "/") #'deltachat-list-search)
@@ -2311,6 +2325,20 @@ It cannot be undone. " name))
       (message "Deleted the profile %s" name)
       (deltachat-list-refresh))))
 
+(defun deltachat-list-mute-profile ()
+  "Mute the profile on this line, so that it shows no notifications, or unmute it."
+  (interactive)
+  (let* ((account (deltachat--list-profile-at-point))
+         (name (or (alist-get account (deltachat--accounts)) (format "profile %d" account)))
+         (mute (not (equal (deltachat-call-sync "get_config" account "is_muted") "1"))))
+    (deltachat-call-sync "set_config" account "is_muted" (if mute "1" "0"))
+    (if (not mute) (remhash account deltachat--muted-profiles)
+      (puthash account t deltachat--muted-profiles)
+      (maphash (lambda (key _id) (when (eql (car key) account) (deltachat--close-notification account (cdr key))))
+               (copy-hash-table deltachat--notifications)))
+    (message "%s the profile %s" (if mute "Muted" "Unmuted") name)
+    (deltachat-list-refresh)))
+
 (defun deltachat-list-open-or-toggle ()
   "Open the chat on this line; on a profile header, hide or show its chats."
   (interactive)
@@ -2340,6 +2368,7 @@ That is a profile header, or a chat with its profile's bar in front."
 With IMAGES, its avatar shows; COLLAPSED says its chats are hidden."
   (let* ((info (gethash (car account) deltachat--account-infos))
          (color (alist-get 'color info))
+         (muted (gethash (car account) deltachat--muted-profiles))
          (chats (seq-count (lambda (id) (equal (alist-get 'kind (deltachat--lookup items id)) "ChatListItem")) ids))
          (fresh (apply #'+ (mapcar (lambda (id) (or (alist-get 'freshMessageCounter (deltachat--lookup items id)) 0))
                                    ids)))
@@ -2347,7 +2376,9 @@ With IMAGES, its avatar shows; COLLAPSED says its chats are hidden."
                                                        (name . ,(cdr account)) (color . ,color))))))
     (concat (if collapsed "▸ " "▾ ")
             (when avatar (concat avatar " "))
-            (propertize (cdr account) 'face (if color `(:foreground ,color :weight bold) 'bold))
+            (propertize (cdr account) 'face (cond (muted 'shadow) (color `(:foreground ,color :weight bold))
+                                                  (t 'bold)))
+            (when muted (propertize " (muted)" 'face 'shadow))
             "  "
             (propertize (concat (deltachat--count-of chats "%d chat" "%d chats")
                                 (when (> fresh 0) (format ", %d new" fresh)))
@@ -2367,13 +2398,18 @@ With IMAGES, its avatar shows; COLLAPSED says its chats are hidden."
           (mapcar (lambda (account)
                     (lambda (k)
                       (deltachat--call-k
-                       "get_chatlist_entries" (list (car account) flags query :null)
-                       (lambda (ids)
-                         (if (null ids)
-                             (funcall k (list account nil nil))
-                           (deltachat--call-k "get_chatlist_items_by_entries"
-                                              (list (car account) (vconcat ids))
-                                              (lambda (items) (funcall k (list account ids items)))))))))
+                       "get_config" (list (car account) "is_muted")
+                       (lambda (muted)
+                         (if (equal muted "1") (puthash (car account) t deltachat--muted-profiles)
+                           (remhash (car account) deltachat--muted-profiles))
+                         (deltachat--call-k
+                          "get_chatlist_entries" (list (car account) flags query :null)
+                          (lambda (ids)
+                            (if (null ids)
+                                (funcall k (list account nil nil))
+                              (deltachat--call-k "get_chatlist_items_by_entries"
+                                                 (list (car account) (vconcat ids))
+                                                 (lambda (items) (funcall k (list account ids items)))))))))))
                   accounts)
           (lambda (lists) (deltachat--print-list accounts lists)))))))))
 

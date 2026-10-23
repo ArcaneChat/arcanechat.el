@@ -1867,7 +1867,7 @@ Timers are not started; BODY calls `deltachat--flush' itself."
                     (should (equal (buffer-name) "*dc relays: Home*"))
                     (should (string-match-p "^nine.testrun.org +home@nine.testrun.org$" (buffer-string)))
                     (should-not (string-match-p "sending" (buffer-string)))
-                    (should-not (assoc "get_config" calls))
+                    (should-not (member '("get_config" 2 "configured_addr") calls))
                     (should (string-match-p "^chat.example.org +home2@chat.example.org$" (buffer-string)))
                     (should-not (string-match-p "not-to-show" (buffer-string))))
                   (kill-buffer relays))
@@ -2059,6 +2059,56 @@ Timers are not started; BODY calls `deltachat--flush' itself."
               (should (string-match-p "message 21\n> typing\\'" (buffer-string)))
               (should (equal (buffer-substring (point) (point-max)) "ing")))
           (kill-buffer buf))))))
+
+(ert-deftest deltachat-test-mute-a-profile ()
+  (let ((muted (list (cons 2 "1"))) shown)
+    (deltachat-test--with-server
+        (lambda (method params)
+          (pcase method
+            ("get_all_account_ids" '(1 2))
+            ("get_account_info" (if (eql (car params) 1) '((kind . "Configured") (displayName . "Work"))
+                                  '((kind . "Configured") (displayName . "Home"))))
+            ("get_config" (and (equal (nth 1 params) "is_muted") (alist-get (car params) muted)))
+            ("set_config" (setf (alist-get (car params) muted) (nth 2 params)) nil)
+            ("get_chatlist_entries" (if (eql (car params) 1) '(10) '(20)))
+            ("get_chatlist_items_by_entries"
+             (cl-loop for id across (nth 1 params)
+                      collect (cons (intern (number-to-string id))
+                                    `((kind . "ChatListItem") (id . ,id) (name . ,(format "chat %d" id))))))
+            ("get_basic_chat_info" '((name . "Bob") (id . 20) (chatType . "Single")))
+            ("get_messages" `((,(intern (number-to-string (aref (nth 1 params) 0)))
+                               . ,(deltachat-test--msg 5 'text "hi"))))))
+      (cl-letf (((symbol-function 'notifications-notify) (lambda (&rest props) (push props shown) 1)))
+        (let ((buf (get-buffer-create "*deltachat*")) (deltachat--dbus t))
+          (unwind-protect
+              (with-current-buffer buf
+                (deltachat-list-mode)
+                (set-window-buffer (selected-window) buf)
+                (deltachat-list-refresh)
+                (should (eq (lookup-key deltachat-list-mode-map "M") #'deltachat-list-mute-profile))
+                ;; a muted profile says so, its name in gray
+                (should (string-match-p "\\`▾ Work +1 chat\n.*\n▾ Home (muted) +1 chat\n" (buffer-string)))
+                (goto-char (point-min))
+                (search-forward "Home")
+                (should (eq (get-text-property (1- (point)) 'face) 'shadow))
+                ;; and gets no notifications
+                (deltachat--handle-event 2 '((kind . "IncomingMsg") (chatId . 20) (msgId . 5)))
+                (deltachat--flush)
+                (should-not shown)
+                ;; M on a chat of it unmutes it
+                (search-forward "chat 20")
+                (deltachat-list-mute-profile)
+                (should (equal (cdr (assoc "set_config" calls)) '(2 "is_muted" "0")))
+                (should (string-match-p "\n▾ Home +1 chat\n" (buffer-string)))
+                (deltachat--handle-event 2 '((kind . "IncomingMsg") (chatId . 20) (msgId . 5)))
+                (deltachat--flush)
+                (should shown)
+                ;; M on a header mutes that profile
+                (goto-char (point-min))
+                (deltachat-list-mute-profile)
+                (should (equal (cdr (assoc "set_config" calls)) '(1 "is_muted" "1")))
+                (should (string-match-p "\\`▾ Work (muted) +1 chat\n" (buffer-string))))
+            (kill-buffer buf)))))))
 
 (provide 'deltachat-test)
 ;;; deltachat-test.el ends here

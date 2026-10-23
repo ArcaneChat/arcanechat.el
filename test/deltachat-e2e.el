@@ -610,6 +610,28 @@
           (should (string-match-p "^ *displayname +Erin B\\. *$" (buffer-string)))
           (kill-buffer))))))
 
+(ert-deftest deltachat-e2e-mute-a-profile ()
+  (deltachat-e2e--with-dir
+    (deltachat-start)
+    (let ((fay (deltachat-create-profile deltachat-e2e-relay "Fay"))
+          (list (progn (deltachat-create-profile deltachat-e2e-relay "Gus") (deltachat))))
+      (with-current-buffer list
+        (deltachat-list-refresh)
+        (deltachat-e2e--wait "the list" (lambda () (string-match-p "^▾ .*Gus  " (buffer-string))))
+        ;; M on Fay's header mutes her in core, and the header says so
+        (goto-char (point-min))
+        (re-search-forward "^▾ .*Fay  ")
+        (deltachat-list-mute-profile)
+        (should (equal (deltachat-call-sync "get_config" fay "is_muted") "1"))
+        (deltachat-e2e--wait "the muted header" (lambda () (string-match-p "^▾ .*Fay (muted)  " (buffer-string))))
+        (should-not (string-match-p "Gus (muted)" (buffer-string)))
+        ;; and again unmutes her
+        (goto-char (point-min))
+        (re-search-forward "^▾ .*Fay (muted)")
+        (deltachat-list-mute-profile)
+        (should (equal (deltachat-call-sync "get_config" fay "is_muted") "0"))
+        (deltachat-e2e--wait "the header" (lambda () (string-match-p "^▾ .*Fay  " (buffer-string))))))))
+
 (ert-deftest deltachat-e2e-two-profiles-chat ()
   (deltachat-e2e--with-dir
     (deltachat-start)

@@ -82,6 +82,7 @@ In the chat list:
 | R         | the relays of the profile on the line; there `a` adds one, `d` removes one |
 | +         | add a profile: an invite link or relay code (optional), a name, an image (optional) |
 | C         | the configuration of the profile on the line; there RET changes a value, `v` shows a hidden one |
+| M         | mute the profile on the line, so that it shows no notifications, or unmute it |
 | D         | delete the profile on the line with all its chats, after asking |
 | g         | refresh, telling core first to reconnect if needed |
 | u         | only chats with unread messages, again for all |
@@ -96,6 +97,7 @@ In the chat list:
 With several profiles, the chat list has a header for each, with its image, name
 and counts, over its chats, and each chat row starts with a bar in the profile's
 color; RET on a header, or TAB anywhere in its section, hides or shows its chats.
+A muted profile shows its name in gray with "(muted)" after it.
 The chat list shows the names in the chat's color, and in a graphical Emacs
 the chat's image, or its letter on its color, one line high in front of it;
 `deltachat-list-avatars` set to nil leaves the images out.
@@ -192,7 +194,7 @@ Chats with new messages not on screen show in the mode line as `dc[Alice:2]`.
 A message arriving in a chat that is not on screen, or while Emacs has no focus,
 shows a desktop notification, "Alice" or "Alice in Trip", with the chat's image.
 Further messages update it, "… (3 new)", a click on it opens the chat,
-and it goes away once the chat was seen. Muted chats stay silent.
+and it goes away once the chat was seen. Muted chats and muted profiles stay silent.
 It needs a notification service on D-Bus, as desktops have; without one,
 the message shows in the echo area. `deltachat-notify` set to nil turns it off,
 `deltachat-notify-sound` asks for a sound, like "message-new-instant",
