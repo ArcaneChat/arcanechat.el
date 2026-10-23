@@ -1928,6 +1928,7 @@ The file is copied under its real name first, since core keeps it under another.
   (define-key map (kbd "n") #'deltachat-new-chat)
   (define-key map (kbd "e") #'deltachat-list-archive)
   (define-key map (kbd "m") #'deltachat-list-mute)
+  (define-key map (kbd "p") #'deltachat-list-pin)
   (define-key map (kbd "I") #'deltachat-list-chat-invite-link)
   (define-key map (kbd "/") #'deltachat-list-search)
   (define-key map (kbd "C-c C-SPC") #'deltachat-next-unread))
@@ -2042,6 +2043,16 @@ A muted chat is unmuted."
       (deltachat-call-sync "set_chat_mute_duration" account chat duration)
       (message "%s %s" (if (equal (alist-get 'kind duration) "NotMuted") "Unmuted" "Muted") name)
       (deltachat-list-refresh))))
+
+(defun deltachat-list-pin ()
+  "Pin the chat on this line to the top of the list, or unpin it if it is pinned."
+  (interactive)
+  (pcase-let* ((`(,account . ,chat) (or (tabulated-list-get-id) (user-error "No chat here")))
+               (info (deltachat-call-sync "get_basic_chat_info" account chat))
+               (pinned (alist-get 'pinned info)))
+    (deltachat-call-sync "set_chat_visibility" account chat (if pinned "Normal" "Pinned"))
+    (message "%s %s" (if pinned "Unpinned" "Pinned") (alist-get 'name info))
+    (deltachat-list-refresh)))
 
 (defun deltachat-list-archive ()
   "Archive the chat on this line, or unarchive it if it is archived."

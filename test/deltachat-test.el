@@ -1678,6 +1678,44 @@ Timers are not started; BODY calls `deltachat--flush' itself."
         (deltachat-new-chat)
         (should-not (seq-intersection (mapcar #'car calls) '("create_group_chat" "create_broadcast")))))))
 
+(ert-deftest deltachat-test-pin-chats-in-the-list ()
+  (let ((pinned nil))
+    (deltachat-test--with-server
+        (lambda (method params)
+          (pcase method
+            ("get_all_account_ids" '(1))
+            ("get_account_info" '((kind . "Configured") (displayName . "me")))
+            ;; core lists pinned chats first
+            ("get_chatlist_entries" (if pinned (cons pinned (remq pinned '(10 11))) '(10 11)))
+            ("get_chatlist_items_by_entries"
+             (cl-loop for id across (nth 1 params)
+                      collect (cons (intern (number-to-string id))
+                                    `((kind . "ChatListItem") (id . ,id) (name . ,(format "chat %d" id))
+                                      (isPinned . ,(eql id pinned)) (freshMessageCounter . 0)))))
+            ("get_basic_chat_info" `((id . ,(nth 1 params)) (name . ,(format "chat %d" (nth 1 params)))
+                                     (pinned . ,(eql (nth 1 params) pinned))))
+            ("set_chat_visibility" (setq pinned (and (equal (nth 2 params) "Pinned") (nth 1 params))) nil)))
+      (let ((buf (get-buffer-create "*deltachat*")))
+        (unwind-protect
+            (with-current-buffer buf
+              (deltachat-list-mode)
+              (set-window-buffer (selected-window) buf)
+              (deltachat-list-refresh)
+              (should (eq (lookup-key deltachat-list-mode-map "p") #'deltachat-list-pin))
+              ;; p on chat 11 pins it; it moves up and the cursor goes with it
+              (goto-char (point-min))
+              (search-forward "chat 11")
+              (deltachat-list-pin)
+              (should (equal (nthcdr 1 (assoc "set_chat_visibility" calls)) '(1 11 "Pinned")))
+              (should (equal (mapcar #'car tabulated-list-entries) '((1 . 11) (1 . 10))))
+              (should (string-match-p "chat 11 (pinned)" (buffer-string)))
+              (should (equal (tabulated-list-get-id) '(1 . 11)))
+              ;; p again unpins
+              (deltachat-list-pin)
+              (should (equal (nthcdr 1 (assoc "set_chat_visibility" calls)) '(1 11 "Normal")))
+              (should-not (string-match-p "(pinned)" (buffer-string))))
+          (kill-buffer buf))))))
+
 (ert-deftest deltachat-test-events-never-wait-for-the-server ()
   (defvar deltachat-test--msgs)
   (let ((deltachat-test--msgs (list (deltachat-test--msg 1))))
