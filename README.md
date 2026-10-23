@@ -83,6 +83,7 @@ In the chat list:
 | e         | archive the chat on the line, or unarchive it    |
 | m         | mute the chat on the line for 1 hour to forever, or unmute it |
 | A         | only the archived chats, again for the others    |
+| n         | a new group or channel; a group then offers contacts to add |
 | c         | the contacts, RET on one opens the chat with it; / searches |
 
 In the contact list, `b` blocks the contact on the line after asking, or unblocks it,

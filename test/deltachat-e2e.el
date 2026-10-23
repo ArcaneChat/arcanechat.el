@@ -399,6 +399,32 @@
                            (lambda () (with-current-buffer bob-buf
                                         (equal (deltachat--pinned-banner 80) "1/1 | Alice: note 1")))))))
 
+(ert-deftest deltachat-e2e-make-a-group-and-a-channel-from-the-list ()
+  (deltachat-e2e--with-dir
+    (deltachat-start)
+    (pcase-let* ((`(,alice ,bob ,_ ,_) (deltachat-e2e--pair))
+                 (answer ?g) (name "Study group"))
+      (cl-letf (((symbol-function 'read-multiple-choice) (lambda (_p choices &rest _) (assq answer choices)))
+                ((symbol-function 'read-string) (lambda (&rest _) name))
+                ;; two profiles here, the new chats go to Alice's
+                ((symbol-function 'deltachat--read-account) (lambda (&rest _) alice)))
+        (with-current-buffer (deltachat-list) (deltachat-new-chat))
+        ;; the picker came up: add Bob, then write
+        (with-current-buffer (window-buffer)
+          (should (derived-mode-p 'deltachat-picker-mode))
+          (goto-char (point-min))
+          (re-search-forward "^ *Bob ")
+          (deltachat-picker-add))
+        (let ((group (deltachat-e2e--chat-named alice "Study group")))
+          (should (equal (length (deltachat-call-sync "get_chat_contacts" alice group)) 2))
+          (deltachat-call-sync "misc_send_text_message" alice group "first session tuesday"))
+        (deltachat-e2e--wait "the group at Bob" (lambda () (deltachat-e2e--chat-named bob "Study group")))
+        (setq answer ?c name "Alice's news")
+        (with-current-buffer (deltachat-list) (deltachat-new-chat))
+        (should (equal (alist-get 'chatType (deltachat-call-sync "get_basic_chat_info" alice
+                                                                 (deltachat-e2e--chat-named alice "Alice's news")))
+                       "OutBroadcast"))))))
+
 (ert-deftest deltachat-e2e-two-profiles-chat ()
   (deltachat-e2e--with-dir
     (deltachat-start)

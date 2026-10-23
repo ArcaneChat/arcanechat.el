@@ -1465,6 +1465,40 @@ Timers are not started; BODY calls `deltachat--flush' itself."
       (should (assoc "maybe_network" calls))
       (should (= deltachat--last-tick 1630.0)))))
 
+(ert-deftest deltachat-test-new-group-or-channel ()
+  (let (answer name opened picked)
+    (deltachat-test--with-server
+        (lambda (method _params)
+          (pcase method
+            ("get_all_account_ids" '(1))
+            ("get_account_info" '((kind . "Configured") (displayName . "me")))
+            ("create_group_chat" 20)
+            ("create_broadcast" 21)))
+      (cl-letf (((symbol-function 'read-multiple-choice) (lambda (_p choices &rest _) (assq answer choices)))
+                ((symbol-function 'read-string) (lambda (&rest _) name))
+                ((symbol-function 'deltachat-open-chat) (lambda (a c) (setq opened (list a c)) (current-buffer)))
+                ((symbol-function 'deltachat-members) (lambda () (current-buffer)))
+                ((symbol-function 'deltachat-members-add) (lambda () (setq picked t))))
+        (should (eq (lookup-key deltachat-list-mode-map "n") #'deltachat-new-chat))
+        ;; a group, then the picker to add members
+        (setq answer ?g name "  Book club ")
+        (deltachat-new-chat)
+        (should (equal (cdr (assoc "create_group_chat" calls)) '(1 "Book club" :false)))
+        (should (equal opened '(1 20)))
+        (should picked)
+        ;; a channel
+        (setq answer ?c name "News" opened nil picked nil)
+        (deltachat-new-chat)
+        (should (equal (cdr (assoc "create_broadcast" calls)) '(1 "News")))
+        (should (equal opened '(1 21)))
+        (should-not picked)
+        ;; no name, no chat; cancel, nothing
+        (setq name "  " calls nil)
+        (should-error (deltachat-new-chat) :type 'user-error)
+        (setq answer ?x)
+        (deltachat-new-chat)
+        (should-not (seq-intersection (mapcar #'car calls) '("create_group_chat" "create_broadcast")))))))
+
 (ert-deftest deltachat-test-events-never-wait-for-the-server ()
   (defvar deltachat-test--msgs)
   (let ((deltachat-test--msgs (list (deltachat-test--msg 1))))

@@ -1764,6 +1764,7 @@ The file is copied under its real name first, since core keeps it under another.
   (define-key map (kbd "l") #'deltachat-list-leave)
   (define-key map (kbd "A") #'deltachat-list-toggle-archived)
   (define-key map (kbd "c") #'deltachat-contacts)
+  (define-key map (kbd "n") #'deltachat-new-chat)
   (define-key map (kbd "e") #'deltachat-list-archive)
   (define-key map (kbd "m") #'deltachat-list-mute)
   (define-key map (kbd "I") #'deltachat-list-chat-invite-link)
@@ -1817,6 +1818,27 @@ The file is copied under its real name first, since core keeps it under another.
   "Show only the archived chats, or the other chats again."
   (interactive)
   (deltachat--set-list-query nil (not deltachat--list-archived)))
+
+(defun deltachat-new-chat ()
+  "Create a group or a channel, asking which with one key, and open it.
+A new group then offers the contacts to add."
+  (interactive)
+  (let ((kind (car (read-multiple-choice "New" '((?g "group") (?c "channel") (?x "cancel"))))))
+    (when (memq kind '(?g ?c))
+      (let* ((account (deltachat--read-account))
+             (name (string-trim (read-string (if (eq kind ?g) "Group name: " "Channel name: ")))))
+        (when (string-empty-p name) (user-error "A chat needs a name"))
+        (let ((chat (if (eq kind ?g)
+                        (deltachat-call-sync "create_group_chat" account name :false)
+                      (deltachat-call-sync "create_broadcast" account name))))
+          (deltachat--chatlist-changed)
+          (with-current-buffer (deltachat-open-chat account chat)
+            (if (eq kind ?c)
+                (message "Channel %s made; I in the chat list copies its invite link" name)
+              ;; members right away, as other clients ask for them
+              (condition-case nil
+                  (with-current-buffer (deltachat-members) (deltachat-members-add))
+                (user-error (message "Group %s made; C-c C-n, then a, adds members" name))))))))))
 
 (defun deltachat-list-chat-invite-link ()
   "Copy the invite link of the group or channel on this line."
