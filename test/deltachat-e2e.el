@@ -761,6 +761,26 @@
         (should (deltachat-e2e--has buf "keep this"))
         (should-not (deltachat-e2e--has buf "drop"))))))
 
+(ert-deftest deltachat-e2e-search-messages-in-a-chat ()
+  (deltachat-e2e--with-dir
+    (deltachat-start)
+    (let* ((fay (deltachat-create-profile deltachat-e2e-relay "Fay"))
+           (self (deltachat-call-sync "create_chat_by_contact_id" fay 1))
+           (ids (mapcar (lambda (text) (deltachat-call-sync "misc_send_text_message" fay self text))
+                        '("buy milk" "call the bank" "more milk please")))
+           (buf (deltachat-open-chat fay self)))
+      (deltachat-e2e--wait "the messages" (lambda () (deltachat-e2e--has buf "more milk")))
+      (let ((found (with-current-buffer buf (deltachat-search-messages "milk"))))
+        (with-current-buffer found
+          (should (string-match-p "buy milk.*\n.*more milk please" (buffer-string)))
+          (should-not (string-match-p "bank" (buffer-string)))
+          (goto-char (point-min))
+          (search-forward "more milk")
+          (deltachat-pinned-goto))
+        (should (eq (window-buffer) buf))
+        (with-current-buffer buf
+          (should (eql (get-text-property (point) 'deltachat-msg) (nth 2 ids))))))))
+
 (ert-deftest deltachat-e2e-two-profiles-chat ()
   (deltachat-e2e--with-dir
     (deltachat-start)

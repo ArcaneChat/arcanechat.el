@@ -157,6 +157,7 @@ In a chat:
 | C-c C-t    | pin the message at point, or unpin it                 |
 | C-c C-f    | forward the message at point, or those in the region, to a chat of any profile |
 | C-c C-m    | mark the message at point, or unmark it; with C-u unmark all |
+| C-c C-/    | the messages of this chat matching a search, oldest first; RET goes to one, / searches again |
 | C-c C-j    | go to the pinned message in the banner, which then shows the next older one |
 | C-c C-b    | the pinned messages as in the chat, oldest first; RET goes to one |
 | C-c C-n    | the members of this group or channel; RET opens a chat with one, d removes one, a adds |

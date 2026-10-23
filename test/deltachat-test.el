@@ -2688,5 +2688,43 @@ Timers are not started; BODY calls `deltachat--flush' itself."
                     (kill-buffer)))
               (let ((deltachat--process nil)) (kill-buffer chat)))))))))
 
+(ert-deftest deltachat-test-search-messages-in-a-chat ()
+  (defvar deltachat-test--msgs)
+  (let ((deltachat-test--msgs (list (deltachat-test--msg 1 'text "the plan for Friday")
+                                    (deltachat-test--msg 2 'text "something else")
+                                    (deltachat-test--msg 3 'text "new PLAN: Saturday"))))
+    (deltachat-test--with-server
+        (let ((answers (deltachat-test--answers 'deltachat-test--msgs)))
+          (lambda (method params)
+            (pcase method
+              ("search_messages" (and (equal (nth 1 params) "plan") (eql (nth 2 params) 10) '(3 1)))
+              (_ (funcall answers method params)))))
+      (let ((chat (deltachat--chat-buffer 1 10 t)))
+        (unwind-protect
+            (progn
+              (should (eq (lookup-key deltachat-chat-mode-map (kbd "C-c C-/")) #'deltachat-search-messages))
+              (should (eq (lookup-key deltachat-chat-mode-map (kbd "C-c C-_")) #'deltachat-search-messages))
+              (let ((found (with-current-buffer chat (deltachat-search-messages "plan"))))
+                (with-current-buffer found
+                  (should (derived-mode-p 'deltachat-search-mode))
+                  (should (equal (buffer-name) "*dc search: Alice*"))
+                  (should (string-match-p "plan: 2" mode-name))
+                  ;; the matching messages as the chat shows them, oldest first
+                  (should (string-match-p "the plan for Friday.*\n.*new PLAN: Saturday" (buffer-string)))
+                  (should-not (string-match-p "something else" (buffer-string)))
+                  ;; the matches stand out
+                  (goto-char (point-min))
+                  (let ((case-fold-search nil)) (search-forward "PLAN"))
+                  (should (seq-find (lambda (o) (eq (overlay-get o 'face) 'match)) (overlays-at (1- (point)))))
+                  ;; RET goes to the message in its chat
+                  (deltachat-pinned-goto)
+                  (should (eq (current-buffer) chat))
+                  (should (eql (get-text-property (point) 'deltachat-msg) 3)))
+                (kill-buffer found))
+              ;; nothing found says so
+              (with-current-buffer chat
+                (should-error (deltachat-search-messages "nothing") :type 'user-error)))
+          (kill-buffer chat))))))
+
 (provide 'deltachat-test)
 ;;; deltachat-test.el ends here

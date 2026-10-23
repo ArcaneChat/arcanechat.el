@@ -696,6 +696,9 @@ It shows above the prompt.")
   (define-key map (kbd "C-c C-t") #'deltachat-pin)
   (define-key map (kbd "C-c C-f") #'deltachat-forward)
   (define-key map (kbd "C-c C-m") #'deltachat-mark-message)
+  (define-key map (kbd "C-c C-/") #'deltachat-search-messages)
+  ;; a terminal sends C-_ for C-/
+  (define-key map (kbd "C-c C-_") #'deltachat-search-messages)
   (define-key map (kbd "C-c C-SPC") #'deltachat-next-unread))
 
 (define-derived-mode deltachat-chat-mode text-mode "DC"
@@ -931,6 +934,54 @@ RET on one goes to it in the chat."
     (unless (buffer-live-p chat) (user-error "The chat is closed"))
     (pop-to-buffer chat)
     (deltachat--goto-message id)))
+
+(defvar deltachat-search-mode-map (make-sparse-keymap) "Keymap of `deltachat-search-mode'.")
+
+(let ((map deltachat-search-mode-map))
+  (define-key map (kbd "/") #'deltachat-search-again))
+
+(define-derived-mode deltachat-search-mode deltachat-pinned-mode "Delta Chat found"
+  "The messages of a chat matching a search, drawn as in the chat.
+RET goes to one there, / searches again.
+\\{deltachat-search-mode-map}")
+
+(defun deltachat-search-messages (query)
+  "Show the messages of this chat matching QUERY, oldest first.
+RET on one goes to it in the chat, / searches again."
+  (interactive (list (read-string "Search messages: ")))
+  (let* ((query (string-trim query))
+         (chat (current-buffer))
+         (account deltachat--account)
+         (ids (if (string-empty-p query) (user-error "Nothing to search for")
+                (deltachat-call-sync "search_messages" account query deltachat--chat)))
+         (msgs (and ids (deltachat-call-sync "get_messages" account (vconcat ids))))
+         (found (sort (delq nil (mapcar (lambda (id) (deltachat--lookup msgs id)) ids))
+                      (lambda (a b)
+                        (let ((ta (or (alist-get 'timestamp a) 0)) (tb (or (alist-get 'timestamp b) 0)))
+                          (or (< ta tb) (and (= ta tb) (< (alist-get 'id a) (alist-get 'id b))))))))
+         (buf (get-buffer-create (format "*dc search: %s*" (alist-get 'name deltachat--info)))))
+    (unless found (user-error "No message here matches %s" query))
+    (with-current-buffer buf
+      (deltachat-search-mode)
+      (setq deltachat--account account deltachat--pinned-chat chat
+            mode-name (format "Delta Chat found[%s: %d]" query (length found)))
+      (let ((inhibit-read-only t) (case-fold-search t))
+        (erase-buffer)
+        (dolist (msg found) (insert (deltachat--format-message msg)))
+        (goto-char (point-min))
+        (while (search-forward query nil t)
+          (overlay-put (make-overlay (match-beginning 0) (match-end 0)) 'face 'match)))
+      (goto-char (point-min)))
+    (pop-to-buffer buf)
+    buf))
+
+(defun deltachat-search-again (query)
+  "Search the chat of these messages for QUERY instead."
+  (interactive (list (read-string "Search messages: ")))
+  (let ((chat deltachat--pinned-chat) (old (current-buffer)))
+    (unless (buffer-live-p chat) (user-error "The chat is closed"))
+    (with-current-buffer chat (deltachat-search-messages query))
+    (unless (eq old (window-buffer)) (kill-buffer old))))
 
 (defun deltachat-pin ()
   "Pin the message at point, or unpin it if it is pinned."
