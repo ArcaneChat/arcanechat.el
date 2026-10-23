@@ -576,7 +576,8 @@ Timers are not started; BODY calls `deltachat--flush' itself."
     (should (equal (funcall sub '((chatType . "Single") (isDeviceChat . t))) "Locally generated messages"))
     (should-not (funcall sub '((chatType . "Single") (contactIds . (11))) (funcall contact)))
     (should (equal (funcall sub single (funcall contact 'isBlocked t)) "You blocked the contact"))
-    (should (equal (funcall sub single (funcall contact 'isKeyContact nil)) "a@example.org"))
+    ;; never the address, which is on its way out of Delta Chat
+    (should-not (string-match-p "@" (or (funcall sub single (funcall contact 'isKeyContact nil)) "")))
     (should (equal (funcall sub single (funcall contact 'isBot t)) "bot"))
     (should (equal (funcall sub single (funcall contact 'freshness "RecentlySeen")) "Seen recently"))
     (should (equal (funcall sub single (funcall contact)) "Never seen"))
@@ -2884,6 +2885,60 @@ Timers are not started; BODY calls `deltachat--flush' itself."
                 (should (assoc "image/.*" (buffer-local-value 'yank-media--registered-handlers buf)))
                 (delete-file (car deltachat--attachment))))
           (kill-buffer buf))))))
+
+(ert-deftest deltachat-test-attach-a-contact ()
+  (defvar deltachat-test--msgs)
+  (let ((deltachat-test--msgs nil)
+        (vcard "BEGIN:VCARD\r\nVERSION:4.0\r\nEMAIL:bob@x\r\nFN:Bob\r\nEND:VCARD\r\n")
+        draft)
+    (deltachat-test--with-server
+        (let ((answers (deltachat-test--answers 'deltachat-test--msgs)))
+          (lambda (method params)
+            (pcase method
+              ("get_contacts" (should (equal params '(1 2 :null)))
+               '(((id . 12) (displayName . "Bob") (color . "#0033aa") (address . "bob@x"))
+                 ((id . 1) (displayName . "Me") (color . "#123456") (address . "me@x"))))
+              ("make_vcard" (should (equal params '(1 [12]))) vcard)
+              ("parse_vcard" '(((displayName . "Bob") (addr . "bob@x") (color . "#0033aa"))))
+              ("misc_set_draft" (setq draft params) nil)
+              ("get_draft" (and draft `((text . nil) (file . ,(nth 3 draft)) (fileName . ,(nth 4 draft))
+                                        (viewType . ,(nth 6 draft))
+                                        (vcardContact . ((displayName . "Bob") (addr . "bob@x"))))))
+              (_ (funcall answers method params)))))
+      (let ((buf (deltachat--chat-buffer 1 10 t)))
+        (unwind-protect
+            (progn
+              (should (eq (lookup-key deltachat-chat-mode-map (kbd "C-c M-a")) #'deltachat-attach-contact))
+              (let ((picker (with-current-buffer buf (deltachat-attach-contact))))
+                (with-current-buffer picker
+                  (should (string-match-p "Bob" (buffer-string)))
+                  (goto-char (point-min))
+                  (search-forward "Bob")
+                  (deltachat-contact-pick))
+                (should-not (buffer-live-p picker)))
+              (with-current-buffer buf
+                ;; the vCard waits above the prompt as a contact, not as a file
+                (should (equal (cdr deltachat--attachment) "Bob.vcf"))
+                (let ((file (car deltachat--attachment)))
+                  (should (equal (with-temp-buffer (let ((coding-system-for-read 'utf-8-unix)) (insert-file-contents file))
+                                                   (buffer-string))
+                                 vcard)))
+                (let ((prompt (buffer-substring-no-properties (point-min) deltachat--input-marker)))
+                  (should (string-match-p "contact to send: Bob \\[Discard\\]" prompt))
+                  (should-not (string-match-p "bob@x" prompt))
+                  (should-not (string-match-p "\\[file" prompt)))
+                ;; closing keeps it as a vCard draft, and opening brings the contact back
+                (deltachat--save-draft)
+                (should (equal (nth 6 draft) "Vcard"))
+                (setq deltachat--attachment nil deltachat--attachment-vcard nil)
+                (deltachat--load-draft)
+                (should (equal (alist-get 'displayName deltachat--attachment-vcard) "Bob"))
+                ;; sent as a vCard
+                (setq calls nil)
+                (deltachat-send-input)
+                (should (equal (alist-get 'viewtype (nth 3 (assoc "send_msg" calls))) "Vcard"))
+                (should-not deltachat--attachment-vcard)))
+          (let ((deltachat--process nil)) (kill-buffer buf)))))))
 
 (provide 'deltachat-test)
 ;;; deltachat-test.el ends here

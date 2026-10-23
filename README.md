@@ -143,6 +143,7 @@ In a chat:
 | C-c M-r    | reply privately: open the chat with the sender, quoting the message |
 | C-c C-u    | cancel the reply                                      |
 | C-c C-a    | attach a file; RET sends it with the input text       |
+| C-c M-a    | attach a contact: pick one, its vCard waits above the prompt as the contact |
 | C-c M-y    | attach the image on the clipboard, a screenshot or an image copied from a web page |
 | C-c C-e    | react to the message at point; empty takes it back    |
 | C-c C-w    | edit my message at point                              |
@@ -168,7 +169,7 @@ In a chat:
 
 The line over a chat shows its name, and under it what ArcaneChat says there:
 "N members" for a group, "Channel" or "N subscribers" for a channel,
-and for a one-to-one chat when the contact was seen, or "bot", or the address;
+and for a one-to-one chat when the contact was seen, or "bot", never the address;
 for groups and channels the description follows, as in "3 members | the description",
 cut with `…` to fit the window.
 In a graphical Emacs with SVG support it is drawn two lines high,

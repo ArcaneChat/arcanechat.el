@@ -659,6 +659,8 @@ On the other device choose \"Add Second Device\" and copy the QR code text."
 (defvar-local deltachat--attachment nil
   "The file to send with the next message, as (FILE . NAME).
 It shows above the prompt.")
+(defvar-local deltachat--attachment-vcard nil
+  "When the file to send is a contact's vCard, that contact as core parsed it.")
 (defvar-local deltachat--quote nil "The message id the next message replies to.")
 (defvar-local deltachat--quote-info nil
   "What the reply above the prompt shows, as (AUTHOR COLOR TEXT).")
@@ -697,6 +699,7 @@ It shows above the prompt.")
   (define-key map (kbd "C-c C-f") #'deltachat-forward)
   (define-key map (kbd "C-c M-f") #'deltachat-share)
   (define-key map (kbd "C-c M-y") #'deltachat-paste-image)
+  (define-key map (kbd "C-c M-a") #'deltachat-attach-contact)
   (define-key map [remap yank] #'deltachat-yank)
   (define-key map (kbd "C-c C-m") #'deltachat-mark-message)
   (define-key map (kbd "C-c C-/") #'deltachat-search-messages)
@@ -1108,7 +1111,6 @@ CONTACT is the other side of a one-to-one chat, NOW the time to count from."
                ((and (not (alist-get 'canSend full)) (not (alist-get 'isContactRequest full))) nil)
                ((or (null contact) (eql (alist-get 'id contact) 1)) nil)
                ((alist-get 'isBlocked contact) "You blocked the contact")
-               ((not (alist-get 'isKeyContact contact)) (alist-get 'address contact))
                ((alist-get 'isBot contact) "bot")
                ((equal (alist-get 'freshness contact) "RecentlySeen") "Seen recently")
                (t (deltachat--last-seen (or (alist-get 'lastSeen contact) 0) now)))))))
@@ -1211,7 +1213,6 @@ ARGS are the keys of `deltachat--draw-avatar'."
   "Return the contact that MSG shares as a vCard: avatar, name, [Start Chat]."
   (let* ((contact (alist-get 'vcardContact msg))
          (name (alist-get 'displayName contact))
-         (addr (alist-get 'addr contact))
          (file (alist-get 'file msg))
          (picture (alist-get 'profileImage contact))
          (avatar (ignore-errors
@@ -1219,7 +1220,7 @@ ARGS are the keys of `deltachat--draw-avatar'."
                     :data (and picture (base64-decode-string picture))
                     :color (alist-get 'color contact) :letter (deltachat--first-letter name)))))
     (concat (when avatar (concat avatar " "))
-            (propertize (or name addr "?") 'face 'bold)
+            (propertize (or name "?") 'face 'bold)
             " "
             (make-text-button "[Start Chat]" nil
                               'action (lambda (_) (deltachat-start-chat-from-vcard file))))))
@@ -1371,7 +1372,9 @@ goes to the end of the input."
       (when deltachat--quote
         (insert (apply #'deltachat--reply-line deltachat--quote-info)))
       (when deltachat--attachment
-        (insert (deltachat--attachment-line (car deltachat--attachment) (cdr deltachat--attachment))))
+        (insert (if deltachat--attachment-vcard
+                    (deltachat--vcard-attachment-line deltachat--attachment-vcard)
+                  (deltachat--attachment-line (car deltachat--attachment) (cdr deltachat--attachment)))))
       (insert (propertize deltachat-prompt 'face 'deltachat-prompt 'font-lock-face 'deltachat-prompt
                           'field 'prompt))
       (add-text-properties start (point) '(read-only t front-sticky (read-only) rear-nonsticky t))
@@ -1490,8 +1493,26 @@ where the message is; without INFO, the message is fetched for them."
      (make-text-button "[Discard]" nil 'action (lambda (_) (deltachat-discard-attachment)))
      "\n")))
 
-(defun deltachat--set-attachment (attachment)
-  (setq deltachat--attachment attachment)
+(defun deltachat--vcard-attachment-line (contact)
+  "Return the line showing the vCard of CONTACT as waiting to be sent."
+  (let* ((name (alist-get 'displayName contact))
+         (picture (alist-get 'profileImage contact))
+         (avatar (ignore-errors
+                   (deltachat--avatar-image :data (and picture (base64-decode-string picture))
+                                            :color (alist-get 'color contact)
+                                            :letter (deltachat--first-letter name)))))
+    (concat (propertize "contact to send: " 'face 'deltachat-time)
+            (when avatar (concat avatar " "))
+            (propertize (or name "?") 'face 'bold)
+            " "
+            (make-text-button "[Discard]" nil 'action (lambda (_) (deltachat-discard-attachment)))
+            "\n")))
+
+(defun deltachat--set-attachment (attachment &optional vcard)
+  "Make ATTACHMENT, (FILE . NAME), the file to send; VCARD is its contact
+when it is a vCard to show as one."
+  (setq deltachat--attachment attachment
+        deltachat--attachment-vcard (and attachment vcard))
   (deltachat--draw-prompt))
 
 (defun deltachat-paste-image ()
@@ -1986,6 +2007,7 @@ The quote and the waiting file go with it, and the draft is gone."
          (data (if deltachat--attachment
                    (append `((file . ,(car deltachat--attachment))
                              (filename . ,(cdr deltachat--attachment)))
+                           (when deltachat--attachment-vcard '((viewtype . "Vcard")))
                            data)
                  data))
          (id (deltachat-call-sync "send_msg" deltachat--account deltachat--chat data)))
@@ -2167,7 +2189,8 @@ Without any of them, the chat has no draft."
                                  (if (string-empty-p text) :null text)
                                  (or (car deltachat--attachment) :null)
                                  (or (cdr deltachat--attachment) :null)
-                                 (or deltachat--quote :null) :null)))))))
+                                 (or deltachat--quote :null)
+                                 (if deltachat--attachment-vcard "Vcard" :null))))))))
 
 (defun deltachat--load-draft ()
   "Put the chat's draft from core into the input.
@@ -2182,7 +2205,9 @@ Its quote and file become the reply and the waiting file."
                                     (alist-get 'chatId quoted)))))
     (let ((file (alist-get 'file draft)))
       (deltachat--set-attachment (and file (cons file (or (alist-get 'fileName draft)
-                                                          (file-name-nondirectory file))))))
+                                                          (file-name-nondirectory file))))
+                                 (and (equal (alist-get 'viewType draft) "Vcard")
+                                      (alist-get 'vcardContact draft))))
     (let ((inhibit-read-only t))
       (delete-region deltachat--input-marker (point-max))
       (save-excursion (goto-char (point-max)) (insert (or (alist-get 'text draft) ""))))
@@ -3168,7 +3193,8 @@ Text typed there already stays, the shared text after it."
         (insert text))
       (when (alist-get 'file msg)
         (deltachat--set-attachment (cons (alist-get 'file msg)
-                                         (or (alist-get 'fileName msg) (file-name-nondirectory (alist-get 'file msg))))))
+                                         (or (alist-get 'fileName msg) (file-name-nondirectory (alist-get 'file msg))))
+                                   (and (equal (alist-get 'viewType msg) "Vcard") (alist-get 'vcardContact msg))))
       (goto-char (point-max)))))
 
 (defun deltachat-forward-here ()
@@ -3208,6 +3234,62 @@ Sharing puts the message into the draft there instead."
   "Forward nothing."
   (interactive)
   (quit-window t))
+
+;;;; Sharing a contact
+
+(defvar deltachat-contact-pick-mode-map (make-sparse-keymap) "Keymap of `deltachat-contact-pick-mode'.")
+
+(let ((map deltachat-contact-pick-mode-map))
+  (set-keymap-parent map tabulated-list-mode-map)
+  (define-key map (kbd "RET") #'deltachat-contact-pick))
+
+(define-derived-mode deltachat-contact-pick-mode tabulated-list-mode "Delta Chat share contact"
+  "Contacts to share in a chat; RET attaches the one on the line as a vCard.
+\\{deltachat-contact-pick-mode-map}"
+  (setq tabulated-list-padding 1))
+
+(defvar-local deltachat--pick-chat nil "The chat buffer the picked contact goes to.")
+
+(defun deltachat-attach-contact ()
+  "Choose a contact to share in this chat; its vCard waits above the prompt."
+  (interactive)
+  (let* ((chat (current-buffer))
+         (account deltachat--account)
+         (images (deltachat--list-images-p))
+         ;; DC_GCL_ADD_SELF, to share my own contact too
+         (contacts (deltachat-call-sync "get_contacts" account 2 :null))
+         (buf (get-buffer-create (format "*dc share contact: %s*" (alist-get 'name deltachat--info)))))
+    (unless contacts (user-error "No contacts yet"))
+    (with-current-buffer buf
+      (deltachat-contact-pick-mode)
+      (setq deltachat--account account deltachat--pick-chat chat)
+      (setq tabulated-list-format (deltachat--contact-format "Contact" images)
+            tabulated-list-entries
+            (mapcar (lambda (c) (list (alist-get 'id c) (deltachat--contact-cells c images))) contacts))
+      (tabulated-list-init-header)
+      (tabulated-list-print))
+    (pop-to-buffer buf)
+    (message "RET attaches the contact on the line")
+    buf))
+
+(defun deltachat-contact-pick ()
+  "Attach the vCard of the contact on this line to the chat, and go there."
+  (interactive)
+  (let* ((contact (or (tabulated-list-get-id) (user-error "No contact here")))
+         (account deltachat--account)
+         (chat deltachat--pick-chat)
+         (vcard (deltachat-call-sync "make_vcard" account (vector contact)))
+         (name (deltachat--entry-column "Contact"))
+         (file (expand-file-name (concat (replace-regexp-in-string "[/\\\0:*?\"<>|]" "_" name) ".vcf")
+                                 (make-temp-file "deltachat-vcard-" t))))
+    (unless (buffer-live-p chat) (user-error "The chat is closed"))
+    (let ((coding-system-for-write 'utf-8-unix)) (write-region vcard nil file nil 'silent))
+    (let ((parsed (car (deltachat-call-sync "parse_vcard" file))))
+      (quit-window t)
+      (pop-to-buffer chat)
+      (with-current-buffer chat
+        (deltachat--set-attachment (cons file (file-name-nondirectory file)) (or parsed `((displayName . ,name))))
+        (goto-char (point-max))))))
 
 ;;;; The contact list
 

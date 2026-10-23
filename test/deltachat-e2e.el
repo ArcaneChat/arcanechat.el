@@ -840,6 +840,28 @@
                                                                    (equal (alist-get 'fileName m) "notes.txt")))
                                                   (funcall msgs-of gus gus-self))))))))
 
+(ert-deftest deltachat-e2e-share-a-contact ()
+  (deltachat-e2e--with-dir
+    (deltachat-start)
+    (pcase-let ((`(,alice ,bob ,alice-chat ,bob-chat) (deltachat-e2e--pair)))
+      (let ((buf (deltachat-open-chat alice alice-chat)))
+        ;; Alice shares her own contact with Bob
+        (with-current-buffer (with-current-buffer buf (deltachat-attach-contact))
+          (goto-char (point-min))
+          (while (not (eql (tabulated-list-get-id) 1)) (forward-line 1))
+          (deltachat-contact-pick))
+        (with-current-buffer buf
+          (should (string-match-p "contact to send: .*Alice"
+                                  (buffer-substring-no-properties (point-min) deltachat--input-marker)))
+          (deltachat-send-input))
+        (let ((bob-buf (deltachat--chat-buffer bob bob-chat t)))
+          (deltachat-e2e--wait "the contact at Bob" (lambda () (deltachat-e2e--has bob-buf "Alice \\[Start Chat\\]")))
+          (let ((msg (deltachat--fetch bob (with-current-buffer bob-buf
+                                             (get-text-property (deltachat-e2e--goto bob-buf "\\[Start Chat\\]")
+                                                                'deltachat-msg)))))
+            (should (equal (alist-get 'viewType msg) "Vcard"))
+            (should (string-match-p "Alice" (alist-get 'displayName (alist-get 'vcardContact msg))))))))))
+
 (ert-deftest deltachat-e2e-two-profiles-chat ()
   (deltachat-e2e--with-dir
     (deltachat-start)
