@@ -87,6 +87,10 @@ In the chat list:
 | n         | a new group or channel; a group then offers contacts to add |
 | c         | the contacts, RET on one opens the chat with it; / searches |
 
+The chat list shows the names in the chat's color, and in a graphical Emacs
+the chat's image, or its letter on its color, one line high in front of it;
+`deltachat-list-avatars` set to nil leaves the images out.
+
 In the contact list, `b` blocks the contact on the line after asking, or unblocks it,
 and `B` shows only the blocked contacts, or the others again.
 | /         | only chats matching a search, empty for all    |

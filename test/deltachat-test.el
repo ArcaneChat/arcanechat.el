@@ -1716,6 +1716,65 @@ Timers are not started; BODY calls `deltachat--flush' itself."
               (should-not (string-match-p "(pinned)" (buffer-string))))
           (kill-buffer buf))))))
 
+(ert-deftest deltachat-test-chat-list-colors-and-avatars ()
+  (let ((items '((10 . ((name . "Trip") (color . "#2e7d32") (freshMessageCounter . 0)))
+                 (11 . ((name . "News") (color . "#1565c0") (freshMessageCounter . 3)))
+                 (12 . ((name . "Quiet") (color . "#6a1b9a") (isMuted . t) (freshMessageCounter . 0))))))
+    (deltachat-test--with-server
+        (lambda (method params)
+          (pcase method
+            ("get_all_account_ids" '(1))
+            ("get_account_info" '((kind . "Configured") (displayName . "me")))
+            ("get_chatlist_entries" (mapcar #'car items))
+            ("get_chatlist_items_by_entries"
+             (cl-loop for id across (nth 1 params)
+                      collect (cons (intern (number-to-string id))
+                                    `((kind . "ChatListItem") (id . ,id) ,@(alist-get id items)))))))
+      (let ((buf (get-buffer-create "*deltachat*")))
+        (unwind-protect
+            (with-current-buffer buf
+              (deltachat-list-mode)
+              (set-window-buffer (selected-window) buf)
+              (deltachat-list-refresh)
+              (cl-flet ((face-of (name) (goto-char (point-min)) (search-forward name)
+                                 (get-text-property (match-beginning 0) 'face)))
+                ;; the name in the chat's color, bold with new messages, gray when muted
+                (should (equal (plist-get (face-of "Trip") :foreground) "#2e7d32"))
+                (should-not (plist-get (face-of "Trip") :weight))
+                (should (equal (face-of "News") '(:foreground "#1565c0" :weight bold)))
+                (should (eq (face-of "Quiet") 'shadow)))
+              ;; in a terminal there is no room for images
+              (should-not (seq-find (lambda (column) (equal (car column) "")) tabulated-list-format)))
+          (kill-buffer buf)))))
+  ;; with images: the chat's picture or its letter, one line high, made once
+  (cl-letf (((symbol-function 'display-images-p) #'always)
+            ((symbol-function 'image-type-available-p) #'always)
+            ((symbol-function 'frame-char-height) (lambda (&rest _) 16))
+            ;; batch Emacs decodes no images; the graphical run checks the real ones
+            ((symbol-function 'create-image)
+             (lambda (file-or-data &optional type data-p &rest props)
+               (if data-p `(image :type ,type :data ,file-or-data ,@props)
+                 `(image :file ,file-or-data ,@props)))))
+    (let* ((deltachat--list-images (make-hash-table :test #'equal))
+           (file (make-temp-file "avatar" nil ".png" "\x89PNG\r\n\x1a\n"))
+           (picture (deltachat--list-avatar `((avatarPath . ,file) (name . "Trip") (color . "#2e7d32"))))
+           (letter (deltachat--list-avatar '((name . "news") (color . "#1565c0")))))
+      (unwind-protect
+          (progn
+            (should (equal (plist-get (cdr (get-text-property 0 'display picture)) :file) file))
+            (should (equal (plist-get (cdr (get-text-property 0 'display picture)) :max-height) 16))
+            (should (eq (plist-get (cdr (get-text-property 0 'display letter)) :type) 'svg))
+            (should (string-match-p "#1565c0" (plist-get (cdr (get-text-property 0 'display letter)) :data)))
+            (should (string-match-p ">[ \n]*N</text>" (plist-get (cdr (get-text-property 0 'display letter)) :data)))
+            ;; the same image object again, not a new one
+            (should (eq (get-text-property 0 'display picture)
+                        (get-text-property 0 'display (deltachat--list-avatar `((avatarPath . ,file) (name . "x"))))))
+            (should (eq (get-text-property 0 'display letter)
+                        (get-text-property 0 'display (deltachat--list-avatar '((name . "Nina") (color . "#1565c0"))))))
+            (let ((deltachat-list-avatars nil))
+              (should-not (deltachat--list-avatar '((name . "x") (color . "#000000"))))))
+        (delete-file file)))))
+
 (ert-deftest deltachat-test-events-never-wait-for-the-server ()
   (defvar deltachat-test--msgs)
   (let ((deltachat-test--msgs (list (deltachat-test--msg 1))))

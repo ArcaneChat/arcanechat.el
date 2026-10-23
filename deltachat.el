@@ -77,6 +77,11 @@ Quotes then take the color of their author.  Names are always
 in their contact color."
   :type 'boolean)
 
+(defcustom deltachat-list-avatars t
+  "Whether the chat list shows each chat's image, or its letter, in front of it.
+Only in a graphical Emacs; the images are one line high."
+  :type 'boolean)
+
 (defcustom deltachat-show-images t
   "Whether images show inline, where Emacs can display them."
   :type 'boolean)
@@ -2091,10 +2096,13 @@ A muted chat is unmuted."
 (defun deltachat--print-list (accounts lists)
   "Show the chat LISTS, each (ACCOUNT IDS ITEMS), of ACCOUNTS."
   (deltachat--in (get-buffer "*deltachat*")
-    (setq tabulated-list-format
-          (vconcat (when (cdr accounts) '(("Profile" 12 nil)))
-                   '(("New" 4 nil :right-align t) ("Chat" 28 nil) ("Last message" 0 nil))))
-    (setq tabulated-list-entries (deltachat--chatlist-entries (cdr accounts) lists))
+    (let ((images (and deltachat-list-avatars (display-images-p) (image-type-available-p 'svg))))
+      (setq tabulated-list-format
+            (vconcat (when (cdr accounts) '(("Profile" 12 nil)))
+                     '(("New" 4 nil :right-align t))
+                     (when images '(("" 2 nil)))
+                     '(("Chat" 28 nil) ("Last message" 0 nil))))
+      (setq tabulated-list-entries (deltachat--chatlist-entries (cdr accounts) lists images)))
     (tabulated-list-init-header)
     (deltachat--print-keeping-place)))
 
@@ -2116,9 +2124,35 @@ A muted chat is unmuted."
   (when (and deltachat--list-stale (eq (window-buffer window) (get-buffer "*deltachat*")))
     (deltachat--refresh-list-async)))
 
-(defun deltachat--chatlist-entries (several lists)
+(defvar deltachat--list-images (make-hash-table :test #'equal)
+  "The small images of the chat list, made once each.")
+
+(defun deltachat--list-avatar (item)
+  "Return the chat image of the chat list ITEM, one line high, or nil.
+Without an image the chat's letter on its color stands in.  Each is made
+once; Emacs decodes an image only when its line shows."
+  (when (and deltachat-list-avatars (display-images-p) (image-type-available-p 'svg))
+    (let* ((side (frame-char-height))
+           (file (alist-get 'avatarPath item))
+           (color (alist-get 'color item))
+           (letter (deltachat--first-letter (alist-get 'name item)))
+           (key (if file (list file side) (list color letter side))))
+      (when (or file (and color letter))
+        (or (gethash key deltachat--list-images)
+            (puthash key
+                     (propertize "  " 'display
+                                 (if file
+                                     (create-image file nil nil :max-height side :max-width side :ascent 'center)
+                                   (require 'svg)
+                                   (let ((svg (svg-create side side)))
+                                     (deltachat--draw-avatar svg 0 0 side :color color :letter letter)
+                                     (svg-image svg :ascent 'center :scale 1))))
+                     deltachat--list-images))))))
+
+(defun deltachat--chatlist-entries (several lists &optional images)
   "Return the tabulated list entries of LISTS.
-With SEVERAL profiles, the first column names the profile."
+With SEVERAL profiles, the first column names the profile; with IMAGES,
+a column of chat images goes in front of the names."
   (let (entries)
     (pcase-dolist (`(,account ,ids ,items) lists)
       (progn
@@ -2127,6 +2161,11 @@ With SEVERAL profiles, the first column names the profile."
             (when (equal (alist-get 'kind item) "ChatListItem")
               (let* ((fresh (or (alist-get 'freshMessageCounter item) 0))
                      (face (cond ((alist-get 'isMuted item) 'shadow) ((> fresh 0) 'deltachat-fresh)))
+                     ;; the name in the chat's color, as other clients show it
+                     (color (alist-get 'color item))
+                     (name-face (cond ((alist-get 'isMuted item) 'shadow)
+                                      (color `(:foreground ,color ,@(when (> fresh 0) '(:weight bold))))
+                                      (t face)))
                      (name (concat (alist-get 'name item)
                                    (when (alist-get 'isContactRequest item) " (request)")
                                    (when (alist-get 'isPinned item) " (pinned)")
@@ -2139,8 +2178,9 @@ With SEVERAL profiles, the first column names the profile."
                 (push (list (cons (car account) id)
                             (vconcat
                              (when several (list (cdr account)))
-                             (list (if (> fresh 0) (propertize (number-to-string fresh) 'face face) "")
-                                   (if face (propertize name 'face face) name)
+                             (list (if (> fresh 0) (propertize (number-to-string fresh) 'face face) ""))
+                             (when images (list (or (deltachat--list-avatar item) "")))
+                             (list (if name-face (propertize name 'face name-face) name)
                                    (replace-regexp-in-string "\n" " " summary))))
                       entries)))))))
     (nreverse entries)))
