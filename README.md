@@ -147,7 +147,7 @@ In a chat:
 | C-c M-y    | attach the image on the clipboard, a screenshot or an image copied from a web page |
 | C-c C-e    | react to the message at point; empty takes it back    |
 | C-c C-w    | edit my message at point                              |
-| C-c C-k    | delete the message at point; with C-u for everyone    |
+| C-c C-k    | delete the message at point; with C-u for everyone; in the input, clear the text, reply and file being written |
 | C-c C-o    | open the file of the message at point (RET on it too) |
 | C-c C-s    | save the file of the message at point                 |
 | C-c C-x    | open the file of the message at point in its app      |
@@ -200,6 +200,9 @@ In a graphical Emacs, `C-y` in a chat attaches the image on the clipboard when t
 clipboard holds an image and no text, as after a screenshot; with text it pastes the
 text as ever. `C-c M-y` always takes the image, for an image copied together with text,
 and on Emacs 29 and later `M-x yank-media` does the same.
+A line under the messages sets off what is being written, and the reply, the file
+and a contact request above the prompt stand on a background of their own
+(the faces `deltachat-separator` and `deltachat-draft`).
 An attached file waits above the prompt, an image with a small preview,
 until RET sends it with the text; its `[Discard]` button takes it back.
 Closing a chat keeps what was typed, the file and the reply as the chat's draft in core,

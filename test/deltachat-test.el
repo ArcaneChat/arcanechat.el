@@ -284,6 +284,8 @@ Timers are not started; BODY calls `deltachat--flush' itself."
             ;; the preview of the file waiting to be sent opens it too
             (deltachat--set-attachment (cons image "sunset.png"))
             (goto-char deltachat--prompt-marker)
+            ;; past the line under the messages
+            (forward-line 1)
             (deltachat-return)
             (should (equal opened image))))
       (delete-file image))))
@@ -421,7 +423,7 @@ Timers are not started; BODY calls `deltachat--flush' itself."
       (let ((buf (deltachat--chat-buffer 1 10 t)))
         (unwind-protect
             (with-current-buffer buf
-              (should (string-match-p "message 1\n.*message 2\n> \\'" (buffer-string)))
+              (should (string-match-p "message 1\n.*message 2\n \n> \\'" (buffer-string)))
               ;; the history is read-only, the input is not
               (goto-char (point-min))
               (should-error (insert "x") :type 'text-read-only)
@@ -429,7 +431,7 @@ Timers are not started; BODY calls `deltachat--flush' itself."
               (insert "hello there")
               (deltachat-return)
               (should (equal (assoc "send_msg" calls) '("send_msg" 1 10 ((text . "hello there")))))
-              (should (string-match-p "me: hello there …\n> \\'" (buffer-string)))
+              (should (string-match-p "me: hello there …\n \n> \\'" (buffer-string)))
               ;; a reply quotes the message at point
               (goto-char (point-min))
               (search-forward "message 2")
@@ -670,7 +672,7 @@ Timers are not started; BODY calls `deltachat--flush' itself."
               (deltachat-attach file)
               ;; nothing is sent yet, the file waits between messages and prompt
               (should-not (assoc "send_msg" calls))
-              (should (string-match-p "message 1\nto send: \\[file notes.*\\.txt 9\\] \\[Discard\\]\n> see this\\'"
+              (should (string-match-p "message 1\n \nto send: \\[file notes.*\\.txt 9\\] \\[Discard\\]\n> see this\\'"
                                       (buffer-string)))
               (should (equal (buffer-substring (point) (point-max)) ""))
               ;; the waiting file cannot be edited, a new message comes above it
@@ -679,7 +681,7 @@ Timers are not started; BODY calls `deltachat--flush' itself."
               (should-error (insert "x") :type 'text-read-only)
               (setq deltachat-test--msgs (append deltachat-test--msgs (list (deltachat-test--msg 2))))
               (deltachat--put-message 2 (deltachat-test--msg 2))
-              (should (string-match-p "message 2\nto send: " (buffer-string)))
+              (should (string-match-p "message 2\n \nto send: " (buffer-string)))
               ;; RET sends text and file together
               (goto-char (point-max))
               (deltachat-return)
@@ -721,7 +723,10 @@ Timers are not started; BODY calls `deltachat--flush' itself."
                                       (buffer-string)))
               (goto-char (point-min))
               (search-forward "> Alice")
-              (should (equal (plist-get (get-text-property (1- (point)) 'face) :foreground) "#aa3300"))
+              ;; on the background of the area under the messages
+              (let ((face (ensure-list (get-text-property (1- (point)) 'face))))
+                (should (memq 'deltachat-draft face))
+                (should (equal (plist-get (seq-find #'consp face) :foreground) "#aa3300")))
               ;; a file waits below the reply
               (deltachat-attach file)
               (should (string-match-p "> Alice: the plan \\[Discard\\]\nto send: \\[file notes.*\\[Discard\\]\n> agreed\\'"
@@ -772,7 +777,7 @@ Timers are not started; BODY calls `deltachat--flush' itself."
   (pcase-let ((`(,calls ,before ,after) (deltachat-test--request "Single" "[Accept]")))
     (should (string-match-p "Contact Request \\[Accept\\] \\[Block\\]\n> \\'" before))
     (should (member "accept_chat" calls))
-    (should (string-match-p "\\`> \\'" after)))
+    (should (string-match-p "\\` \n> \\'" after)))
   (pcase-let ((`(,calls ,_ ,after) (deltachat-test--request "Single" "[Block]" t)))
     (should (member "block_chat" calls))
     (should-not after))
@@ -1146,7 +1151,7 @@ Timers are not started; BODY calls `deltachat--flush' itself."
               (insert "typing")
               (setf (alist-get 'text (car deltachat-test--msgs)) "changed")
               (revert-buffer nil t)
-              (should (string-match-p "Alice: changed\n> typing\\'" (buffer-string))))
+              (should (string-match-p "Alice: changed\n \n> typing\\'" (buffer-string))))
           (kill-buffer buf))))))
 
 (ert-deftest deltachat-test-message-updates-in-place ()
@@ -1161,17 +1166,17 @@ Timers are not started; BODY calls `deltachat--flush' itself."
               (setf (alist-get 'state (car deltachat-test--msgs)) 28)
               (deltachat-test--event "MsgRead" 'chatId 10 'msgId 1)
               (deltachat--flush)
-              (should (string-match-p "\\`.*me: message 1 ✓✓\n.*message 2\n> draft\\'" (buffer-string)))
+              (should (string-match-p "\\`.*me: message 1 ✓✓\n.*message 2\n \n> draft\\'" (buffer-string)))
               ;; a deleted message goes away
               (deltachat--put-message 2 nil)
               (should-not (string-match-p "message 2" (buffer-string)))
               ;; a hidden one, like a reaction, does not show; a new one appears
               ;; above the prompt, and the input stays
               (deltachat--put-message 3 (deltachat-test--msg 3))
-              (should (string-match-p "message 1 ✓✓\n> draft\\'" (buffer-string)))
+              (should (string-match-p "message 1 ✓✓\n \n> draft\\'" (buffer-string)))
               (setq deltachat-test--msgs (append deltachat-test--msgs (list (deltachat-test--msg 3))))
               (deltachat--put-message 3 (deltachat-test--msg 3))
-              (should (string-match-p "message 3\n> draft\\'" (buffer-string))))
+              (should (string-match-p "message 3\n \n> draft\\'" (buffer-string))))
           (kill-buffer buf))))))
 
 (ert-deftest deltachat-test-incoming-elsewhere-is-tracked ()
@@ -2073,7 +2078,7 @@ Timers are not started; BODY calls `deltachat--flush' itself."
               (should (= waits 0))
               ;; one fetch for the buffer, one for the arrivals
               (should (= 2 (cl-count "get_messages" calls :key #'car :test #'equal)))
-              (should (string-match-p "message 21\n> typing\\'" (buffer-string)))
+              (should (string-match-p "message 21\n \n> typing\\'" (buffer-string)))
               ;; point stays where it was in the input
               (should (equal (buffer-substring (point) (point-max)) "ing"))
               ;; a change of all messages loads the buffer anew, keeping the input
@@ -2081,7 +2086,7 @@ Timers are not started; BODY calls `deltachat--flush' itself."
               (deltachat-test--event "MsgsChanged" 'chatId 0 'msgId 0)
               (deltachat--flush)
               (should (= waits 0))
-              (should (string-match-p "message 21\n> typing\\'" (buffer-string)))
+              (should (string-match-p "message 21\n \n> typing\\'" (buffer-string)))
               (should (equal (buffer-substring (point) (point-max)) "ing")))
           (kill-buffer buf))))))
 
@@ -2986,6 +2991,42 @@ Timers are not started; BODY calls `deltachat--flush' itself."
       (let ((deltachat-image-max-height 100))
         (deltachat--format-message (deltachat-test--msg 4 'file "/blobs/x.png" 'fileName "x.png" 'viewType "Image"))
         (should (eql (plist-get (nthcdr 3 made) :max-height) 100))))))
+
+(ert-deftest deltachat-test-clear-the-draft-and-its-area ()
+  (defvar deltachat-test--msgs)
+  (let ((deltachat-test--msgs (list (deltachat-test--msg 1 'text "quote me"))) asked)
+    (deltachat-test--with-server (deltachat-test--answers 'deltachat-test--msgs)
+      (cl-letf (((symbol-function 'yes-or-no-p) (lambda (_) (setq asked t) nil)))
+        (let ((buf (deltachat--chat-buffer 1 10 t)))
+          (unwind-protect
+              (with-current-buffer buf
+                (goto-char (point-min))
+                (search-forward "quote me")
+                (deltachat-reply)
+                (deltachat--set-attachment '("/tmp/x.pdf" . "x.pdf"))
+                (goto-char (point-max))
+                (insert "half a thought")
+                ;; a line between the messages and what is being written,
+                ;; which stands on a background of its own
+                (let ((sep (text-property-any (point-min) (point-max) 'deltachat-separator t)))
+                  (should sep)
+                  (should (>= sep (cdr (deltachat--message-region 1))))
+                  (should (< sep (save-excursion (goto-char (point-min)) (search-forward "> ") (point)))))
+                (save-excursion
+                  (goto-char (point-min))
+                  (search-forward "x.pdf")
+                  (should (memq 'deltachat-draft (ensure-list (get-text-property (1- (point)) 'face)))))
+                ;; C-c C-k in the input clears it all, the text to the kill ring
+                (should (eq (lookup-key deltachat-chat-mode-map (kbd "C-c C-k")) #'deltachat-delete))
+                (deltachat-delete nil)
+                (should-not asked)
+                (should-not deltachat--quote)
+                (should-not deltachat--attachment)
+                (should (equal (buffer-substring deltachat--input-marker (point-max)) ""))
+                (should (equal (car kill-ring) "half a thought"))
+                (should (string-match-p "quote me" (buffer-string)))
+                (should-not (assoc "delete_messages" calls)))
+            (let ((deltachat--process nil)) (kill-buffer buf))))))))
 
 (provide 'deltachat-test)
 ;;; deltachat-test.el ends here

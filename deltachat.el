@@ -145,6 +145,15 @@ MESSAGE is the alist core returns for `get_message'.")
 (defface deltachat-prompt '((t :inherit minibuffer-prompt))
   "Face of the prompt.")
 
+(defface deltachat-draft
+  '((((class color) (min-colors 88) (background light)) :background "grey93" :extend t)
+    (((class color) (min-colors 88) (background dark)) :background "grey20" :extend t)
+    (t :inherit secondary-selection :extend t))
+  "Face of what waits above the prompt: the reply, the file, a contact request.")
+
+(defface deltachat-separator '((t :inherit shadow :underline t :extend t))
+  "Face of the line between the messages and what is being written.")
+
 (defface deltachat-fresh '((t :inherit bold))
   "Face of chats with new messages in the chat list.")
 
@@ -1376,14 +1385,17 @@ goes to the end of the input."
     (save-excursion
       (delete-region start deltachat--input-marker)
       (goto-char start)
-      (when (alist-get 'isContactRequest deltachat--info)
-        (insert (deltachat--request-line)))
-      (when deltachat--quote
-        (insert (apply #'deltachat--reply-line deltachat--quote-info)))
-      (when deltachat--attachment
-        (insert (if deltachat--attachment-vcard
-                    (deltachat--vcard-attachment-line deltachat--attachment-vcard)
-                  (deltachat--attachment-line (car deltachat--attachment) (cdr deltachat--attachment)))))
+      ;; a line across the window under the messages
+      (insert (propertize " " 'display '(space :align-to right) 'face 'deltachat-separator
+                          'deltachat-separator t)
+              (propertize "\n" 'deltachat-separator t))
+      (insert (deltachat--on-draft-background
+               (concat (when (alist-get 'isContactRequest deltachat--info) (deltachat--request-line))
+                       (when deltachat--quote (apply #'deltachat--reply-line deltachat--quote-info))
+                       (when deltachat--attachment
+                         (if deltachat--attachment-vcard
+                             (deltachat--vcard-attachment-line deltachat--attachment-vcard)
+                           (deltachat--attachment-line (car deltachat--attachment) (cdr deltachat--attachment)))))))
       (insert (propertize deltachat-prompt 'face 'deltachat-prompt 'font-lock-face 'deltachat-prompt
                           'field 'prompt))
       (add-text-properties start (point) '(read-only t front-sticky (read-only) rear-nonsticky t))
@@ -1391,6 +1403,18 @@ goes to the end of the input."
       (set-marker deltachat--input-marker (point)))
     (when inside (goto-char (point-max)))
     (set-buffer-modified-p nil)))
+
+(defun deltachat--on-draft-background (string)
+  "Return STRING with the face `deltachat-draft' under its own faces.
+Buttons keep their look, and font lock leaves it all alone."
+  (let ((pos 0) next)
+    (while (< pos (length string))
+      (setq next (next-single-property-change pos 'category string (length string)))
+      (when (and (get-text-property pos 'button string) (not (get-text-property pos 'face string)))
+        (put-text-property pos next 'face 'button string))
+      (setq pos next)))
+  (add-face-text-property 0 (length string) 'deltachat-draft t string)
+  (deltachat--lock-faces string))
 
 (defun deltachat--request-line ()
   "Return the line offering to accept a contact request.
@@ -2294,8 +2318,26 @@ this is a plain reply."
 
 (defun deltachat-delete (everyone)
   "Delete the message at point here, or the marked ones, or those in the region.
-With prefix argument EVERYONE, delete them for all members."
+With prefix argument EVERYONE, delete them for all members.
+In the input, and above it, without marks or a region, clear what is
+being written instead."
   (interactive "P")
+  (if (and (>= (point) deltachat--prompt-marker) (not deltachat--marked) (not (use-region-p)))
+      (deltachat-clear-draft)
+    (deltachat--delete-messages everyone)))
+
+(defun deltachat-clear-draft ()
+  "Clear what is being written: the text, to the kill ring, the reply and the file."
+  (interactive)
+  (let ((inhibit-read-only t))
+    (when (> (point-max) deltachat--input-marker) (kill-region deltachat--input-marker (point-max))))
+  (setq deltachat--quote nil deltachat--quote-info nil)
+  (deltachat--set-attachment nil)
+  (goto-char (point-max))
+  (message "Cleared; C-y brings the text back"))
+
+(defun deltachat--delete-messages (everyone)
+  "Delete the messages `deltachat-delete' acts on; EVERYONE for all members."
   (let* ((ids (deltachat--msg-targets))
          (what (if (cdr ids) (format "these %d messages" (length ids)) "this message")))
     (when (yes-or-no-p (if everyone (format "Delete %s for everyone? " what) (format "Delete %s here? " what)))
