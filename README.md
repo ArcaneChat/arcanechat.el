@@ -119,6 +119,9 @@ The configuration table lists every key core knows (from `sys.config_keys`) with
 value. Passwords, tokens and the proxy URL show as `********` until `v`, and are asked
 for without echo; an empty value unsets a key, after asking.
 
+The contact list is laid out the same way: with several profiles, a header for each
+with its image, name and "N contacts", over its contacts, each with its image or
+letter and a bar in the profile's color; RET on a header or TAB hides or shows them.
 In the contact list, `b` blocks the contact on the line after asking, or unblocks it,
 and `B` shows only the blocked contacts, or the others again.
 | /         | only chats matching a search, empty for all    |

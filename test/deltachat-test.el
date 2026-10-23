@@ -2574,5 +2574,72 @@ Timers are not started; BODY calls `deltachat--flush' itself."
                 (should (= (window-point) (point)))))
           (kill-buffer buf))))))
 
+(ert-deftest deltachat-test-contact-list-grouped-by-profile ()
+  (deltachat-test--with-server
+      (lambda (method params)
+        (pcase method
+          ("get_all_account_ids" '(1 2))
+          ("get_account_info" (if (eql (car params) 1)
+                                  '((kind . "Configured") (displayName . "Work") (color . "#aa3300"))
+                                '((kind . "Configured") (displayName . "Home") (color . "#0033aa"))))
+          ("get_contacts" (if (eql (car params) 1)
+                              '(((id . 11) (displayName . "Alice") (color . "#aa3300"))
+                                ((id . 12) (displayName . "Bob") (color . "#00aa33")))
+                            '(((id . 21) (displayName . "Carol") (color . "#3300aa")))))
+          ("block_contact" nil)))
+    (cl-letf (((symbol-function 'deltachat-start) #'ignore)
+              ((symbol-function 'y-or-n-p) #'always))
+      (let ((buf (deltachat-contacts)))
+        (unwind-protect
+            (with-current-buffer buf
+              ;; no profile column; a header over each profile's contacts
+              (should-not (seq-find (lambda (column) (equal (car column) "Profile")) tabulated-list-format))
+              (should (string-match-p "\\`▾ Work +2 contacts\n.*Alice.*\n.*Bob.*\n▾ Home +1 contact\n.*Carol.*\n\\'"
+                                      (buffer-string)))
+              (should (eq (lookup-key deltachat-contacts-mode-map (kbd "TAB")) #'deltachat-list-toggle-profile))
+              ;; the count in gray, each row with a bar in its profile's color
+              (goto-char (point-min))
+              (search-forward "2 contacts")
+              (should (eq (get-text-property (1- (point)) 'face) 'shadow))
+              (search-forward "Carol")
+              (beginning-of-line)
+              (should (equal (char-after) ?▌))
+              (should (equal (plist-get (get-text-property (point) 'face) :foreground) "#0033aa"))
+              ;; b on a contact still works, on a header it refuses
+              (deltachat-contacts-block)
+              (should (equal (cdr (assoc "block_contact" calls)) '(2 21)))
+              (goto-char (point-min))
+              (should-error (deltachat-contacts-block) :type 'user-error)
+              ;; RET on a header collapses its profile, and again expands it,
+              ;; without asking the server and drawing only that profile anew
+              (setq calls nil)
+              (deltachat-contacts-open)
+              (should (string-match-p "\\`▸ Work +2 contacts\n▾ Home" (buffer-string)))
+              (should-not calls)
+              (let ((drawn (buffer-string)) (entries tabulated-list-entries))
+                (deltachat-contacts-refresh)
+                (should (equal (buffer-string) drawn))
+                (should (equal tabulated-list-entries entries)))
+              (deltachat-contacts-refresh)
+              (should (string-match-p "\\`▸ Work" (buffer-string)))
+              (goto-char (point-min))
+              (deltachat-list-toggle-profile)
+              (should (string-match-p "\\`▾ Work.*\n.*Alice" (buffer-string)))
+              ;; with images, each contact has its avatar in front, or its letter
+              (cl-letf (((symbol-function 'display-images-p) #'always)
+                        ((symbol-function 'image-type-available-p) #'always)
+                        ;; a terminal Emacs draws no images
+                        ((symbol-function 'deltachat--list-avatar)
+                         (lambda (item) (propertize "  " 'display `(image :type svg :name ,(alist-get 'name item))))))
+                (deltachat-contacts-refresh))
+              (should (equal (car (aref tabulated-list-format 0)) ""))
+              (goto-char (point-min))
+              (search-forward "Carol")
+              (beginning-of-line)
+              (let ((image (text-property-search-forward 'display nil (lambda (_ v) (eq (car-safe v) 'image)))))
+                (should (equal (plist-get (cdr (prop-match-value image)) :name) "Carol"))
+                (should (< (prop-match-end image) (save-excursion (search-forward "Carol"))))))
+          (kill-buffer buf))))))
+
 (provide 'deltachat-test)
 ;;; deltachat-test.el ends here

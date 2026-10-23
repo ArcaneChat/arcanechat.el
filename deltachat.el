@@ -2409,6 +2409,9 @@ A profile header is refused."
 (defvar-local deltachat--list-collapsed nil "The profiles whose chats the list hides.")
 (defvar-local deltachat--list-last nil "The last ACCOUNTS and LISTS printed, for toggling.")
 (defvar-local deltachat--list-colors nil "The color of each profile, as an alist.")
+(defvar-local deltachat--list-section nil
+  "A function of a profile and whether it is collapsed, returning its entries.
+That is its header line, and unless collapsed the lines under it.")
 
 (defun deltachat-list-toggle-profile ()
   "Hide the chats of the profile on this line, or show them again."
@@ -2418,12 +2421,36 @@ A profile header is refused."
     (setq deltachat--list-collapsed
           (if (memql account deltachat--list-collapsed) (delq account deltachat--list-collapsed)
             (cons account deltachat--list-collapsed)))
-    (when deltachat--list-last
-      (apply #'deltachat--print-list (append deltachat--list-last (list (current-buffer)))))
+    (when deltachat--list-section (deltachat--redraw-section account))
     ;; the cursor on the header of that profile
     (goto-char (point-min))
     (while (and (not (equal (tabulated-list-get-id) (list :profile account))) (zerop (forward-line 1))))
     (dolist (w (get-buffer-window-list (current-buffer) nil t)) (set-window-point w (point)))))
+
+(defun deltachat--redraw-section (account)
+  "Draw the lines of the profile ACCOUNT anew, and only those.
+With thousands of lines, printing all of them again takes seconds."
+  (let* ((inhibit-read-only t)
+         (gc-cons-threshold (max gc-cons-threshold 50000000))
+         (new (funcall deltachat--list-section account (memql account deltachat--list-collapsed)))
+         (owner (lambda (id) (if (keywordp (car-safe id)) (cadr id) (car-safe id))))
+         done)
+    (save-excursion
+      (goto-char (point-min))
+      (while (and (not (equal (tabulated-list-get-id) (list :profile account))) (zerop (forward-line 1))))
+      (let ((beg (point)))
+        (forward-line 1)
+        (while (and (not (eobp)) (eql (funcall owner (tabulated-list-get-id)) account)) (forward-line 1))
+        (delete-region beg (point))
+        (goto-char beg)
+        (dolist (entry new) (funcall tabulated-list-printer (car entry) (cadr entry)))))
+    (setq tabulated-list-entries
+          (let (out)
+            (dolist (entry tabulated-list-entries (nreverse out))
+              (if (not (eql (funcall owner (car entry)) account)) (push entry out)
+                (unless done (setq out (append (reverse new) out) done t))))))
+    (when (derived-mode-p 'deltachat-list-mode) (deltachat--list-show-marks))
+    (set-buffer-modified-p nil)))
 
 (defun deltachat--list-profile-at-point ()
   "Return the profile of the line in the chat list.
@@ -2652,12 +2679,19 @@ That is a profile header, or a chat with its profile's bar in front."
 (defun deltachat--list-header (account ids items images collapsed)
   "Return the header line of the profile ACCOUNT, over its chats IDS with ITEMS.
 With IMAGES, its avatar shows; COLLAPSED says its chats are hidden."
+  (let ((chats (seq-count (lambda (id) (equal (alist-get 'kind (deltachat--lookup items id)) "ChatListItem")) ids))
+        (fresh (apply #'+ (mapcar (lambda (id) (or (alist-get 'freshMessageCounter (deltachat--lookup items id)) 0))
+                                  ids))))
+    (deltachat--profile-header account images collapsed
+                               (concat (deltachat--count-of chats "%d chat" "%d chats")
+                                       (when (> fresh 0) (format ", %d new" fresh))))))
+
+(defun deltachat--profile-header (account images collapsed counts)
+  "Return the header line of the profile ACCOUNT, saying COUNTS in gray.
+With IMAGES, its avatar shows; COLLAPSED says what is under it is hidden."
   (let* ((info (gethash (car account) deltachat--account-infos))
          (color (alist-get 'color info))
          (muted (gethash (car account) deltachat--muted-profiles))
-         (chats (seq-count (lambda (id) (equal (alist-get 'kind (deltachat--lookup items id)) "ChatListItem")) ids))
-         (fresh (apply #'+ (mapcar (lambda (id) (or (alist-get 'freshMessageCounter (deltachat--lookup items id)) 0))
-                                   ids)))
          (avatar (and images (deltachat--list-avatar `((avatarPath . ,(alist-get 'profileImage info))
                                                        (name . ,(cdr account)) (color . ,color))))))
     (concat (if collapsed "▸ " "▾ ")
@@ -2666,9 +2700,7 @@ With IMAGES, its avatar shows; COLLAPSED says its chats are hidden."
                                                   (t 'bold)))
             (when muted (propertize " (muted)" 'face 'shadow))
             "  "
-            (propertize (concat (deltachat--count-of chats "%d chat" "%d chats")
-                                (when (> fresh 0) (format ", %d new" fresh)))
-                        'face 'shadow))))
+            (propertize counts 'face 'shadow))))
 
 (defun deltachat--refresh-list-async (&optional buf)
   "Load the chat list again if it is on screen, else when it shows next.
@@ -2731,19 +2763,25 @@ by default."
             (and several (mapcar (lambda (a) (cons (car a) (alist-get 'color (gethash (car a) deltachat--account-infos))))
                                  accounts)))
       ;; with several profiles, each gets a header over its chats
+      (setq deltachat--list-section
+            (and several
+                 (lambda (account collapsed)
+                   (pcase-let ((`(,acc ,ids ,items) (seq-find (lambda (l) (eql (caar l) account)) lists)))
+                     (cons (list (list :profile account)
+                                 (vconcat (list (deltachat--list-header acc ids items images collapsed))
+                                          (make-list (1- (length format)) "")))
+                           (unless collapsed
+                             (deltachat--chatlist-entries nil (list (list acc ids items)) images)))))))
       (setq tabulated-list-entries
             (if (not several)
                 (deltachat--chatlist-entries nil lists images)
-              (cl-loop for list in lists
-                       for (account ids items) = list
-                       for collapsed = (memql (car account) deltachat--list-collapsed)
+              (cl-loop for (account ids) in lists
                        unless (and filtered (null ids))
-                       append (cons (list (list :profile (car account))
-                                          (vconcat (list (deltachat--list-header account ids items images collapsed))
-                                                   (make-list (1- (length format)) "")))
-                                    (unless collapsed (deltachat--chatlist-entries nil (list list) images)))))))
+                       append (funcall deltachat--list-section (car account)
+                                       (memql (car account) deltachat--list-collapsed))))))
     (tabulated-list-init-header)
-    (deltachat--print-keeping-place)
+    (let ((gc-cons-threshold (max gc-cons-threshold 50000000)))
+      (deltachat--print-keeping-place))
     (deltachat--list-show-marks)))
 
 (defun deltachat--print-keeping-place ()
@@ -2957,6 +2995,7 @@ written to; RET there forwards.  Return that list."
 (let ((map deltachat-contacts-mode-map))
   (set-keymap-parent map tabulated-list-mode-map)
   (define-key map (kbd "RET") #'deltachat-contacts-open)
+  (define-key map (kbd "TAB") #'deltachat-list-toggle-profile)
   (define-key map (kbd "g") #'deltachat-contacts-refresh)
   (define-key map (kbd "/") #'deltachat-contacts-search)
   (define-key map (kbd "B") #'deltachat-contacts-toggle-blocked)
@@ -2971,30 +3010,53 @@ written to; RET there forwards.  Return that list."
   (setq tabulated-list-padding 1)
   (setq-local revert-buffer-function (lambda (&rest _) (deltachat-contacts-refresh))))
 
-(defun deltachat--contact-entries (several)
-  "Return the tabulated list entries of the contacts.
-With SEVERAL profiles, the first column names the profile."
-  (let (entries)
-    (dolist (account (deltachat--accounts))
-      (dolist (contact (deltachat--contacts-of (car account)))
-        (push (list (cons (car account) (alist-get 'id contact))
-                    (vconcat (when several (list (cdr account))) (deltachat--contact-row contact)))
-              entries)))
-    (nreverse entries)))
+(defvar-local deltachat--contacts-loaded nil
+  "The contacts last loaded, each (ACCOUNT . CONTACTS), so that hiding and
+showing a profile asks the server for nothing.")
 
-(defun deltachat--contacts-of (account)
-  "Return the contacts of ACCOUNT that the list shows.
-Those are the blocked ones or the others, matching the search."
-  (if (not deltachat--contacts-blocked)
-      (deltachat-call-sync "get_contacts" account 0 (or deltachat--contacts-query :null))
+(defun deltachat--contact-section (account contacts columns images several collapsed)
+  "Return the entries of the CONTACTS of ACCOUNT in COLUMNS.
+With SEVERAL profiles a header goes over them, and COLLAPSED leaves them out;
+with IMAGES, a column of contact images goes in front of the names."
+  (append (when several
+            (list (list (list :profile (car account))
+                        (vconcat (list (deltachat--profile-header
+                                        account images collapsed
+                                        (deltachat--count-of (length contacts) "%d contact" "%d contacts")))
+                                 (make-list (1- columns) "")))))
+          (unless (and several collapsed)
+            (mapcar (lambda (contact)
+                              (list (cons (car account) (alist-get 'id contact))
+                                    (vconcat (when images
+                                               (list (or (deltachat--list-avatar
+                                                          `((avatarPath . ,(alist-get 'profileImage contact))
+                                                            (name . ,(alist-get 'displayName contact))
+                                                            (color . ,(alist-get 'color contact))))
+                                                         "")))
+                                             (deltachat--contact-row contact))))
+                    contacts))))
+
+(defun deltachat--contact-at-point ()
+  "Return (ACCOUNT . CONTACT) of this line; a profile header is refused."
+  (let ((id (or (tabulated-list-get-id) (user-error "No contact here"))))
+    (when (keywordp (car id)) (user-error "That is a profile, not a contact"))
+    id))
+
+(defun deltachat--contacts-of (account query blocked k)
+  "Call K with the contacts of ACCOUNT that the list shows.
+Those are the BLOCKED ones or the others, matching QUERY."
+  (if (not blocked)
+      (deltachat--call-k "get_contacts" (list account 0 (or query :null)) k)
     ;; core searches only the unblocked ones, so the blocked are searched here
-    (seq-filter (lambda (contact)
-                  (or (null deltachat--contacts-query)
-                      (cl-some (lambda (field)
-                                 (string-match-p (regexp-quote deltachat--contacts-query)
-                                                 (or (alist-get field contact) "")))
-                               '(displayName address))))
-                (deltachat-call-sync "get_blocked_contacts" account))))
+    (deltachat--call-k
+     "get_blocked_contacts" (list account)
+     (lambda (contacts)
+       (funcall k (seq-filter (lambda (contact)
+                                (or (null query)
+                                    (cl-some (lambda (field)
+                                               (string-match-p (regexp-quote query) (or (alist-get field contact) "")))
+                                             '(displayName address))))
+                              contacts))))))
 
 (defun deltachat--contacts-mode-name ()
   (setq mode-name (concat "Delta Chat contacts"
@@ -3011,9 +3073,10 @@ Those are the blocked ones or the others, matching the search."
 (defun deltachat-contacts-block ()
   "Block the contact on this line, after asking; unblock it if it is blocked."
   (interactive)
-  (pcase-let* ((`(,account . ,contact) (or (tabulated-list-get-id) (user-error "No contact here")))
-               (name (substring-no-properties (aref (tabulated-list-get-entry)
-                                                    (if (cdr (deltachat--accounts)) 1 0)))))
+  (pcase-let* ((`(,account . ,contact) (deltachat--contact-at-point))
+               (name (substring-no-properties
+                      (aref (tabulated-list-get-entry)
+                            (cl-position "Contact" tabulated-list-format :key #'car :test #'equal)))))
     (cond (deltachat--contacts-blocked
            (deltachat-call-sync "unblock_contact" account contact)
            (message "Unblocked %s" name))
@@ -3023,13 +3086,43 @@ Those are the blocked ones or the others, matching the search."
     (deltachat-contacts-refresh)))
 
 (defun deltachat-contacts-refresh ()
-  "Load the contact list again."
+  "Load the contact list again, from all profiles at once."
   (interactive)
-  (let ((several (cdr (deltachat--accounts))))
-    (setq tabulated-list-format
-          (vconcat (when several '(("Profile" 12 nil)))
-                   '(("Contact" 30 nil) ("Seen" 0 nil))))
-    (setq tabulated-list-entries (deltachat--contact-entries several))
+  (let ((buf (current-buffer))
+        (accounts (deltachat--accounts))
+        (query deltachat--contacts-query)
+        (blocked deltachat--contacts-blocked))
+    (deltachat--gather
+     (mapcar (lambda (account) (lambda (k) (deltachat--contacts-of (car account) query blocked k))) accounts)
+     (lambda (lists)
+       (deltachat--in buf
+         (setq deltachat--contacts-loaded (cl-mapcar #'cons accounts lists))
+         (deltachat--print-contacts))))))
+
+(defun deltachat--print-contacts ()
+  "Show the contacts last loaded."
+  (let* ((accounts (mapcar #'car deltachat--contacts-loaded))
+         (several (cdr accounts))
+         (images (and deltachat-list-avatars (display-images-p) (image-type-available-p 'svg)))
+         (format (vconcat (when images '(("" 2 nil))) '(("Contact" 30 nil) ("Seen" 0 nil))))
+         (filtered (or deltachat--contacts-query deltachat--contacts-blocked))
+         (gc-cons-threshold (max gc-cons-threshold 50000000)))
+    (setq tabulated-list-format format
+          tabulated-list-printer #'deltachat--list-print-entry
+          deltachat--list-colors
+          (and several
+               (mapcar (lambda (a) (cons (car a) (alist-get 'color (gethash (car a) deltachat--account-infos))))
+                       accounts))
+          deltachat--list-section
+          (and several
+               (lambda (id collapsed)
+                 (let ((loaded (seq-find (lambda (l) (eql (caar l) id)) deltachat--contacts-loaded)))
+                   (deltachat--contact-section (car loaded) (cdr loaded) (length format) images t collapsed)))))
+    (setq tabulated-list-entries
+          (cl-loop for (account . contacts) in deltachat--contacts-loaded
+                   unless (and several filtered (null contacts))
+                   append (deltachat--contact-section account contacts (length format) images several
+                                                      (memql (car account) deltachat--list-collapsed))))
     (tabulated-list-init-header)
     (deltachat--print-keeping-place)))
 
@@ -3052,10 +3145,13 @@ Those are the blocked ones or the others, matching the search."
   (deltachat-contacts-refresh))
 
 (defun deltachat-contacts-open ()
-  "Open the chat with the contact on this line, making it if needed."
+  "Open the chat with the contact on this line, making it if needed.
+On a profile header, hide or show its contacts."
   (interactive)
-  (pcase-let ((`(,account . ,contact) (or (tabulated-list-get-id) (user-error "No contact here"))))
-    (deltachat-open-chat account (deltachat-call-sync "create_chat_by_contact_id" account contact))))
+  (if (keywordp (car-safe (tabulated-list-get-id)))
+      (deltachat-list-toggle-profile)
+    (pcase-let ((`(,account . ,contact) (deltachat--contact-at-point)))
+      (deltachat-open-chat account (deltachat-call-sync "create_chat_by_contact_id" account contact)))))
 
 ;;;; The member list of a group or channel
 

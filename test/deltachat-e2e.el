@@ -284,10 +284,10 @@
   (deltachat-e2e--with-dir
     (deltachat-start)
     (pcase-let ((`(,_alice ,bob ,_ ,bob-chat) (deltachat-e2e--pair)))
-      (with-current-buffer (deltachat-contacts)
-        (goto-char (point-min))
-        (re-search-forward "^ *Bob +Alice ")
-        (deltachat-contacts-open))
+      (let ((contacts (deltachat-contacts)))
+        ;; the contacts come without blocking Emacs, so they show a moment later
+        (deltachat-e2e--wait "Alice among Bob's contacts" (lambda () (deltachat-e2e--in-list contacts "Bob" "Alice")))
+        (with-current-buffer contacts (deltachat-contacts-open)))
       ;; the chat Bob already has with Alice, not a new one
       (should (eq (window-buffer) (deltachat--chat-buffer bob bob-chat)))
       (kill-buffer "*deltachat contacts*"))))
