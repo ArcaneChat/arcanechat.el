@@ -97,8 +97,12 @@ Only in a graphical Emacs; the images are one line high."
   "Whether images show inline, where Emacs can display them."
   :type 'boolean)
 
-(defcustom deltachat-image-max-width 250
+(defcustom deltachat-image-max-width 320
   "The largest width of an inline image, in pixels."
+  :type 'natnum)
+
+(defcustom deltachat-image-max-height 250
+  "The largest height of an inline image, in pixels."
   :type 'natnum)
 
 (defcustom deltachat-open-file-function #'view-file-other-window
@@ -1650,7 +1654,7 @@ Drawn here, the count is asked for, and the message drawn anew when it changed."
                         ((and deltachat-show-images (display-images-p)))
                         (image (ignore-errors
                                  (create-image file nil nil :max-width deltachat-image-max-width
-                                               :max-height deltachat-image-max-width))))
+                                               :max-height deltachat-image-max-height))))
               (concat "\n" (propertize " " 'display image)))))))))
 
 (defun deltachat--name (name color)

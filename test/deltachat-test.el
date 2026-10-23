@@ -2974,5 +2974,18 @@ Timers are not started; BODY calls `deltachat--flush' itself."
               (should-not (assoc "get_message_read_receipt_count" calls)))
           (let ((deltachat--process nil)) (kill-buffer buf)))))))
 
+(ert-deftest deltachat-test-inline-image-size-limits ()
+  (let (made)
+    (should (eql deltachat-image-max-width 320))
+    (should (eql deltachat-image-max-height 250))
+    (cl-letf (((symbol-function 'display-images-p) #'always)
+              ((symbol-function 'create-image) (lambda (&rest args) (setq made args) '(image :type png))))
+      (deltachat--format-message (deltachat-test--msg 4 'file "/blobs/x.png" 'fileName "x.png" 'viewType "Image"))
+      (should (eql (plist-get (nthcdr 3 made) :max-width) 320))
+      (should (eql (plist-get (nthcdr 3 made) :max-height) 250))
+      (let ((deltachat-image-max-height 100))
+        (deltachat--format-message (deltachat-test--msg 4 'file "/blobs/x.png" 'fileName "x.png" 'viewType "Image"))
+        (should (eql (plist-get (nthcdr 3 made) :max-height) 100))))))
+
 (provide 'deltachat-test)
 ;;; deltachat-test.el ends here
