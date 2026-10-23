@@ -1531,11 +1531,23 @@ SHOWN is the list of the chat's message ids, asked for when not given."
                     (or region
                         (memql id (or shown (deltachat-call-sync "get_message_ids" deltachat--account
                                                                  deltachat--chat :false :false)))))))
-    (save-excursion
-      (when region (delete-region (car region) (cdr region)))
-      (when show
-        (goto-char (if region (car region) deltachat--prompt-marker))
-        (insert (deltachat--format-message msg))))
+    ;; point in a message drawn anew stays where it was in it, in every window,
+    ;; as after pressing one of its reaction buttons
+    (let* ((inside (lambda (pos) (and region (>= pos (car region)) (< pos (cdr region)) (- pos (car region)))))
+           (here (funcall inside (point)))
+           (windows (delq nil (mapcar (lambda (w) (when-let* ((off (funcall inside (window-point w)))) (cons w off)))
+                                      (get-buffer-window-list (current-buffer) nil t))))
+           end)
+      (save-excursion
+        (when region (delete-region (car region) (cdr region)))
+        (when show
+          (goto-char (if region (car region) deltachat--prompt-marker))
+          (insert (deltachat--format-message msg))
+          (setq end (point))))
+      (when (and region end)
+        (let ((back (lambda (off) (min (+ (car region) off) (1- end)))))
+          (when here (goto-char (funcall back here)))
+          (dolist (w windows) (set-window-point (car w) (funcall back (cdr w)))))))
     (when (or deltachat--marked (overlays-in (point-min) (point-max)))
       (unless show (setq deltachat--marked (delq id deltachat--marked)))
       (deltachat--show-msg-marks))

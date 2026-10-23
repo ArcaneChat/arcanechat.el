@@ -2553,5 +2553,26 @@ Timers are not started; BODY calls `deltachat--flush' itself."
                 (should (equal (cdr (assoc "create_broadcast" calls)) '(1 "News"))))
             (kill-buffer buf)))))))
 
+(ert-deftest deltachat-test-redrawn-message-keeps-point ()
+  (defvar deltachat-test--msgs)
+  (let* ((reacted (lambda (n) `((reactions . (((emoji . "👍") (count . ,n)) ((emoji . "😂") (count . 1)))))))
+         (deltachat-test--msgs (list (deltachat-test--msg 1 'text "hi" 'reactions (funcall reacted 1))
+                                     (deltachat-test--msg 2 'text "there"))))
+    (deltachat-test--with-server (deltachat-test--answers 'deltachat-test--msgs)
+      (let ((buf (deltachat--chat-buffer 1 10 t)))
+        (unwind-protect
+            (with-current-buffer buf
+              (set-window-buffer (selected-window) buf)
+              (goto-char (point-min))
+              (search-forward "[😂")
+              (let ((before (- (point) (line-beginning-position))))
+                ;; my reaction comes back, and the message is drawn anew
+                (deltachat--put-message 1 (deltachat-test--msg 1 'text "hi" 'reactions (funcall reacted 2)))
+                (should (string-match-p "\\[👍\u00a02\\]" (buffer-string)))
+                (should (= (- (point) (line-beginning-position)) before))
+                (should (looking-back "\\[😂" (line-beginning-position)))
+                (should (= (window-point) (point)))))
+          (kill-buffer buf))))))
+
 (provide 'deltachat-test)
 ;;; deltachat-test.el ends here

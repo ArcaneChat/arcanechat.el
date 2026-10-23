@@ -823,6 +823,8 @@
       (with-current-buffer alice-buf (push-button))
       (deltachat-e2e--wait "only Bob's reaction left" (lambda () (and (deltachat-e2e--has bob-buf "\\[👍\u00a01\\]")
                                                                         (deltachat-e2e--has alice-buf "\\[👍\u00a01\\]"))))
+      ;; the cursor stayed on the button, redrawn under it
+      (with-current-buffer alice-buf (should (looking-at "\\[👍\u00a01\\]")))
       (should-not (deltachat-e2e--has alice-buf "me: 👍"))
 
       ;; Bob sends a file with a text, Alice opens it
