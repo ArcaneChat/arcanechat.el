@@ -2726,5 +2726,56 @@ Timers are not started; BODY calls `deltachat--flush' itself."
                 (should-error (deltachat-search-messages "nothing") :type 'user-error)))
           (kill-buffer chat))))))
 
+(ert-deftest deltachat-test-search-messages-everywhere ()
+  (let ((msgs `((1 . ((1 . ,(deltachat-test--msg 1 'chatId 10 'text "milk at noon" 'timestamp 100))
+                      (2 . ,(deltachat-test--msg 2 'chatId 11 'text "no MILK left" 'timestamp 300))
+                      (3 . ,(deltachat-test--msg 3 'chatId 10 'text "more milk"
+                                             'timestamp 200 'reactions '((reactions . (((emoji . "👍") (count . 1)))))))))
+                (2 . ((7 . ,(deltachat-test--msg 7 'chatId 20 'text "milk for Home" 'timestamp 50))))))
+        opened)
+    (deltachat-test--with-server
+        (lambda (method params)
+          (pcase method
+            ("get_all_account_ids" '(1 2))
+            ("get_account_info" (if (eql (car params) 1) '((kind . "Configured") (displayName . "Work"))
+                                  '((kind . "Configured") (displayName . "Home"))))
+            ("search_messages" (should (eq (nth 2 params) :null))
+             (mapcar #'car (alist-get (car params) msgs)))
+            ("get_messages" (cl-loop for id across (nth 1 params)
+                                     collect (cons (intern (number-to-string id))
+                                                   (alist-get id (alist-get (car params) msgs)))))
+            ("get_basic_chat_info" `((name . ,(format "chat %d" (nth 1 params))) (id . ,(nth 1 params))))))
+      (cl-letf (((symbol-function 'deltachat-open-chat)
+                 (lambda (a c) (setq opened (list a c)) (pop-to-buffer-same-window (deltachat--chat-buffer a c t))))
+                ((symbol-function 'deltachat--goto-message) (lambda (id) (setq opened (append opened (list id))))))
+        (should (eq (lookup-key deltachat-list-mode-map "s") #'deltachat-list-search-messages))
+        (let ((found (deltachat-list-search-messages "milk")))
+          (unwind-protect
+              (with-current-buffer found
+                (should (derived-mode-p 'deltachat-found-mode))
+                (should (string-match-p "milk: 4" mode-name))
+                ;; by profile, then by chat with the newest match first, the messages in it oldest first
+                (should (string-match-p (concat "\\`Work\n"
+                                                "chat 11\n.*no MILK left\n"
+                                                "chat 10\n.*milk at noon\n.*more milk.*\n"
+                                                "Home\n"
+                                                "chat 20\n.*milk for Home\n\\'")
+                                        (buffer-substring-no-properties (point-min) (point-max))))
+                ;; RET opens the message in its chat, of its profile
+                (goto-char (point-min))
+                (search-forward "milk for Home")
+                (deltachat-found-goto)
+                (should (equal opened '(2 20 7)))
+                (set-buffer found)
+                ;; a reaction there is no button, RET on it goes to the message too
+                (goto-char (point-min))
+                (search-forward "[👍")
+                (should-not (button-at (1- (point))))
+                (deltachat-found-goto)
+                (should (equal opened '(1 10 3))))
+            (kill-buffer found)
+            (dolist (b (buffer-list)) (when (string-prefix-p "*dc: chat" (buffer-name b))
+                                        (let ((deltachat--process nil)) (kill-buffer b))))))))))
+
 (provide 'deltachat-test)
 ;;; deltachat-test.el ends here

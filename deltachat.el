@@ -983,6 +983,82 @@ RET on one goes to it in the chat, / searches again."
     (with-current-buffer chat (deltachat-search-messages query))
     (unless (eq old (window-buffer)) (kill-buffer old))))
 
+(defvar deltachat-found-mode-map (make-sparse-keymap) "Keymap of `deltachat-found-mode'.")
+
+(let ((map deltachat-found-mode-map))
+  (define-key map (kbd "RET") #'deltachat-found-goto)
+  (define-key map (kbd "/") #'deltachat-list-search-messages)
+  (define-key map (kbd "s") #'deltachat-list-search-messages))
+
+(define-derived-mode deltachat-found-mode special-mode "Delta Chat found"
+  "The messages of all chats of all profiles matching a search.
+RET goes to one in its chat, / searches again.
+\\{deltachat-found-mode-map}"
+  (visual-line-mode 1)
+  (setq-local nobreak-char-display nil))
+
+(defun deltachat-list-search-messages (query)
+  "Show the messages of all chats of all profiles matching QUERY.
+They come by profile, then by chat, the chat with the newest match first;
+RET on one goes to it in its chat."
+  (interactive (list (read-string "Search all messages: ")))
+  (let* ((query (if (string-empty-p (string-trim query)) (user-error "Nothing to search for") (string-trim query)))
+         (accounts (deltachat--accounts))
+         (results (mapcar (lambda (account)
+                            (let ((ids (deltachat-call-sync "search_messages" (car account) query :null)))
+                              (list account (length ids)
+                                    (and ids (deltachat-call-sync "get_messages" (car account) (vconcat ids)))
+                                    ids)))
+                          accounts))
+         (total (apply #'+ (mapcar #'cadr results)))
+         ;; core gives at most 1000 per profile
+         (more (seq-some (lambda (r) (>= (cadr r) 1000)) results))
+         (buf (get-buffer-create "*dc search*")))
+    (when (zerop total) (user-error "No message matches %s" query))
+    (with-current-buffer buf
+      (deltachat-found-mode)
+      (setq mode-name (format "Delta Chat found[%s: %d%s]" query total (if more "+" "")))
+      (let ((inhibit-read-only t) (case-fold-search t))
+        (erase-buffer)
+        (pcase-dolist (`(,account ,count ,msgs ,ids) results)
+          (when (> count 0)
+            (when (cdr accounts)
+              (let ((color (alist-get 'color (gethash (car account) deltachat--account-infos))))
+                (insert (propertize (cdr account) 'face (if color `(:foreground ,color :weight bold) 'bold)) "\n")))
+            (let ((chats (seq-group-by (lambda (m) (alist-get 'chatId m))
+                                       (delq nil (mapcar (lambda (id) (deltachat--lookup msgs id)) ids))))
+                  (newest (lambda (c) (apply #'max (mapcar (lambda (m) (or (alist-get 'timestamp m) 0)) (cdr c))))))
+              (dolist (chat (sort chats (lambda (a b) (> (funcall newest a) (funcall newest b)))))
+                (insert (propertize (deltachat--chat-name (car account) (car chat)) 'face 'bold) "\n")
+                (dolist (msg (sort (cdr chat) (lambda (a b) (< (or (alist-get 'timestamp a) 0)
+                                                               (or (alist-get 'timestamp b) 0)))))
+                  (let ((start (point)))
+                    (insert (deltachat--format-message msg))
+                    ;; buttons would act for another profile; RET goes to the message
+                    (remove-list-of-text-properties start (point) '(button category keymap action mouse-face))
+                    (put-text-property start (point) 'deltachat-found (list (car account) (car chat)))))))))
+        (goto-char (point-min))
+        (while (search-forward query nil t)
+          (overlay-put (make-overlay (match-beginning 0) (match-end 0)) 'face 'match)))
+      (goto-char (point-min)))
+    (pop-to-buffer buf)
+    buf))
+
+(defun deltachat--chat-name (account chat)
+  "Return the name of CHAT of ACCOUNT, asking core once."
+  (or (gethash (cons account chat) deltachat--chat-names)
+      (puthash (cons account chat)
+               (or (alist-get 'name (deltachat-call-sync "get_basic_chat_info" account chat)) "?")
+               deltachat--chat-names)))
+
+(defun deltachat-found-goto ()
+  "Go to the message at point in its chat."
+  (interactive)
+  (pcase-let ((`(,account ,chat) (or (get-text-property (point) 'deltachat-found) (user-error "No message here")))
+              (id (get-text-property (point) 'deltachat-msg)))
+    (deltachat-open-chat account chat)
+    (deltachat--goto-message id)))
+
 (defun deltachat-pin ()
   "Pin the message at point, or unpin it if it is pinned."
   (interactive)
@@ -2218,6 +2294,7 @@ a name already taken."
   (define-key map (kbd "p") #'deltachat-list-pin)
   (define-key map (kbd "r") #'deltachat-list-toggle-read)
   (define-key map (kbd "*") #'deltachat-list-mark)
+  (define-key map (kbd "s") #'deltachat-list-search-messages)
   (define-key map (kbd "U") #'deltachat-list-unmark-all)
   (define-key map (kbd "I") #'deltachat-list-chat-invite-link)
   (define-key map (kbd "/") #'deltachat-list-search)

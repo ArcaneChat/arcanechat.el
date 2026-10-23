@@ -125,6 +125,7 @@ letter and a bar in the profile's color; RET on a header or TAB hides or shows t
 In the contact list, `b` blocks the contact on the line after asking, or unblocks it,
 and `B` shows only the blocked contacts, or the others again.
 | /         | only chats matching a search, empty for all    |
+| s         | the messages of all chats of all profiles matching a search; RET goes to one |
 | a         | accept the contact request on the line |
 | j         | open an invite link                    |
 | i         | copy my invite link                    |

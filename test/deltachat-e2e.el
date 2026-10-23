@@ -781,6 +781,28 @@
         (with-current-buffer buf
           (should (eql (get-text-property (point) 'deltachat-msg) (nth 2 ids))))))))
 
+(ert-deftest deltachat-e2e-search-messages-everywhere ()
+  (deltachat-e2e--with-dir
+    (deltachat-start)
+    (let* ((fay (deltachat-create-profile deltachat-e2e-relay "Fay"))
+           (gus (deltachat-create-profile deltachat-e2e-relay "Gus"))
+           (fay-self (deltachat-call-sync "create_chat_by_contact_id" fay 1))
+           (group (deltachat-call-sync "create_group_chat" gus "Kitchen" :false))
+           (_ (deltachat-call-sync "misc_send_text_message" fay fay-self "buy oat milk"))
+           (wanted (deltachat-call-sync "misc_send_text_message" gus group "milk is in the fridge")))
+      (deltachat-call-sync "misc_send_text_message" gus group "nothing here")
+      (let ((found (deltachat-list-search-messages "milk")))
+        (with-current-buffer found
+          (should (string-match-p "Fay\n.*\n.*buy oat milk" (buffer-string)))
+          (should (string-match-p "Gus\nKitchen\n.*milk is in the fridge" (buffer-string)))
+          (should-not (string-match-p "nothing here" (buffer-string)))
+          (goto-char (point-min))
+          (search-forward "in the fridge")
+          (deltachat-found-goto))
+        (should (eq (window-buffer) (deltachat--chat-buffer gus group)))
+        (with-current-buffer (window-buffer)
+          (should (eql (get-text-property (point) 'deltachat-msg) wanted)))))))
+
 (ert-deftest deltachat-e2e-two-profiles-chat ()
   (deltachat-e2e--with-dir
     (deltachat-start)
