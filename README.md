@@ -81,6 +81,7 @@ In the chat list:
 | TAB       | hide or show the chats of the profile on the line |
 | R         | the relays of the profile on the line; there `a` adds one, `d` removes one |
 | +         | add a profile: an invite link or relay code (optional), a name, an image (optional) |
+| C         | the configuration of the profile on the line; there RET changes a value, `v` shows a hidden one |
 | D         | delete the profile on the line with all its chats, after asking |
 | g         | refresh, telling core first to reconnect if needed |
 | u         | only chats with unread messages, again for all |
@@ -98,6 +99,10 @@ color; RET on a header, or TAB anywhere in its section, hides or shows its chats
 The chat list shows the names in the chat's color, and in a graphical Emacs
 the chat's image, or its letter on its color, one line high in front of it;
 `deltachat-list-avatars` set to nil leaves the images out.
+
+The configuration table lists every key core knows (from `sys.config_keys`) with its
+value. Passwords, tokens and the proxy URL show as `********` until `v`, and are asked
+for without echo; an empty value unsets a key, after asking.
 
 In the contact list, `b` blocks the contact on the line after asking, or unblocks it,
 and `B` shows only the blocked contacts, or the others again.

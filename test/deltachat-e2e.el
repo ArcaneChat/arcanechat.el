@@ -584,6 +584,32 @@
           (should-error (deltachat-relays-remove) :type 'user-error)
           (kill-buffer))))))
 
+(ert-deftest deltachat-e2e-profile-config ()
+  (deltachat-e2e--with-dir
+    (deltachat-start)
+    (let* ((account (deltachat-create-profile deltachat-e2e-relay "Erin"))
+           (keys (split-string (deltachat-call-sync "get_config" account "sys.config_keys")))
+           (answers nil))
+      (cl-letf (((symbol-function 'read-string) (lambda (&rest _) (pop answers))))
+        (with-current-buffer (deltachat--config-buffer account)
+          ;; every key core lists but that list itself
+          (should (= (length tabulated-list-entries) (1- (length keys))))
+          (should-not (assoc "sys.config_keys" tabulated-list-entries))
+          (should (string-match-p "^ *displayname +Erin *$" (buffer-string)))
+          ;; whatever secrets core holds, none is on screen
+          (dolist (key (seq-filter #'deltachat--config-secret-p keys))
+            (let ((value (deltachat-call-sync "get_config" account key)))
+              (when (and value (> (length value) 3))
+                (should-not (string-search value (buffer-string))))))
+          ;; a change goes to core
+          (goto-char (point-min))
+          (while (not (equal (tabulated-list-get-id) "displayname")) (forward-line 1))
+          (setq answers (list "Erin B."))
+          (deltachat-config-edit)
+          (should (equal (deltachat-call-sync "get_config" account "displayname") "Erin B."))
+          (should (string-match-p "^ *displayname +Erin B\\. *$" (buffer-string)))
+          (kill-buffer))))))
+
 (ert-deftest deltachat-e2e-two-profiles-chat ()
   (deltachat-e2e--with-dir
     (deltachat-start)

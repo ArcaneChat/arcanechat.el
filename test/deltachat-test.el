@@ -1960,6 +1960,70 @@ Timers are not started; BODY calls `deltachat--flush' itself."
                   (should-not (string-match-p "secret" (buffer-string))))
               (kill-buffer buf))))))))
 
+(ert-deftest deltachat-test-profile-config ()
+  (let ((config '(("addr" . "alice@example.org") ("mail_pw" . "hunter2") ("displayname" . "Alice")
+                  ("sys.version" . "2.62.0") ("bcc_self" . nil)))
+        answers asked)
+    (deltachat-test--with-server
+        (lambda (method params)
+          (pcase method
+            ("get_all_account_ids" '(1))
+            ("get_account_info" '((kind . "Configured") (displayName . "Alice")))
+            ("get_config" (and (equal (nth 1 params) "sys.config_keys")
+                               "addr mail_pw displayname sys.version sys.config_keys bcc_self"))
+            ("batch_get_config"
+             (should-not (seq-contains-p (nth 1 params) "sys.config_keys"))
+             (mapcar (lambda (k) (cons (intern k) (cdr (assoc k config)))) (append (nth 1 params) nil)))
+            ("set_config"
+             (when (string-prefix-p "sys." (nth 1 params)) (error "Cannot set sys.version"))
+             (setf (alist-get (nth 1 params) config nil nil #'equal) (and (stringp (nth 2 params)) (nth 2 params)))
+             nil)))
+      (cl-letf (((symbol-function 'read-string) (lambda (_prompt initial &rest _) (push initial asked) (pop answers)))
+                ((symbol-function 'read-passwd) (lambda (&rest _) (pop answers)))
+                ((symbol-function 'y-or-n-p) #'always))
+        (let ((buf (deltachat--config-buffer 1)))
+          (unwind-protect
+              (with-current-buffer buf
+                (should (equal (buffer-name) "*dc config: Alice*"))
+                (should (eq (lookup-key deltachat-list-mode-map "C") #'deltachat-list-config))
+                ;; every key but the list of keys, the password hidden
+                (should (equal (mapcar #'car tabulated-list-entries)
+                               '("addr" "mail_pw" "displayname" "sys.version" "bcc_self")))
+                (should (string-match-p "^ *displayname +Alice *$" (buffer-string)))
+                (should-not (string-match-p "hunter2" (buffer-string)))
+                (should (string-match-p "^ *mail_pw +\\*\\*\\*\\*" (buffer-string)))
+                ;; v shows it at point, and hides it again
+                (cl-flet ((goto (key) (goto-char (point-min))
+                                (while (not (equal (tabulated-list-get-id) key)) (forward-line 1))))
+                  (goto "mail_pw")
+                  (deltachat-config-reveal)
+                  (should (string-match-p "hunter2" (buffer-string)))
+                  (deltachat-config-reveal)
+                  (should-not (string-match-p "hunter2" (buffer-string)))
+                  ;; e changes a value, starting from the current one
+                  (goto "displayname")
+                  (setq answers (list "Ally"))
+                  (deltachat-config-edit)
+                  (should (equal (car asked) "Alice"))
+                  (should (equal (cdr (assoc "set_config" calls)) '(1 "displayname" "Ally")))
+                  (should (string-match-p "^ *displayname +Ally *$" (buffer-string)))
+                  (should (equal (tabulated-list-get-id) "displayname"))
+                  ;; a secret is asked without echo
+                  (goto "mail_pw")
+                  (setq answers (list "correct horse"))
+                  (deltachat-config-edit)
+                  (should (equal (cdr (assoc "set_config" calls)) '(1 "mail_pw" "correct horse")))
+                  ;; empty unsets
+                  (goto "displayname")
+                  (setq answers (list ""))
+                  (deltachat-config-edit)
+                  (should (equal (cdr (assoc "set_config" calls)) '(1 "displayname" :null)))
+                  ;; core's refusal shows
+                  (goto "sys.version")
+                  (setq answers (list "3"))
+                  (should-error (deltachat-config-edit) :type 'user-error)))
+            (kill-buffer buf)))))))
+
 (ert-deftest deltachat-test-events-never-wait-for-the-server ()
   (defvar deltachat-test--msgs)
   (let ((deltachat-test--msgs (list (deltachat-test--msg 1))))

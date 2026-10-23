@@ -1952,6 +1952,7 @@ The file is copied under its real name first, since core keeps it under another.
   (define-key map (kbd "R") #'deltachat-list-relays)
   (define-key map (kbd "D") #'deltachat-list-delete-profile)
   (define-key map (kbd "+") #'deltachat-add-profile)
+  (define-key map (kbd "C") #'deltachat-list-config)
   (define-key map (kbd "g") #'deltachat-list-refresh)
   (define-key map (kbd "a") #'deltachat-list-accept)
   (define-key map (kbd "j") #'deltachat-join)
@@ -2202,6 +2203,92 @@ Core keeps the last one."
         (error (user-error "%s" (error-message-string err))))
       (message "Removed the relay %s" addr)
       (deltachat-relays-refresh))))
+
+(defvar deltachat-config-mode-map (make-sparse-keymap) "Keymap of `deltachat-config-mode'.")
+
+(let ((map deltachat-config-mode-map))
+  (set-keymap-parent map tabulated-list-mode-map)
+  (define-key map (kbd "RET") #'deltachat-config-edit)
+  (define-key map (kbd "e") #'deltachat-config-edit)
+  (define-key map (kbd "v") #'deltachat-config-reveal)
+  (define-key map (kbd "g") #'deltachat-config-refresh))
+
+(define-derived-mode deltachat-config-mode tabulated-list-mode "Delta Chat config"
+  "The configuration of a profile; RET changes the value at point.
+\\{deltachat-config-mode-map}"
+  (setq tabulated-list-padding 1)
+  (setq-local revert-buffer-function (lambda (&rest _) (deltachat-config-refresh))))
+
+(defvar-local deltachat--config-shown nil "The secret keys shown, not hidden.")
+(defvar-local deltachat--config-values nil "The values last loaded, as an alist.")
+
+(defun deltachat--config-secret-p (key)
+  "Whether the value of KEY is a password or such, hidden unless asked for."
+  (string-match-p "\\(?:_pw\\|password\\|token\\|proxy_url\\)\\'" key))
+
+(defun deltachat-config-refresh ()
+  "Load the configuration of this profile again."
+  (interactive)
+  (let* ((keys (remove "sys.config_keys"
+                       (split-string (or (deltachat-call-sync "get_config" deltachat--account "sys.config_keys") ""))))
+         (values (and keys (deltachat-call-sync "batch_get_config" deltachat--account (vconcat keys)))))
+    (setq deltachat--config-values values)
+    (setq tabulated-list-format [("Key" 34 t) ("Value" 0 nil)])
+    (setq tabulated-list-entries
+          (mapcar (lambda (key)
+                    (let ((value (alist-get (intern key) values)))
+                      (list key (vector key
+                                        (cond ((null value) (propertize "unset" 'face 'shadow))
+                                              ((and (deltachat--config-secret-p key)
+                                                    (not (member key deltachat--config-shown))
+                                                    (not (string-empty-p value)))
+                                               (propertize "********" 'face 'shadow))
+                                              (t (replace-regexp-in-string "\n" " " value)))))))
+                  keys))
+    (tabulated-list-init-header)
+    (deltachat--print-keeping-place)))
+
+(defun deltachat--config-buffer (account)
+  "Return the buffer with the configuration of ACCOUNT, filled."
+  (let* ((name (or (alist-get account (deltachat--accounts)) (format "profile %d" account)))
+         (buf (get-buffer-create (format "*dc config: %s*" name))))
+    (with-current-buffer buf
+      (deltachat-config-mode)
+      (setq deltachat--account account)
+      (deltachat-config-refresh))
+    buf))
+
+(defun deltachat-list-config ()
+  "Show the configuration of the profile on this line; RET there changes a value."
+  (interactive)
+  (let ((buf (deltachat--config-buffer (deltachat--list-profile-at-point))))
+    (pop-to-buffer buf)
+    buf))
+
+(defun deltachat-config-reveal ()
+  "Show the hidden value at point, or hide it again."
+  (interactive)
+  (let ((key (or (tabulated-list-get-id) (user-error "No key here"))))
+    (setq deltachat--config-shown (if (member key deltachat--config-shown)
+                                      (delete key deltachat--config-shown)
+                                    (cons key deltachat--config-shown)))
+    (deltachat-config-refresh)))
+
+(defun deltachat-config-edit ()
+  "Change the value of the key at point; empty unsets it, after asking."
+  (interactive)
+  (let* ((key (or (tabulated-list-get-id) (user-error "No key here")))
+         (current (alist-get (intern key) deltachat--config-values))
+         (value (if (deltachat--config-secret-p key)
+                    (read-passwd (format "New %s (empty unsets): " key))
+                  (read-string (format "%s (empty unsets): " key) current))))
+    (when (or (not (string-empty-p value)) (y-or-n-p (format "Unset %s? " key)))
+      (condition-case err
+          (deltachat-call-sync "set_config" deltachat--account key
+                               (if (string-empty-p value) :null value))
+        (error (user-error "%s" (error-message-string err))))
+      (message "%s %s" (if (string-empty-p value) "Unset" "Changed") key)
+      (deltachat-config-refresh))))
 
 (defun deltachat-list-delete-profile ()
   "Delete the profile on this line from this device, after asking.
