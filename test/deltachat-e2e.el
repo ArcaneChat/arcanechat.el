@@ -45,6 +45,9 @@
 (defmacro deltachat-e2e--with-dir (&rest body)
   (declare (indent 0))
   `(let* ((dir (make-temp-file "deltachat-e2e" t))
+          ;; never the desktop of whoever runs the tests; the notification test
+          ;; makes a D-Bus session of its own
+          (deltachat-notify nil)
           (deltachat-accounts-dir (expand-file-name "accounts" dir))
           (deltachat-rpc-server (deltachat-e2e--server)))
      (unwind-protect

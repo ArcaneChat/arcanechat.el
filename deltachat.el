@@ -58,9 +58,18 @@ It holds the profiles, and only one process at a time can use it."
   "The prompt in front of the input in a chat buffer."
   :type 'string)
 
-(defcustom deltachat-notify nil
-  "Whether a message arriving in a chat not on screen shows a desktop notification."
+(defcustom deltachat-notify t
+  "Whether arriving messages show a desktop notification.
+They do when their chat is not on screen or Emacs has no focus, and
+never for muted chats.  Without a notification service on D-Bus, the
+message shows in the echo area instead."
   :type 'boolean)
+
+(defcustom deltachat-notify-sound nil
+  "The sound a notification asks for, an XDG sound name; nil for none."
+  :type '(choice (const :tag "No sound" nil)
+                 (const :tag "Default message sound" "message-new-instant")
+                 (string :tag "XDG sound name")))
 
 (defcustom deltachat-color-text t
   "Whether message text is drawn in the color of its sender.
@@ -425,6 +434,7 @@ NOW is the time to take as the present."
       (unless deltachat--tick-timer
         (setq deltachat--tick-timer (run-at-time 30 30 #'deltachat--tick)))
       (add-hook 'kill-emacs-hook #'deltachat-quit)
+      (add-function :after after-focus-change-function #'deltachat--focus-changed)
       (unless (member '(:eval (deltachat--mode-line)) global-mode-string)
         (setq global-mode-string
               (append (or global-mode-string '("")) '((:eval (deltachat--mode-line))))))))
@@ -1471,6 +1481,7 @@ Without IDS, all messages in the buffer count."
                 (push (prop-match-value match) ids))))))
       (setq deltachat--activity (assoc-delete-all (cons account chat) deltachat--activity))
       (force-mode-line-update t)
+      (deltachat--close-notification account chat)
       (deltachat-call "marknoticed_chat" (list account chat))
       (when ids (deltachat-call "markseen_msgs" (list account (vconcat (delete-dups ids))))))))
 
@@ -1492,9 +1503,14 @@ Without IDS, all messages in the buffer count."
                              (when-let* ((msg (deltachat--lookup msgs (cl-third a))))
                                (deltachat--arrived account (cl-second a) msg))))))))
 
+(defun deltachat--focused-p (buf)
+  "Whether BUF is on screen in a frame that has the focus."
+  (when-let* ((window (deltachat--visible-p buf)))
+    (not (null (frame-focus-state (window-frame window))))))
+
 (defun deltachat--arrived (account chat msg)
   (let ((buf (deltachat--chat-buffer account chat)))
-    (if (deltachat--visible-p buf)
+    (if (deltachat--focused-p buf)
         (deltachat--seen buf (list (alist-get 'id msg)))
       (deltachat--count-activity account chat msg))
     (with-demoted-errors "Delta Chat incoming message hook: %S"
@@ -1505,9 +1521,10 @@ Without IDS, all messages in the buffer count."
   (let* ((key (cons account chat))
          (entry (assoc key deltachat--activity))
          (name (or (cadr entry) (gethash key deltachat--chat-names)))
-         (announce (lambda (name)
+         (announce (lambda (_name)
                      (force-mode-line-update t)
-                     (when deltachat-notify (deltachat--notify name msg)))))
+                     (when deltachat-notify
+                       (deltachat--notify account chat msg (cddr (assoc key deltachat--activity)))))))
     (setq deltachat--activity
           (cons (cons key (cons (or name "?") (1+ (if entry (cddr entry) 0))))
                 (assoc-delete-all key deltachat--activity)))
@@ -1521,12 +1538,86 @@ Without IDS, all messages in the buffer count."
                                (setcar (cdr entry) name))
                              (funcall announce name)))))))
 
-(defun deltachat--notify (title msg)
-  (let ((body (format "%s: %s" (or (alist-get 'displayName (alist-get 'sender msg)) "?")
-                      (deltachat--first-line (alist-get 'text msg) 100))))
-    (if (and (require 'notifications nil t) (fboundp 'notifications-notify))
-        (ignore-errors (notifications-notify :title title :body body :app-name "Delta Chat"))
-      (message "%s: %s" title body))))
+(defvar deltachat--dbus 'unknown "Whether a notification service answers on D-Bus.")
+
+(defun deltachat--dbus-p ()
+  "Whether desktop notifications can be shown; asked once, as ement.el does."
+  (when (eq deltachat--dbus 'unknown)
+    (setq deltachat--dbus
+          (ignore-errors
+            (and (featurep 'dbusbind) (require 'dbus nil t) (require 'notifications nil t)
+                 (dbus-get-unique-name :session)
+                 ;; with no service, Emacs would wait 25 seconds for an answer
+                 (dbus-ping :session "org.freedesktop.Notifications" 2000)
+                 t))))
+  deltachat--dbus)
+
+(defvar deltachat--notifications (make-hash-table :test #'equal)
+  "The notification shown for each chat, (ACCOUNT . CHAT) to its id.")
+
+(declare-function notifications-notify "notifications")
+(declare-function dbus-ping "dbus")
+(declare-function dbus-get-unique-name "dbusbind.c")
+(declare-function notifications-close-notification "notifications")
+
+(defun deltachat--markup-escape (text)
+  (replace-regexp-in-string "[&<>]" (lambda (c) (pcase c ("&" "&amp;") ("<" "&lt;") (_ "&gt;"))) text))
+
+(defun deltachat--notify (account chat msg count)
+  "Notify about MSG in CHAT of ACCOUNT, the COUNTth not seen there.
+One notification per chat, updated in place; none for a muted chat.
+A failing notification never stops the handling of the message."
+  (deltachat--call-k
+   "get_basic_chat_info" (list account chat)
+   (lambda (info)
+     (with-demoted-errors "Delta Chat notification: %S"
+       (unless (or (null info) (alist-get 'isMuted info))
+         (let* ((key (cons account chat))
+                (sender (or (alist-get 'overrideSenderName msg)
+                            (alist-get 'displayName (alist-get 'sender msg)) "?"))
+                (title (if (equal (alist-get 'chatType info) "Single") sender
+                         (format "%s in %s" sender (alist-get 'name info))))
+                (text (alist-get 'text msg))
+                (body (concat (if (and text (not (string-empty-p text))) (deltachat--first-line text 200)
+                                (format "[%s]" (or (alist-get 'fileName msg) (alist-get 'viewType msg))))
+                              (when (and count (> count 1)) (format " (%d new)" count)))))
+           (cond
+            ((deltachat--dbus-p)
+             (puthash key
+                      (notifications-notify
+                       :title title :body (deltachat--markup-escape body) :app-name "Delta Chat"
+                       :app-icon (alist-get 'profileImage info) :category "im.received"
+                       :replaces-id (gethash key deltachat--notifications)
+                       :sound-name deltachat-notify-sound
+                       :actions '("default" "Open")
+                       :on-action (lambda (_id _action) (deltachat--open-from-notification account chat))
+                       :on-close (lambda (id _reason)
+                                   (when (eql (gethash key deltachat--notifications) id)
+                                     (remhash key deltachat--notifications))))
+                      deltachat--notifications))
+            ;; tests and scripts run without a display, and want no messages
+            ((not noninteractive) (message "%s: %s" title body)))))))))
+
+(defun deltachat--open-from-notification (account chat)
+  "Open CHAT of ACCOUNT, as a click on its notification asks, and focus Emacs."
+  (let ((buf (deltachat-open-chat account chat)))
+    (when-let* ((window (get-buffer-window buf t)))
+      (select-frame-set-input-focus (window-frame window)))))
+
+(defun deltachat--close-notification (account chat)
+  "Close the notification of CHAT of ACCOUNT, once its messages are seen."
+  (when-let* ((id (gethash (cons account chat) deltachat--notifications)))
+    (remhash (cons account chat) deltachat--notifications)
+    (when (deltachat--dbus-p)
+      (ignore-errors (notifications-close-notification id)))))
+
+(defun deltachat--focus-changed ()
+  "When Emacs gets the focus, the chats on screen count as seen."
+  (maphash (lambda (_key buf) (when (and (buffer-live-p buf) (deltachat--focused-p buf)
+                                         (assoc (with-current-buffer buf (cons deltachat--account deltachat--chat))
+                                                deltachat--activity))
+                                (deltachat--seen buf)))
+           deltachat--buffers))
 
 (defun deltachat--mode-line ()
   (when deltachat--activity

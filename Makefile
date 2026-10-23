@@ -3,7 +3,7 @@ RPC_SERVER ?= deltachat-rpc-server
 RELAY ?= ci-chatmail.testrun.org
 BATCH = $(EMACS) -Q --batch -L . -L test
 
-.PHONY: all compile test e2e clean
+.PHONY: all compile test e2e notify clean
 
 all: compile test
 
@@ -16,6 +16,19 @@ test:
 e2e:
 	DELTACHAT_RPC_SERVER=$(RPC_SERVER) DELTACHAT_TEST_RELAY=$(RELAY) \
 	  $(BATCH) -l test/deltachat-e2e.el -f ert-run-tests-batch-and-exit
+
+# a graphical Emacs (EMACS_GUI) on a DISPLAY, in a D-Bus session of its own
+EMACS_GUI ?= $(EMACS)
+notify:
+	@log=$$(mktemp); result=$$(mktemp); \
+	DELTACHAT_RPC_SERVER=$(RPC_SERVER) DELTACHAT_TEST_RELAY=$(RELAY) NO_AT_BRIDGE=1 \
+	DELTACHAT_NOTIFY_LOG=$$log DELTACHAT_NOTIFY_RESULT=$$result \
+	  dbus-run-session -- sh -c '$(EMACS) -Q --batch -l test/notify-service.el & service=$$!; sleep 2; \
+	    $(EMACS_GUI) -Q -L . -L test -l test/deltachat-notify-test.el; kill $$service'; \
+	cat $$log $$result; \
+	grep -q "^NOTIFY .*title=\"Bob\" body=\"are you there? &lt;3 &amp; more\"" $$log && \
+	grep -q "^CLOSE" $$log && grep -q "opened by the click: t" $$result && \
+	grep -q "open notifications left: 0" $$result && echo "notify: ok"
 
 clean:
 	rm -f *.elc test/*.elc

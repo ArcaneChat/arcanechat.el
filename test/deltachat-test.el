@@ -32,7 +32,8 @@ Timers are not started; BODY calls `deltachat--flush' itself."
          (deltachat--chat-names (make-hash-table :test #'equal))
          (deltachat--dirty (make-hash-table :test #'equal))
          (deltachat--activity nil) (deltachat--arrived nil) (deltachat--dirty-info nil)
-         (deltachat--list-stale nil) (deltachat--flush-timer nil) (deltachat--accounts nil))
+         (deltachat--list-stale nil) (deltachat--flush-timer nil) (deltachat--accounts nil)
+         (deltachat--dbus nil) (deltachat--notifications (make-hash-table :test #'equal)))
      (cl-letf (((symbol-function 'deltachat-call-sync)
                 (lambda (method &rest params)
                   (push (cons method params) calls)
@@ -1175,6 +1176,76 @@ Timers are not started; BODY calls `deltachat--flush' itself."
                 (should-not (deltachat--mode-line))
                 (should (equal (assoc "markseen_msgs" calls) '("markseen_msgs" 1 [1]))))
             (kill-buffer buf)))))))
+
+(ert-deftest deltachat-test-notifications ()
+  (defvar deltachat-test--msgs)
+  (let ((deltachat-test--msgs (list (deltachat-test--msg 1 'text "see you <at 5> & bring the map")
+                                    (deltachat-test--msg 2 'text "second")))
+        (muted nil) (type "Group") shown closed opened (next-id 40))
+    (deltachat-test--with-server
+        (let ((answers (deltachat-test--answers 'deltachat-test--msgs)))
+          (lambda (method params)
+            (pcase method
+              ("get_basic_chat_info" `((name . "Trip") (id . 10) (chatType . ,type) (isMuted . ,muted)
+                                       (profileImage . "/blobs/trip.png")))
+              (_ (funcall answers method params)))))
+      (cl-letf (((symbol-function 'notifications-notify)
+                 (lambda (&rest props) (push props shown) (or (plist-get props :replaces-id) (cl-incf next-id))))
+                ((symbol-function 'notifications-close-notification) (lambda (id) (push id closed)))
+                ((symbol-function 'deltachat-open-chat) (lambda (a c) (setq opened (list a c)) (current-buffer))))
+        (let ((deltachat--dbus t))
+          ;; a message in a group not on screen
+          (deltachat-test--event "IncomingMsg" 'chatId 10 'msgId 1)
+          (deltachat--flush)
+          (let ((n (car shown)))
+            (should (equal (plist-get n :title) "Alice in Trip"))
+            ;; the body is markup for the notification service
+            (should (equal (plist-get n :body) "see you &lt;at 5&gt; &amp; bring the map"))
+            (should (equal (plist-get n :app-icon) "/blobs/trip.png"))
+            (should (equal (plist-get n :category) "im.received"))
+            (should-not (plist-get n :replaces-id))
+            ;; a click opens the chat
+            (funcall (plist-get n :on-action) 41 "default")
+            (should (equal opened '(1 10))))
+          ;; the next message in that chat replaces it, counting
+          (deltachat-test--event "IncomingMsg" 'chatId 10 'msgId 2)
+          (deltachat--flush)
+          (should (equal (plist-get (car shown) :replaces-id) 41))
+          (should (equal (plist-get (car shown) :body) "second (2 new)"))
+          ;; seeing the chat closes it
+          (let ((buf (deltachat--chat-buffer 1 10 t)))
+            (deltachat--seen buf)
+            (should (equal closed '(41)))
+            (kill-buffer buf))
+          ;; a one-to-one chat is titled by the sender alone
+          (setq type "Single" shown nil)
+          (deltachat-test--event "IncomingMsg" 'chatId 10 'msgId 1)
+          (deltachat--flush)
+          (should (equal (plist-get (car shown) :title) "Alice"))
+          ;; a muted chat stays silent, and so does everything with notifications off
+          (setq muted t shown nil)
+          (deltachat-test--event "IncomingMsg" 'chatId 10 'msgId 2)
+          (deltachat--flush)
+          (should-not shown)
+          (setq muted nil)
+          (let ((deltachat-notify nil))
+            (deltachat-test--event "IncomingMsg" 'chatId 10 'msgId 2)
+            (deltachat--flush))
+          (should-not shown))))))
+
+(ert-deftest deltachat-test-a-failing-notification-does-not-stop-a-message ()
+  (defvar deltachat-test--msgs)
+  (let ((deltachat-test--msgs (list (deltachat-test--msg 1))) seen)
+    (deltachat-test--with-server (deltachat-test--answers 'deltachat-test--msgs)
+      (cl-letf (((symbol-function 'notifications-notify) (lambda (&rest _) (error "No service"))))
+        ;; ERT on Emacs 28 and 29 debugs errors, which with-demoted-errors then lets
+        ;; through; users run with debug-on-error off
+        (let ((deltachat--dbus t) (debug-on-error nil)
+              (deltachat-incoming-message-functions (list (lambda (_a _c m) (setq seen m)))))
+          (deltachat-test--event "IncomingMsg" 'chatId 10 'msgId 1)
+          (deltachat--flush)
+          (should (eql (alist-get 'id seen) 1))
+          (should (equal (deltachat--mode-line) " dc[Alice:1]")))))))
 
 (ert-deftest deltachat-test-showing-another-buffer-marks-nothing ()
   (deltachat-test--with-server #'ignore

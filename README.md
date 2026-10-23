@@ -170,7 +170,14 @@ Names and message text show in the color core gives each contact, as in other
 Delta Chat clients, and a quote in the color of its author;
 `deltachat-color-text` set to nil keeps the text in the default color.
 Chats with new messages not on screen show in the mode line as `dc[Alice:2]`.
-`deltachat-notify` turns on desktop notifications for them,
+
+A message arriving in a chat that is not on screen, or while Emacs has no focus,
+shows a desktop notification, "Alice" or "Alice in Trip", with the chat's image.
+Further messages update it, "… (3 new)", a click on it opens the chat,
+and it goes away once the chat was seen. Muted chats stay silent.
+It needs a notification service on D-Bus, as desktops have; without one,
+the message shows in the echo area. `deltachat-notify` set to nil turns it off,
+`deltachat-notify-sound` asks for a sound, like "message-new-instant",
 and `deltachat-incoming-message-functions` runs for every arriving message.
 `C-c C-x` uses `xdg-open` (on macOS `open`, on Windows the shell),
 `deltachat-external-open-command` changes it.
@@ -199,3 +206,12 @@ through the buffers: messages both ways, delivery and read marks, quoted replies
 reactions, files, edits, deletion for everyone and the chat list,
 and that a locked accounts directory gives a clear error.
 `RELAY` can be any chatmail relay, `ci-chatmail.testrun.org` for example.
+The end-to-end tests keep notifications off, so that none reach your desktop.
+
+    make notify EMACS_GUI=/path/to/graphical/emacs RPC_SERVER=… RELAY=…
+
+checks notifications through a D-Bus session of its own (`dbus-run-session`),
+with `test/notify-service.el` standing in for the desktop's notification service:
+the notification for a message must arrive, a click on it must open the chat,
+and seeing the chat must close it. It needs a graphical Emacs on a `DISPLAY`;
+batch Emacs 28 and 29 cannot wait for D-Bus answers.
