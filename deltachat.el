@@ -602,6 +602,9 @@ It shows above the prompt.")
   (define-key map (kbd "C-c C-l") #'deltachat-list)
   (define-key map (kbd "C-c C-q") #'deltachat-leave-chat)
   (define-key map (kbd "C-c C-n") #'deltachat-members)
+  (define-key map (kbd "C-c C-b") #'deltachat-pinned-list)
+  (define-key map (kbd "C-c C-j") #'deltachat-pinned-next)
+  (define-key map (kbd "C-c C-t") #'deltachat-pin)
   (define-key map (kbd "C-c C-SPC") #'deltachat-next-unread))
 
 (define-derived-mode deltachat-chat-mode text-mode "DC"
@@ -609,7 +612,10 @@ It shows above the prompt.")
 Type after the prompt and press RET to send.
 \\{deltachat-chat-mode-map}"
   ;; % in a chat name or description is no mode line escape
-  (setq-local header-line-format '(:eval (deltachat--header-display)))
+  ;; the name on the tab line, so that the header line under it can show
+  ;; the pinned messages
+  (setq-local tab-line-format '(:eval (deltachat--header-display)))
+  (setq-local header-line-format nil)
   ;; revert-buffer draws the chat anew, keeping the input
   (setq-local revert-buffer-function (lambda (&rest _) (deltachat--load-info) (deltachat--render)))
   (visual-line-mode 1)
@@ -664,6 +670,9 @@ Not for use in callbacks of `deltachat-call'."
   "What the line over a chat says under its name, like \"3 members\".")
 (defvar-local deltachat--avatar nil "The image file of the chat, if it has one.")
 (defvar-local deltachat--header-cache nil "The last drawn header as (KEY . IMAGE).")
+(defvar-local deltachat--pinned nil "The pinned messages of the chat, most recent first.")
+(defvar-local deltachat--pinned-index 0
+  "Which pinned message the banner shows, 0 the most recent.")
 
 (defun deltachat--described-p (info)
   "Whether the chat of INFO can have a description: groups and channels."
@@ -671,7 +680,8 @@ Not for use in callbacks of `deltachat-call'."
 
 (defun deltachat--fetch-header (account chat k)
   "Fetch what the line over CHAT shows, then call K with it as a plist.
-The plist has :info, the full chat, :description, :subtitle and :avatar."
+The plist has :info, the full chat, :description, :subtitle, :avatar,
+and :pinned, the pinned messages most recent first."
   (deltachat--call-k
    "get_full_chat_by_id" (list account chat)
    (lambda (full)
@@ -685,11 +695,25 @@ The plist has :info, the full chat, :description, :subtitle and :avatar."
                              (funcall k2 nil)))
               (lambda (k2) (if (deltachat--described-p full)
                                (deltachat--call-k "get_chat_description" (list account chat) k2)
-                             (funcall k2 nil))))
+                             (funcall k2 nil)))
+              (lambda (k2) (deltachat--fetch-pinned account chat k2)))
         (lambda (results)
           (funcall k (list :info full :description (cadr results)
                            :subtitle (and full (deltachat--subtitle full (car results)))
-                           :avatar (alist-get 'profileImage full)))))))))
+                           :avatar (alist-get 'profileImage full)
+                           :pinned (nth 2 results)))))))))
+
+(defun deltachat--fetch-pinned (account chat k)
+  "Call K with the pinned messages of CHAT, most recent first."
+  (deltachat--call-k
+   "get_pinned_messages" (list account chat)
+   (lambda (ids)
+     (if (null ids)
+         (funcall k nil)
+       (deltachat--call-k "get_messages" (list account (vconcat ids))
+                          ;; core lists them oldest first
+                          (lambda (msgs) (funcall k (delq nil (mapcar (lambda (id) (deltachat--lookup msgs id))
+                                                                      (reverse ids))))))))))
 
 (defun deltachat--set-header (header)
   "Take HEADER from `deltachat--fetch-header' for this buffer."
@@ -697,7 +721,11 @@ The plist has :info, the full chat, :description, :subtitle and :avatar."
     (setq deltachat--info info
           deltachat--description (plist-get header :description)
           deltachat--subtitle (plist-get header :subtitle)
-          deltachat--avatar (plist-get header :avatar))
+          deltachat--avatar (plist-get header :avatar)
+          deltachat--pinned (plist-get header :pinned)
+          deltachat--pinned-index (if (< deltachat--pinned-index (length deltachat--pinned))
+                                      deltachat--pinned-index 0)
+          header-line-format (and deltachat--pinned '(:eval (deltachat--pinned-display))))
     (puthash (cons deltachat--account deltachat--chat) (alist-get 'name info) deltachat--chat-names)
     ;; a contact request shows above the prompt
     (when deltachat--input-marker (deltachat--draw-prompt))
@@ -711,6 +739,113 @@ The plist has :info, the full chat, :description, :subtitle and :avatar."
   (with-current-buffer buf
     (deltachat--fetch-header deltachat--account deltachat--chat
                              (lambda (header) (deltachat--in buf (deltachat--set-header header))))))
+
+;;;; Pinned messages
+
+(defun deltachat--summary (msg)
+  "Return the author and first line of MSG, as a pinned message shows."
+  (let* ((text (alist-get 'text msg))
+         (what (if (and text (not (string-empty-p text))) (deltachat--first-line text 200)
+                 (format "[%s]" (or (alist-get 'fileName msg) (alist-get 'viewType msg))))))
+    (format "%s: %s" (if (eql (alist-get 'fromId msg) 1) "me"
+                       (or (alist-get 'overrideSenderName msg)
+                           (alist-get 'displayName (alist-get 'sender msg)) "?"))
+            what)))
+
+(defun deltachat--pinned-banner (&optional width)
+  "Return the banner of the pinned messages, cut to WIDTH.
+It reads like \"1/4 | Alice: text\", 1 being the most recent."
+  (when deltachat--pinned
+    (deltachat--fit (format "%d/%d | %s" (1+ deltachat--pinned-index) (length deltachat--pinned)
+                            (deltachat--summary (nth deltachat--pinned-index deltachat--pinned)))
+                    (or width (window-width)))))
+
+(defvar deltachat-pinned-banner-map
+  (let ((map (make-sparse-keymap)))
+    (define-key map [header-line mouse-1] #'deltachat-pinned-next)
+    map)
+  "Keymap of the banner of the pinned messages.")
+
+(defun deltachat--pinned-display ()
+  (when-let* ((banner (deltachat--pinned-banner (1- (window-width)))))
+    (propertize (string-replace "%" "%%" banner)
+                'face 'deltachat-time 'mouse-face 'highlight 'keymap deltachat-pinned-banner-map
+                'help-echo "go to this message, C-c C-j too; C-c C-b shows them all")))
+
+(defun deltachat--goto-message (id)
+  "Put point on message ID, loading older messages if it is not shown yet."
+  (unless (deltachat--message-region id)
+    (let* ((all (deltachat-call-sync "get_message_ids" deltachat--account deltachat--chat :false :false))
+           (from-end (length (memql id all))))
+      (when (> from-end deltachat--count)
+        (setq deltachat--count from-end)
+        (deltachat--render))))
+  (if-let* ((region (deltachat--message-region id)))
+      (progn (goto-char (car region))
+             (dolist (w (get-buffer-window-list (current-buffer) nil t))
+               (set-window-point w (point))))
+    (message "That message is not in this chat any more")))
+
+(defun deltachat-pinned-next (&optional event)
+  "Go to the pinned message the banner shows, then let it show the next older one.
+After the oldest comes the newest again.  EVENT is the click on the banner."
+  (interactive (list last-nonmenu-event))
+  (with-current-buffer (if (mouse-event-p event) (window-buffer (posn-window (event-start event)))
+                         (current-buffer))
+    (when deltachat--pinned
+      (deltachat--goto-message (alist-get 'id (nth deltachat--pinned-index deltachat--pinned)))
+      (setq deltachat--pinned-index (mod (1+ deltachat--pinned-index) (length deltachat--pinned)))
+      (force-mode-line-update))))
+
+(defvar deltachat-pinned-mode-map (make-sparse-keymap) "Keymap of `deltachat-pinned-mode'.")
+
+(let ((map deltachat-pinned-mode-map))
+  (define-key map (kbd "RET") #'deltachat-pinned-goto))
+
+(define-derived-mode deltachat-pinned-mode special-mode "Delta Chat pinned"
+  "The pinned messages of a chat, drawn as in the chat; RET goes to one there.
+\\{deltachat-pinned-mode-map}"
+  (visual-line-mode 1))
+
+(defvar-local deltachat--pinned-chat nil "The chat buffer whose pinned messages these are.")
+
+(defun deltachat-pinned-list ()
+  "Show the pinned messages of this chat as the chat shows them, oldest first.
+RET on one goes to it in the chat."
+  (interactive)
+  (unless deltachat--pinned (user-error "No pinned messages in this chat"))
+  (let ((chat (current-buffer))
+        (account deltachat--account)
+        (pinned (reverse deltachat--pinned))
+        (buf (get-buffer-create (format "*dc pinned: %s*" (alist-get 'name deltachat--info)))))
+    (with-current-buffer buf
+      (deltachat-pinned-mode)
+      ;; the buttons in the messages, like reactions, act for this account
+      (setq deltachat--account account deltachat--pinned-chat chat)
+      (let ((inhibit-read-only t))
+        (erase-buffer)
+        (dolist (msg pinned) (insert (deltachat--format-message msg))))
+      (goto-char (point-min)))
+    (pop-to-buffer buf)
+    buf))
+
+(defun deltachat-pinned-goto ()
+  "Go to the pinned message at point in its chat."
+  (interactive)
+  (let ((id (or (get-text-property (point) 'deltachat-msg) (user-error "No message here")))
+        (chat deltachat--pinned-chat))
+    (unless (buffer-live-p chat) (user-error "The chat is closed"))
+    (pop-to-buffer chat)
+    (deltachat--goto-message id)))
+
+(defun deltachat-pin ()
+  "Pin the message at point, or unpin it if it is pinned."
+  (interactive)
+  (let* ((id (deltachat--msg-at-point))
+         (pinned (alist-get 'isPinned (deltachat--fetch deltachat--account id))))
+    (deltachat-call-sync "set_pinned_message_state" deltachat--account id (if pinned :false t))
+    (message (if pinned "Unpinned" "Pinned"))
+    (deltachat--load-info)))
 
 (defun deltachat--count-of (n one other)
   (format (if (= n 1) one other) n))
@@ -877,7 +1012,7 @@ It shows the avatar, the name, and under it the subtitle and description."
   (let* ((line (frame-char-height))
          (char (frame-char-width))
          (height (* 2 line))
-         (width (window-body-width nil t))
+         (width (window-pixel-width))
          (avatar (and deltachat--avatar (file-readable-p deltachat--avatar) deltachat--avatar))
          (name (or (alist-get 'name deltachat--info) ""))
          ;; without an image, the first letter on the chat's color, as other clients do
@@ -892,8 +1027,8 @@ It shows the avatar, the name, and under it the subtitle and description."
                                             (delq nil (list deltachat--subtitle
                                                             (deltachat--one-line deltachat--description))))))
                      (and parts (deltachat--fit (string-join parts " | ") room))))
-         (fg (deltachat--color 'header-line :foreground))
-         (bg (deltachat--color 'header-line :background))
+         (fg (deltachat--color 'tab-line :foreground))
+         (bg (deltachat--color 'tab-line :background))
          (gray (deltachat--color 'shadow :foreground))
          (family (deltachat--color 'default :family))
          ;; a monospace glyph is about 0.6 of the font size wide; older SVG

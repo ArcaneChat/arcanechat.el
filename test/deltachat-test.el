@@ -455,6 +455,78 @@ Timers are not started; BODY calls `deltachat--flush' itself."
               (should (equal (deltachat--header-line 50) "Trip  3 members | New plans")))
           (kill-buffer buf))))))
 
+(ert-deftest deltachat-test-pinned-messages-banner ()
+  (defvar deltachat-test--msgs)
+  (let ((deltachat-test--msgs (list (deltachat-test--msg 1 'text "the plan\nin two lines")
+                                    (deltachat-test--msg 2 'text "the date")
+                                    (deltachat-test--msg 3 'text "the place")
+                                    (deltachat-test--msg 4 'text "chatter")))
+        ;; core lists them oldest first
+        (pinned '(1 2 3)))
+    (deltachat-test--with-server
+        (let ((answers (deltachat-test--answers 'deltachat-test--msgs)))
+          (lambda (method params)
+            (pcase method
+              ("get_pinned_messages" pinned)
+              ("set_pinned_message_state"
+               ;; false goes out as :false, which is not nil
+               (setq pinned (if (eq (nth 2 params) t) (append pinned (list (nth 1 params)))
+                              (delete (nth 1 params) pinned)))
+               nil)
+              (_ (funcall answers method params)))))
+      (let ((buf (deltachat--chat-buffer 1 10 t)))
+        (unwind-protect
+            (with-current-buffer buf
+              ;; the name moves up, the banner shows the most recent pin as 1/3
+              (should (equal tab-line-format '(:eval (deltachat--header-display))))
+              (should (equal (deltachat--pinned-banner 80) "1/3 | Alice: the place"))
+              (should (<= (string-width (deltachat--pinned-banner 20)) 20))
+              (should (string-suffix-p "…" (deltachat--pinned-banner 20)))
+              ;; the banner is a link: it goes to the message it shows, then shows the
+              ;; next older one; C-c C-j does the same from the keyboard
+              (should (eq (lookup-key deltachat-chat-mode-map (kbd "C-c C-j")) #'deltachat-pinned-next))
+              (deltachat-pinned-next)
+              (should (eql (get-text-property (point) 'deltachat-msg) 3))
+              (should (equal (deltachat--pinned-banner 80) "2/3 | Alice: the date"))
+              (deltachat-pinned-next)
+              (should (eql (get-text-property (point) 'deltachat-msg) 2))
+              (deltachat-pinned-next)
+              (should (eql (get-text-property (point) 'deltachat-msg) 1))
+              (should (equal (deltachat--pinned-banner 80) "1/3 | Alice: the place"))
+              ;; a click on the banner acts on the chat of the window clicked in
+              (set-window-buffer (selected-window) buf)
+              (let ((click (list 'mouse-1 (list (selected-window) 'header-line '(0 . 0) 0))))
+                (with-temp-buffer (deltachat-pinned-next click)))
+              (should (eql (get-text-property (point) 'deltachat-msg) 3))
+              (should (equal (deltachat--pinned-banner 80) "2/3 | Alice: the date"))
+              (setq deltachat--pinned-index 0)
+              ;; C-c C-b shows them as the chat does, oldest first; RET goes to one
+              (should (eq (lookup-key deltachat-chat-mode-map (kbd "C-c C-b")) #'deltachat-pinned-list))
+              (let ((list (deltachat-pinned-list)))
+                (with-current-buffer list
+                  (should (equal (buffer-string)
+                                 (mapconcat (lambda (m) (substring-no-properties (deltachat--format-message m)))
+                                            (seq-take deltachat-test--msgs 3) "")))
+                  (goto-char (point-min))
+                  (search-forward "the date")
+                  (deltachat-pinned-goto))
+                ;; the chat shows, at that message
+                (should (eq (window-buffer (selected-window)) buf))
+                (set-buffer buf)
+                (should (eql (get-text-property (point) 'deltachat-msg) 2))
+                (kill-buffer list))
+              ;; C-c C-t unpins the message at point; the last one gone, the banner goes
+              (should (eq (lookup-key deltachat-chat-mode-map (kbd "C-c C-t")) #'deltachat-pin))
+              (setf (alist-get 'isPinned (nth 1 deltachat-test--msgs)) t)
+              (deltachat-pin)
+              (should (equal (nthcdr 1 (assoc "set_pinned_message_state" calls)) '(1 2 :false)))
+              (should (equal (deltachat--pinned-banner 80) "1/2 | Alice: the place"))
+              (setq pinned nil)
+              (deltachat--load-info)
+              (should-not header-line-format)
+              (should-not (deltachat--pinned-banner 80)))
+          (kill-buffer buf))))))
+
 (ert-deftest deltachat-test-one-to-one-header-says-when-seen ()
   (deltachat-test--with-server
       (lambda (method _params)
@@ -512,7 +584,7 @@ Timers are not started; BODY calls `deltachat--flush' itself."
       (cl-letf (((symbol-function 'svg-image) (lambda (svg &rest _) (setq drawn svg) 'image))
                 ((symbol-function 'frame-char-height) (lambda (&rest _) 16))
                 ((symbol-function 'frame-char-width) (lambda (&rest _) 8))
-                ((symbol-function 'window-body-width) (lambda (&rest _) 600)))
+                ((symbol-function 'window-pixel-width) (lambda (&rest _) 600)))
         (deltachat--header-image)
         (let* ((texts (dom-by-tag drawn 'text))
                ;; the name alone on the first line, the rest on the second
@@ -529,7 +601,7 @@ Timers are not started; BODY calls `deltachat--flush' itself."
       (cl-letf (((symbol-function 'svg-image) (lambda (svg &rest _) (setq drawn svg) 'image))
                 ((symbol-function 'frame-char-height) (lambda (&rest _) 16))
                 ((symbol-function 'frame-char-width) (lambda (&rest _) 8))
-                ((symbol-function 'window-body-width) (lambda (&rest _) 600)))
+                ((symbol-function 'window-pixel-width) (lambda (&rest _) 600)))
         (deltachat--header-image)
         (let ((text (with-temp-buffer (svg-print drawn) (buffer-string))))
           (should-not (string-match-p "<image" text))

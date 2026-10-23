@@ -373,6 +373,32 @@
       (deltachat-e2e--wait "the group at Bob" (lambda () (deltachat-e2e--chat-named bob "Band")))
       (deltachat-e2e--wait "the group at Carol" (lambda () (deltachat-e2e--chat-named carol "Band"))))))
 
+(ert-deftest deltachat-e2e-pinned-messages-at-the-other-side ()
+  (deltachat-e2e--with-dir
+    (deltachat-start)
+    (pcase-let* ((`(,alice ,bob ,alice-chat ,bob-chat) (deltachat-e2e--pair))
+                 (bob-buf (deltachat--chat-buffer bob bob-chat t))
+                 (alice-buf (deltachat--chat-buffer alice alice-chat t)))
+      (dolist (n '(1 2 3))
+        (with-current-buffer alice-buf
+          (goto-char (point-max)) (insert (format "note %d" n)) (deltachat-return)))
+      (deltachat-e2e--wait "the notes at Bob" (lambda () (deltachat-e2e--has bob-buf "Alice: note 3")))
+      ;; Alice pins note 1, then note 3, with C-c C-t
+      (dolist (n '(1 3))
+        (deltachat-e2e--goto alice-buf (format "me: note %d" n))
+        (with-current-buffer alice-buf (deltachat-pin)))
+      (with-current-buffer alice-buf
+        (should (equal (deltachat--pinned-banner 80) "1/2 | me: note 3")))
+      ;; Bob's banner follows by itself, the last pinned on top
+      (deltachat-e2e--wait "the banner at Bob"
+                           (lambda () (with-current-buffer bob-buf
+                                        (equal (deltachat--pinned-banner 80) "1/2 | Alice: note 3"))))
+      (deltachat-e2e--goto alice-buf "me: note 3")
+      (with-current-buffer alice-buf (deltachat-pin))
+      (deltachat-e2e--wait "one pin left at Bob"
+                           (lambda () (with-current-buffer bob-buf
+                                        (equal (deltachat--pinned-banner 80) "1/1 | Alice: note 1")))))))
+
 (ert-deftest deltachat-e2e-two-profiles-chat ()
   (deltachat-e2e--with-dir
     (deltachat-start)

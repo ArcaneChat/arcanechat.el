@@ -114,6 +114,9 @@ In a chat:
 | C-c C-y    | accept the contact request                            |
 | C-c C-l    | the chat list                                         |
 | C-c C-q    | leave this group, or delete this chat                 |
+| C-c C-t    | pin the message at point, or unpin it                 |
+| C-c C-j    | go to the pinned message in the banner, which then shows the next older one |
+| C-c C-b    | the pinned messages as in the chat, oldest first; RET goes to one |
 | C-c C-n    | the members of this group or channel; RET opens a chat with one, d removes one, a adds |
 | C-c C-SPC  | go to the chat with new messages                      |
 
@@ -125,6 +128,12 @@ cut with `…` to fit the window.
 In a graphical Emacs with SVG support it is drawn two lines high,
 with the chat's image in front as a square, or for a chat without one,
 its first letter in white on the chat's color; in a terminal it is one line.
+
+Pinned messages show in a banner under the name, like `1/4 | Alice: the plan`,
+1 being the most recently pinned. A click on it, or `C-c C-j`, goes to that message,
+and the banner then shows the next older one.
+The name sits on the tab line to leave the header line for the banner,
+so in chat buffers it takes the place of `tab-line-mode` tabs.
 
 A shared contact (vCard) shows with its picture, or its first letter on its color,
 its name, and a `[Start Chat]` button that adds the contact and opens the chat.
