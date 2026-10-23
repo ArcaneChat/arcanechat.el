@@ -653,6 +653,51 @@
         (deltachat-list-toggle-read)
         (should (= (deltachat-call-sync "get_fresh_msg_cnt" alice alice-chat) 1))))))
 
+(ert-deftest deltachat-e2e-several-chats-at-once ()
+  (deltachat-e2e--with-dir
+    (deltachat-start)
+    (let* ((fay (deltachat-create-profile deltachat-e2e-relay "Fay"))
+           (gus (deltachat-create-profile deltachat-e2e-relay "Gus"))
+           (groups (mapcar (lambda (name) (deltachat-call-sync "create_group_chat" fay name :false)) '("one" "two")))
+           (list (deltachat)))
+      (with-current-buffer list
+        (deltachat-list-refresh)
+        (deltachat-e2e--wait "the groups" (lambda () (deltachat-e2e--in-list list "Fay" "two")))
+        ;; * on Fay's header marks all her chats, and e archives them in core
+        (goto-char (point-min))
+        (re-search-forward "^▾ .*Fay  ")
+        (deltachat-list-mark)
+        (should (= (length deltachat--list-marks)
+                   (length (deltachat-call-sync "get_chatlist_entries" fay :null :null :null))))
+        (should-not (seq-find (lambda (m) (eql (car m) gus)) deltachat--list-marks))
+        (deltachat-list-archive)
+        (dolist (group groups)
+          (should (alist-get 'archived (deltachat-call-sync "get_basic_chat_info" fay group))))
+        (should (deltachat-call-sync "get_chatlist_entries" gus :null :null :null))
+        ;; archived, they left the list and so the marks
+        (deltachat-e2e--wait "the list without them" (lambda () (not (deltachat-e2e--in-list list "Fay" "two"))))
+        (should-not deltachat--list-marks)))))
+
+(ert-deftest deltachat-e2e-delete-several-chats ()
+  (deltachat-e2e--with-dir
+    (deltachat-start)
+    (let* ((fay (deltachat-create-profile deltachat-e2e-relay "Fay"))
+           (groups (mapcar (lambda (name) (deltachat-call-sync "create_group_chat" fay name :false)) '("one" "two")))
+           (list (progn (deltachat-create-profile deltachat-e2e-relay "Gus") (deltachat))))
+      (with-current-buffer list
+        (deltachat-list-refresh)
+        (deltachat-e2e--wait "the groups" (lambda () (and (deltachat-e2e--in-list list "Fay" "one")
+                                                          (deltachat-e2e--in-list list "Fay" "two"))))
+        ;; the name, padded, not "one" in the device message's summary
+        (dolist (name '("one  " "two  "))
+          (deltachat-e2e--in-list list "Fay" name)
+          (deltachat-list-mark))
+        (cl-letf (((symbol-function 'read-multiple-choice) (lambda (_prompt options &rest _) (assq ?d options))))
+          (deltachat-list-leave))
+        (let ((left (deltachat-call-sync "get_chatlist_entries" fay :null :null :null)))
+          (dolist (group groups) (should-not (memql group left))))
+        (deltachat-e2e--wait "the list without them" (lambda () (not (deltachat-e2e--in-list list "Fay" "one  "))))))))
+
 (ert-deftest deltachat-e2e-two-profiles-chat ()
   (deltachat-e2e--with-dir
     (deltachat-start)

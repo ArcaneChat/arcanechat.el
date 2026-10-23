@@ -134,6 +134,9 @@ MESSAGE is the alist core returns for `get_message'.")
 (defface deltachat-fresh '((t :inherit bold))
   "Face of chats with new messages in the chat list.")
 
+(defface deltachat-marked '((t :inherit region))
+  "Face of marked chats in the chat list.")
+
 ;;;; JSON-RPC over the pipes of deltachat-rpc-server
 ;;
 ;; One JSON object per line each way.  Callbacks run from the process
@@ -1815,10 +1818,42 @@ A chat that cannot be left, like a one-to-one chat, can only be deleted."
   (deltachat--leave deltachat--account deltachat--chat))
 
 (defun deltachat-list-leave ()
-  "Leave the group on this line, or delete the chat, after asking."
+  "Leave the group on this line, or delete the chat, after asking.
+With marked chats, or chats in the active region, that goes for all of them."
   (interactive)
-  (pcase-let ((`(,account . ,chat) (deltachat--list-chat-at-point)))
-    (deltachat--leave account chat)))
+  (let ((targets (deltachat--list-targets)))
+    (if (cdr targets) (deltachat--leave-several targets)
+      (deltachat--leave (caar targets) (cdar targets)))))
+
+(defun deltachat--leave-several (targets)
+  "Ask once whether to leave the groups among TARGETS, delete all, or neither.
+TARGETS are (ACCOUNT . CHAT); chats that cannot be left can only be deleted."
+  (let* ((leavable (seq-filter (lambda (c)
+                                 (let ((full (deltachat-call-sync "get_full_chat_by_id" (car c) (cdr c))))
+                                   (and (member (alist-get 'chatType full) '("Group" "InBroadcast"))
+                                        (alist-get 'selfInGroup full))))
+                               targets))
+         (answer (car (read-multiple-choice
+                       (format "Delete %d chats?" (length targets))
+                       (if leavable
+                           `((?l "leave" ,(format "leave the %d groups among them, the others are told"
+                                                  (length leavable)))
+                             (?d "leave & delete" "leave the groups, then delete all the chats and their messages here")
+                             (?c "cancel" "do nothing"))
+                         '((?d "delete" "delete the chats and their messages here")
+                           (?c "cancel" "do nothing")))))))
+    (when (memq answer '(?l ?d))
+      (dolist (c leavable) (deltachat-call-sync "leave_group" (car c) (cdr c))))
+    (when (eq answer ?d)
+      (dolist (c targets)
+        (deltachat-call-sync "delete_chat" (car c) (cdr c))
+        (when-let* ((buf (deltachat--chat-buffer (car c) (cdr c))))
+          (with-current-buffer buf (setq deltachat--deleted t))
+          (kill-buffer buf))))
+    (when (memq answer '(?l ?d))
+      (message "%s %d chats" (if (eq answer ?d) "Deleted" "Left the groups among") (length targets)))
+    (deltachat--chatlist-changed)
+    answer))
 
 ;;;; Drafts
 
@@ -1980,6 +2015,8 @@ The file is copied under its real name first, since core keeps it under another.
   (define-key map (kbd "M") #'deltachat-list-mute-profile)
   (define-key map (kbd "p") #'deltachat-list-pin)
   (define-key map (kbd "r") #'deltachat-list-toggle-read)
+  (define-key map (kbd "*") #'deltachat-list-mark)
+  (define-key map (kbd "U") #'deltachat-list-unmark-all)
   (define-key map (kbd "I") #'deltachat-list-chat-invite-link)
   (define-key map (kbd "/") #'deltachat-list-search)
   (define-key map (kbd "C-c C-SPC") #'deltachat-next-unread))
@@ -2071,64 +2108,145 @@ A new group then offers the contacts to add."
       (kill-new link)
       (message "Copied invite link of %s: %s" name link))))
 
+(defun deltachat--list-name (targets)
+  "Name the chats TARGETS for a message: the name of one, or how many."
+  (if (cdr targets) (format "%d chats" (length targets))
+    (alist-get 'name (deltachat-call-sync "get_basic_chat_info" (caar targets) (cdar targets)))))
+
 (defun deltachat-list-mute ()
-  "Mute the chat on this line, for a time asked for with one key.
-A muted chat is unmuted."
+  "Mute the marked chats, or the chat on this line, for a time asked for
+with one key.  When all are muted, they are unmuted."
   (interactive)
-  (pcase-let* ((`(,account . ,chat) (deltachat--list-chat-at-point))
-               (info (deltachat-call-sync "get_basic_chat_info" account chat))
-               (name (alist-get 'name info))
-               (duration
-                (if (alist-get 'isMuted info)
-                    '((kind . "NotMuted"))
-                  (pcase (car (read-multiple-choice
-                               (format "Mute %s for" name)
-                               '((?h "1 hour") (?8 "8 hours") (?d "1 day") (?w "7 days")
-                                 (?f "forever") (?c "cancel"))))
-                    (?h '((kind . "Until") (duration . 3600)))
-                    (?8 '((kind . "Until") (duration . 28800)))
-                    (?d '((kind . "Until") (duration . 86400)))
-                    (?w '((kind . "Until") (duration . 604800)))
-                    (?f '((kind . "Forever")))))))
+  (let* ((targets (deltachat--list-targets))
+         (name (deltachat--list-name targets))
+         (duration
+          (if (seq-every-p (lambda (c) (alist-get 'isMuted (deltachat-call-sync "get_basic_chat_info" (car c) (cdr c))))
+                           targets)
+              '((kind . "NotMuted"))
+            (pcase (car (read-multiple-choice
+                         (format "Mute %s for" name)
+                         '((?h "1 hour") (?8 "8 hours") (?d "1 day") (?w "7 days")
+                           (?f "forever") (?c "cancel"))))
+              (?h '((kind . "Until") (duration . 3600)))
+              (?8 '((kind . "Until") (duration . 28800)))
+              (?d '((kind . "Until") (duration . 86400)))
+              (?w '((kind . "Until") (duration . 604800)))
+              (?f '((kind . "Forever")))))))
     (when duration
-      (deltachat-call-sync "set_chat_mute_duration" account chat duration)
+      (dolist (c targets) (deltachat-call-sync "set_chat_mute_duration" (car c) (cdr c) duration))
       (message "%s %s" (if (equal (alist-get 'kind duration) "NotMuted") "Unmuted" "Muted") name)
       (deltachat-list-refresh))))
 
-(defun deltachat-list-pin ()
-  "Pin the chat on this line to the top of the list, or unpin it if it is pinned."
-  (interactive)
-  (pcase-let* ((`(,account . ,chat) (deltachat--list-chat-at-point))
-               (info (deltachat-call-sync "get_basic_chat_info" account chat))
-               (pinned (alist-get 'pinned info)))
-    (deltachat-call-sync "set_chat_visibility" account chat (if pinned "Normal" "Pinned"))
-    (message "%s %s" (if pinned "Unpinned" "Pinned") (alist-get 'name info))
+(defun deltachat--list-set-visibility (field visibility done undone)
+  "Give the marked chats, or the chat on this line, VISIBILITY.
+When all already have it, as their FIELD says, they get \"Normal\" back.
+DONE and UNDONE are the words for the message."
+  (let* ((targets (deltachat--list-targets))
+         (name (deltachat--list-name targets))
+         (undo (seq-every-p (lambda (c) (alist-get field (deltachat-call-sync "get_basic_chat_info" (car c) (cdr c))))
+                            targets)))
+    (dolist (c targets)
+      (deltachat-call-sync "set_chat_visibility" (car c) (cdr c) (if undo "Normal" visibility)))
+    (message "%s %s" (if undo undone done) name)
     (deltachat-list-refresh)))
 
-(defun deltachat-list-toggle-read ()
-  "Mark the chat on this line read if it has new messages, else unread."
+(defun deltachat-list-pin ()
+  "Pin the marked chats, or the chat on this line, to the top of the list.
+When all are pinned, they are unpinned."
   (interactive)
-  (pcase-let* ((`(,account . ,chat) (deltachat--list-chat-at-point))
-               (fresh (> (or (deltachat-call-sync "get_fresh_msg_cnt" account chat) 0) 0)))
-    (if (not fresh)
-        (deltachat-call-sync "markfresh_chat" account chat)
-      (deltachat-call-sync "marknoticed_chat" account chat)
-      (setq deltachat--activity (assoc-delete-all (cons account chat) deltachat--activity))
-      (force-mode-line-update t)
-      (deltachat--close-notification account chat))
-    (message "Marked %s %s" (alist-get 'name (deltachat-call-sync "get_basic_chat_info" account chat))
-             (if fresh "read" "unread"))
+  (deltachat--list-set-visibility 'pinned "Pinned" "Pinned" "Unpinned"))
+
+(defun deltachat-list-toggle-read ()
+  "Mark the marked chats, or the chat on this line, read if one has
+new messages, else unread."
+  (interactive)
+  (let* ((targets (deltachat--list-targets))
+         (fresh (seq-some (lambda (c) (> (or (deltachat-call-sync "get_fresh_msg_cnt" (car c) (cdr c)) 0) 0))
+                          targets)))
+    (dolist (c targets)
+      (if (not fresh)
+          (deltachat-call-sync "markfresh_chat" (car c) (cdr c))
+        (deltachat-call-sync "marknoticed_chat" (car c) (cdr c))
+        (setq deltachat--activity (assoc-delete-all c deltachat--activity))
+        (deltachat--close-notification (car c) (cdr c))))
+    (force-mode-line-update t)
+    (message "Marked %s %s" (deltachat--list-name targets) (if fresh "read" "unread"))
     (deltachat-list-refresh)))
 
 (defun deltachat-list-archive ()
-  "Archive the chat on this line, or unarchive it if it is archived."
+  "Archive the marked chats, or the chat on this line.
+When all are archived, they are unarchived."
   (interactive)
-  (pcase-let* ((`(,account . ,chat) (deltachat--list-chat-at-point))
-               (info (deltachat-call-sync "get_basic_chat_info" account chat))
-               (archived (alist-get 'archived info)))
-    (deltachat-call-sync "set_chat_visibility" account chat (if archived "Normal" "Archived"))
-    (message "%s %s" (if archived "Unarchived" "Archived") (alist-get 'name info))
-    (deltachat-list-refresh)))
+  (deltachat--list-set-visibility 'archived "Archived" "Archived" "Unarchived"))
+
+(defvar-local deltachat--list-marks nil "The marked chats, each (ACCOUNT . CHAT).")
+
+(defun deltachat--list-chats-in (beg end)
+  "Return the chats on the lines from BEG to END."
+  (save-excursion
+    (goto-char beg)
+    (let (ids)
+      (while (< (point) end)
+        (let ((id (tabulated-list-get-id)))
+          (when (and id (not (keywordp (car id)))) (push id ids)))
+        (forward-line 1))
+      (nreverse ids))))
+
+(defun deltachat--list-targets ()
+  "Return the chats a command in the chat list acts on.
+That is the marked chats, else those in the active region, else the chat
+on this line."
+  (cond (deltachat--list-marks (reverse deltachat--list-marks))
+        ((use-region-p)
+         (or (deltachat--list-chats-in (save-excursion (goto-char (region-beginning)) (line-beginning-position))
+                                       (region-end))
+             (user-error "No chat in the region")))
+        (t (list (deltachat--list-chat-at-point)))))
+
+(defun deltachat-list-mark ()
+  "Mark the chat on this line for the next commands, or unmark it, and go on.
+On a profile header, that goes for all its chats shown;
+with an active region, for the chats in it."
+  (interactive)
+  (let* ((id (or (tabulated-list-get-id) (user-error "No chat here")))
+         (ids (cond ((use-region-p)
+                     (prog1 (deltachat--list-chats-in (save-excursion (goto-char (region-beginning))
+                                                                      (line-beginning-position))
+                                                      (region-end))
+                       (deactivate-mark)))
+                    ((keywordp (car id))
+                     (seq-filter (lambda (i) (eql (car i) (cadr id)))
+                                 (deltachat--list-chats-in (point-min) (point-max))))
+                    (t (list id))))
+         (unmark (and ids (seq-every-p (lambda (i) (member i deltachat--list-marks)) ids))))
+    (dolist (i ids)
+      (setq deltachat--list-marks (delete i deltachat--list-marks))
+      (unless unmark (push i deltachat--list-marks)))
+    (deltachat--list-show-marks)
+    (unless (keywordp (car id)) (forward-line 1))))
+
+(defun deltachat-list-unmark-all ()
+  "Unmark all chats."
+  (interactive)
+  (setq deltachat--list-marks nil)
+  (deltachat--list-show-marks))
+
+(defun deltachat--list-show-marks ()
+  "Show the marks on the chats in the list, and forget those no longer there."
+  (remove-overlays (point-min) (point-max) 'deltachat-mark t)
+  (let ((shown (deltachat--list-chats-in (point-min) (point-max))))
+    (setq deltachat--list-marks (seq-filter (lambda (i) (member i shown)) deltachat--list-marks)))
+  (save-excursion
+    (goto-char (point-min))
+    (while (not (eobp))
+      (when (member (tabulated-list-get-id) deltachat--list-marks)
+        (let ((line (make-overlay (line-beginning-position) (line-end-position)))
+              (tag (make-overlay (point) (1+ (point)))))
+          (overlay-put line 'deltachat-mark t)
+          (overlay-put line 'face 'deltachat-marked)
+          (overlay-put tag 'deltachat-mark t)
+          (overlay-put tag 'display "*")))
+      (forward-line 1))))
 
 (defun deltachat--list-chat-at-point ()
   "Return (ACCOUNT . CHAT) of the line in the chat list.
@@ -2457,7 +2575,8 @@ With IMAGES, its avatar shows; COLLAPSED says its chats are hidden."
                                                    (make-list (1- (length format)) "")))
                                     (unless collapsed (deltachat--chatlist-entries nil (list list) images)))))))
     (tabulated-list-init-header)
-    (deltachat--print-keeping-place)))
+    (deltachat--print-keeping-place)
+    (deltachat--list-show-marks)))
 
 (defun deltachat--print-keeping-place ()
   "Print the tabulated list, keeping point on its entry, or on its line if it went."

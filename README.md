@@ -87,6 +87,8 @@ In the chat list:
 | g         | refresh, telling core first to reconnect if needed |
 | u         | only chats with unread messages, again for all |
 | l         | leave the group on the line, or delete the chat |
+| *         | mark the chat on the line, or unmark it; on a profile header all its chats |
+| U         | unmark all chats                       |
 | r         | mark the chat on the line read if it has new messages, else unread |
 | p         | pin the chat on the line to the top, or unpin it |
 | e         | archive the chat on the line, or unarchive it    |
@@ -99,6 +101,13 @@ With several profiles, the chat list has a header for each, with its image, name
 and counts, over its chats, and each chat row starts with a bar in the profile's
 color; RET on a header, or TAB anywhere in its section, hides or shows its chats.
 A muted profile shows its name in gray with "(muted)" after it.
+
+`m`, `e`, `p`, `r` and `l` act on all marked chats, or without marks on the chats
+in the active region, else on the chat on the line. When all of them are
+muted, archived or pinned, they are unmuted, unarchived or unpinned;
+otherwise all get muted, archived or pinned. `r` marks them all read when one
+has new messages, else all unread. `l` asks once for all: leave the groups among
+them, leave them and delete all, or cancel. Marks stay until `U` or until the chats leave the list.
 The chat list shows the names in the chat's color, and in a graphical Emacs
 the chat's image, or its letter on its color, one line high in front of it;
 `deltachat-list-avatars` set to nil leaves the images out.
