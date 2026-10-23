@@ -536,16 +536,28 @@ NOW is the time to take as the present."
                          collect (cons id (deltachat--account-name id info))))
           (funcall fn deltachat--accounts)))))))
 
+(defvar-local deltachat--account nil)
+
+(defun deltachat--context-account ()
+  "Return the profile of the line in the chat list, or of this buffer, or nil."
+  (if (derived-mode-p 'deltachat-list-mode)
+      (let ((id (tabulated-list-get-id)))
+        (if (keywordp (car-safe id)) (cadr id) (car-safe id)))
+    deltachat--account))
+
 (defun deltachat--read-account (&optional prompt)
-  "Return the id of a profile, asking with PROMPT when there are several."
-  (let ((accounts (deltachat--accounts)))
+  "Return the id of a profile, asking with PROMPT when there are several.
+An empty answer takes the profile of the line in the chat list,
+or of this buffer."
+  (let* ((accounts (deltachat--accounts))
+         (choices (mapcar (lambda (a) (format "%d %s" (car a) (cdr a))) accounts))
+         (here (assq (deltachat--context-account) accounts))
+         (default (and here (format "%d %s" (car here) (cdr here)))))
     (cond ((null accounts) (user-error "No profile in %s yet" (deltachat--accounts-dir)))
           ((null (cdr accounts)) (caar accounts))
-          (t (let ((choice (completing-read (or prompt "Profile: ")
-                                            (mapcar (lambda (a) (format "%d %s" (car a) (cdr a)))
-                                                    accounts)
-                                            nil t)))
-               (string-to-number choice))))))
+          (t (string-to-number
+              (completing-read (format-prompt (or prompt "Profile") (and here (cdr here)))
+                               choices nil t nil nil default))))))
 
 (defun deltachat--new-account (setup)
   "Add a profile, call SETUP with its id, start it and return the id.
@@ -636,7 +648,6 @@ On the other device choose \"Add Second Device\" and copy the QR code text."
 (defvar-local deltachat--generation 0
   "Counts the loads of a buffer, so that only the newest one fills it.")
 
-(defvar-local deltachat--account nil)
 (defvar-local deltachat--chat nil)
 (defvar-local deltachat--info nil "The full chat info of the buffer's chat.")
 (defvar-local deltachat--prompt-marker nil)

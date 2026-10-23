@@ -2512,5 +2512,42 @@ Timers are not started; BODY calls `deltachat--flush' itself."
             (should-not asked)))
       (delete-directory dir t))))
 
+(ert-deftest deltachat-test-new-chat-in-the-profile-at-point ()
+  (let (prompted)
+    (deltachat-test--with-server
+        (lambda (method params)
+          (pcase method
+            ("get_all_account_ids" '(1 2))
+            ("get_account_info" (if (eql (car params) 1) '((kind . "Configured") (displayName . "Work"))
+                                  '((kind . "Configured") (displayName . "Home"))))
+            ("get_chatlist_entries" (if (eql (car params) 1) '(10) '(20)))
+            ("get_chatlist_items_by_entries"
+             (cl-loop for id across (nth 1 params)
+                      collect (cons (intern (number-to-string id))
+                                    `((kind . "ChatListItem") (id . ,id) (name . ,(format "chat %d" id))))))
+            ("create_broadcast" 30)))
+      ;; RET on the empty question takes the default
+      (cl-letf (((symbol-function 'completing-read)
+                 (lambda (prompt _coll &optional _pred _req _init _hist def) (setq prompted prompt) def))
+                ((symbol-function 'read-multiple-choice) (lambda (&rest _) '(?c "channel")))
+                ((symbol-function 'read-string) (lambda (&rest _) "News"))
+                ((symbol-function 'deltachat-open-chat) (lambda (&rest _) (current-buffer))))
+        (let ((buf (get-buffer-create "*deltachat*")))
+          (unwind-protect
+              (with-current-buffer buf
+                (deltachat-list-mode)
+                (set-window-buffer (selected-window) buf)
+                (deltachat-list-refresh)
+                ;; on a chat of Home, and on Work's header
+                (goto-char (point-min))
+                (search-forward "chat 20")
+                (deltachat-new-chat)
+                (should (equal (cdr (assoc "create_broadcast" calls)) '(2 "News")))
+                (should (string-match-p "Home" prompted))
+                (goto-char (point-min))
+                (deltachat-new-chat)
+                (should (equal (cdr (assoc "create_broadcast" calls)) '(1 "News"))))
+            (kill-buffer buf)))))))
+
 (provide 'deltachat-test)
 ;;; deltachat-test.el ends here
