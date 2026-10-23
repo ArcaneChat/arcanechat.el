@@ -76,7 +76,8 @@ In the chat list:
 
 | Key       | Does                                   |
 |-----------|----------------------------------------|
-| RET       | open the chat                          |
+| RET       | open the chat; on a profile header, hide or show its chats |
+| TAB       | hide or show the chats of the profile on the line |
 | g         | refresh, telling core first to reconnect if needed |
 | u         | only chats with unread messages, again for all |
 | l         | leave the group on the line, or delete the chat |
@@ -87,6 +88,9 @@ In the chat list:
 | n         | a new group or channel; a group then offers contacts to add |
 | c         | the contacts, RET on one opens the chat with it; / searches |
 
+With several profiles, the chat list has a header for each, with its image, name
+and counts, over its chats, and each chat row starts with a bar in the profile's
+color; RET on a header, or TAB anywhere in its section, hides or shows its chats.
 The chat list shows the names in the chat's color, and in a graphical Emacs
 the chat's image, or its letter on its color, one line high in front of it;
 `deltachat-list-avatars` set to nil leaves the images out.

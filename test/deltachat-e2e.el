@@ -35,6 +35,16 @@
              for item = (deltachat--lookup items id)
              when (equal (alist-get 'name item) name) return id)))
 
+(defun deltachat-e2e--in-list (list profile chat)
+  "Put point of the chat LIST on CHAT in the section of PROFILE; nil if not there."
+  (with-current-buffer list
+    (goto-char (point-min))
+    (and (re-search-forward (format "^[▾▸] .*%s  " (regexp-quote profile)) nil t)
+         (let ((end (save-excursion (if (re-search-forward "^[▾▸] " nil t) (match-beginning 0) (point-max)))))
+           (when (re-search-forward (format "^▌.*%s" (regexp-quote chat)) end t)
+             (beginning-of-line)
+             t)))))
+
 (defun deltachat-e2e--goto (buf regexp)
   "Put point of BUF on the message matching REGEXP."
   (with-current-buffer buf
@@ -264,7 +274,7 @@
             (deltachat-e2e--wait "the chat list" (lambda () (deltachat-e2e--has list "Book club")))
             (with-current-buffer list
               (goto-char (point-min))
-              (re-search-forward "Bob .*Book club")
+              (should (deltachat-e2e--in-list (current-buffer) "Bob" "Book club"))
               (deltachat-list-leave)))
           (should (equal offered '("delete" "cancel")))
           (should-not (deltachat-e2e--chat-named bob "Book club"))
@@ -290,14 +300,14 @@
                  (kill-ring nil))
       (deltachat-call-sync "misc_send_text_message" alice group "trail maps here")
       (let ((list (deltachat-list)))
-        (deltachat-e2e--wait "the group in the list" (lambda () (deltachat-e2e--has list "Alice +[0-9]* *Hiking")))
+        (deltachat-e2e--wait "the group in the list" (lambda () (deltachat-e2e--in-list list "Alice" "Hiking")))
         (with-current-buffer list
           (goto-char (point-min))
-          (re-search-forward "Alice +[0-9]* *Hiking")
+          (should (deltachat-e2e--in-list (current-buffer) "Alice" "Hiking"))
           (deltachat-list-chat-invite-link)
           ;; a one-to-one chat has none
           (goto-char (point-min))
-          (re-search-forward "Alice +[0-9]* *Bob ")
+          (should (deltachat-e2e--in-list (current-buffer) "Alice" "Bob "))
           (should-error (deltachat-list-chat-invite-link) :type 'user-error)))
       (deltachat-join bob (car kill-ring))
       (deltachat-e2e--wait "Bob in the group"
@@ -593,8 +603,9 @@
 
       ;; the chat list shows both profiles' chats
       (let ((list (deltachat-list)))
-        (deltachat-e2e--wait "the chat list" (lambda () (deltachat-e2e--has list "Alice +[0-9]* *Bob ")))
-        (should (deltachat-e2e--has list "Bob +[0-9]* *Alice ")))))
+        ;; a section per profile, each with its chat with the other
+        (deltachat-e2e--wait "the chat list" (lambda () (deltachat-e2e--in-list list "Alice" "Bob ")))
+        (should (deltachat-e2e--in-list list "Bob" "Alice ")))))
   (should-not (process-live-p deltachat--process)))
 
 (provide 'deltachat-e2e)

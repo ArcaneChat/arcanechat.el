@@ -1775,6 +1775,58 @@ Timers are not started; BODY calls `deltachat--flush' itself."
               (should-not (deltachat--list-avatar '((name . "x") (color . "#000000"))))))
         (delete-file file)))))
 
+(ert-deftest deltachat-test-chat-list-grouped-by-profile ()
+  (deltachat-test--with-server
+      (lambda (method params)
+        (pcase method
+          ("get_all_account_ids" '(1 2))
+          ("get_account_info" (if (eql (car params) 1)
+                                  '((kind . "Configured") (displayName . "Work") (color . "#aa3300"))
+                                '((kind . "Configured") (displayName . "Home") (color . "#0033aa"))))
+          ("get_chatlist_entries" (if (eql (car params) 1) '(10 11) '(20)))
+          ("get_chatlist_items_by_entries"
+           (cl-loop for id across (nth 1 params)
+                    collect (cons (intern (number-to-string id))
+                                  `((kind . "ChatListItem") (id . ,id) (name . ,(format "chat %d" id))
+                                    (freshMessageCounter . ,(if (eql id 11) 2 0))))))))
+    (let ((buf (get-buffer-create "*deltachat*")))
+      (unwind-protect
+          (with-current-buffer buf
+            (deltachat-list-mode)
+            (set-window-buffer (selected-window) buf)
+            (deltachat-list-refresh)
+            ;; no profile column; a header over each profile's chats
+            (should-not (seq-find (lambda (column) (equal (car column) "Profile")) tabulated-list-format))
+            (should (string-match-p "\\`▾ Work +2 chats, 2 new\n.*chat 10 *\n.*chat 11 *\n▾ Home +1 chat\n.*chat 20 *\n\\'"
+                                    (buffer-string)))
+            ;; each chat row starts with a bar in its profile's color
+            (goto-char (point-min))
+            (search-forward "chat 20")
+            (beginning-of-line)
+            (should (equal (char-after) ?▌))
+            (should (equal (plist-get (get-text-property (point) 'face) :foreground) "#0033aa"))
+            (should (equal (tabulated-list-get-id) '(2 . 20)))
+            ;; chat commands on a header refuse
+            (goto-char (point-min))
+            (should-error (deltachat-list-open) :type 'user-error)
+            (should-error (deltachat-list-mute) :type 'user-error)
+            ;; RET on a header collapses its profile, and expands it again
+            (deltachat-list-open-or-toggle)
+            (should (string-match-p "\\`▸ Work +2 chats, 2 new\n▾ Home" (buffer-string)))
+            (should (equal (tabulated-list-get-id) '(:profile 1)))
+            ;; collapsed stays collapsed when the list loads again
+            (deltachat-list-refresh)
+            (should (string-match-p "\\`▸ Work" (buffer-string)))
+            (deltachat-list-open-or-toggle)
+            (should (string-match-p "\\`▾ Work.*\n.*chat 10" (buffer-string)))
+            ;; TAB on a chat collapses its profile and lands on the header
+            (goto-char (point-min))
+            (search-forward "chat 11")
+            (deltachat-list-toggle-profile)
+            (should (string-match-p "\\`▸ Work" (buffer-string)))
+            (should (equal (tabulated-list-get-id) '(:profile 1))))
+        (kill-buffer buf)))))
+
 (ert-deftest deltachat-test-events-never-wait-for-the-server ()
   (defvar deltachat-test--msgs)
   (let ((deltachat-test--msgs (list (deltachat-test--msg 1))))

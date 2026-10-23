@@ -26,6 +26,7 @@
 
 (require 'cl-lib)
 (require 'subr-x)
+(require 'seq)
 (require 'button)
 (require 'tabulated-list)
 (require 'text-property-search)
@@ -484,7 +485,11 @@ NOW is the time to take as the present."
                      when (equal (alist-get 'kind info) "Configured")
                      collect (cons id (deltachat--account-name id info))))))
 
+(defvar deltachat--account-infos (make-hash-table)
+  "The account info of each profile, for its color and image.")
+
 (defun deltachat--account-name (id info)
+  (puthash id info deltachat--account-infos)
   (or (alist-get 'displayName info) (format "profile %d" id)))
 
 (defun deltachat--with-accounts (fn)
@@ -1778,7 +1783,7 @@ A chat that cannot be left, like a one-to-one chat, can only be deleted."
 (defun deltachat-list-leave ()
   "Leave the group on this line, or delete the chat, after asking."
   (interactive)
-  (pcase-let ((`(,account . ,chat) (or (tabulated-list-get-id) (user-error "No chat here"))))
+  (pcase-let ((`(,account . ,chat) (deltachat--list-chat-at-point)))
     (deltachat--leave account chat)))
 
 ;;;; Drafts
@@ -1921,7 +1926,8 @@ The file is copied under its real name first, since core keeps it under another.
 ;; bound outside the defvar, so that loading a new version updates them
 (let ((map deltachat-list-mode-map))
   (set-keymap-parent map tabulated-list-mode-map)
-  (define-key map (kbd "RET") #'deltachat-list-open)
+  (define-key map (kbd "RET") #'deltachat-list-open-or-toggle)
+  (define-key map (kbd "TAB") #'deltachat-list-toggle-profile)
   (define-key map (kbd "g") #'deltachat-list-refresh)
   (define-key map (kbd "a") #'deltachat-list-accept)
   (define-key map (kbd "j") #'deltachat-join)
@@ -2010,7 +2016,7 @@ A new group then offers the contacts to add."
 (defun deltachat-list-chat-invite-link ()
   "Copy the invite link of the group or channel on this line."
   (interactive)
-  (pcase-let* ((`(,account . ,chat) (or (tabulated-list-get-id) (user-error "No chat here")))
+  (pcase-let* ((`(,account . ,chat) (deltachat--list-chat-at-point))
                (full (deltachat-call-sync "get_full_chat_by_id" account chat))
                (name (alist-get 'name full)))
     ;; core still makes a link for a group I left, which could let nobody in
@@ -2029,7 +2035,7 @@ A new group then offers the contacts to add."
   "Mute the chat on this line, for a time asked for with one key.
 A muted chat is unmuted."
   (interactive)
-  (pcase-let* ((`(,account . ,chat) (or (tabulated-list-get-id) (user-error "No chat here")))
+  (pcase-let* ((`(,account . ,chat) (deltachat--list-chat-at-point))
                (info (deltachat-call-sync "get_basic_chat_info" account chat))
                (name (alist-get 'name info))
                (duration
@@ -2052,7 +2058,7 @@ A muted chat is unmuted."
 (defun deltachat-list-pin ()
   "Pin the chat on this line to the top of the list, or unpin it if it is pinned."
   (interactive)
-  (pcase-let* ((`(,account . ,chat) (or (tabulated-list-get-id) (user-error "No chat here")))
+  (pcase-let* ((`(,account . ,chat) (deltachat--list-chat-at-point))
                (info (deltachat-call-sync "get_basic_chat_info" account chat))
                (pinned (alist-get 'pinned info)))
     (deltachat-call-sync "set_chat_visibility" account chat (if pinned "Normal" "Pinned"))
@@ -2062,12 +2068,79 @@ A muted chat is unmuted."
 (defun deltachat-list-archive ()
   "Archive the chat on this line, or unarchive it if it is archived."
   (interactive)
-  (pcase-let* ((`(,account . ,chat) (or (tabulated-list-get-id) (user-error "No chat here")))
+  (pcase-let* ((`(,account . ,chat) (deltachat--list-chat-at-point))
                (info (deltachat-call-sync "get_basic_chat_info" account chat))
                (archived (alist-get 'archived info)))
     (deltachat-call-sync "set_chat_visibility" account chat (if archived "Normal" "Archived"))
     (message "%s %s" (if archived "Unarchived" "Archived") (alist-get 'name info))
     (deltachat-list-refresh)))
+
+(defun deltachat--list-chat-at-point ()
+  "Return (ACCOUNT . CHAT) of the line in the chat list.
+A profile header is refused."
+  (let ((id (or (tabulated-list-get-id) (user-error "No chat here"))))
+    (when (keywordp (car id)) (user-error "That is a profile, not a chat"))
+    id))
+
+(defvar-local deltachat--list-collapsed nil "The profiles whose chats the list hides.")
+(defvar-local deltachat--list-last nil "The last ACCOUNTS and LISTS printed, for toggling.")
+(defvar-local deltachat--list-colors nil "The color of each profile, as an alist.")
+
+(defun deltachat-list-toggle-profile ()
+  "Hide the chats of the profile on this line, or show them again."
+  (interactive)
+  (let* ((id (or (tabulated-list-get-id) (user-error "No chat here")))
+         (account (if (keywordp (car id)) (cadr id) (car id))))
+    (setq deltachat--list-collapsed
+          (if (memql account deltachat--list-collapsed) (delq account deltachat--list-collapsed)
+            (cons account deltachat--list-collapsed)))
+    (when deltachat--list-last (apply #'deltachat--print-list deltachat--list-last))
+    ;; the cursor on the header of that profile
+    (goto-char (point-min))
+    (while (and (not (equal (tabulated-list-get-id) (list :profile account))) (zerop (forward-line 1))))
+    (dolist (w (get-buffer-window-list (current-buffer) nil t)) (set-window-point w (point)))))
+
+(defun deltachat-list-open-or-toggle ()
+  "Open the chat on this line; on a profile header, hide or show its chats."
+  (interactive)
+  (if (keywordp (car-safe (tabulated-list-get-id)))
+      (deltachat-list-toggle-profile)
+    (deltachat-list-open)))
+
+(defun deltachat--list-print-entry (id cols)
+  "Print the chat list line ID with COLS.
+That is a profile header, or a chat with its profile's bar in front."
+  (if (keywordp (car id))
+      (let ((start (point)))
+        (insert (aref cols 0) "\n")
+        (add-text-properties start (point) `(tabulated-list-id ,id tabulated-list-entry ,cols)))
+    (let ((start (point))
+          (color (alist-get (car id) deltachat--list-colors)))
+      (tabulated-list-print-entry id cols)
+      (when color
+        (save-excursion
+          (goto-char start)
+          (delete-char 1)
+          (insert (propertize "▌" 'face `(:foreground ,color)
+                              'tabulated-list-id id 'tabulated-list-entry cols)))))))
+
+(defun deltachat--list-header (account ids items images collapsed)
+  "Return the header line of the profile ACCOUNT, over its chats IDS with ITEMS.
+With IMAGES, its avatar shows; COLLAPSED says its chats are hidden."
+  (let* ((info (gethash (car account) deltachat--account-infos))
+         (color (alist-get 'color info))
+         (chats (seq-count (lambda (id) (equal (alist-get 'kind (deltachat--lookup items id)) "ChatListItem")) ids))
+         (fresh (apply #'+ (mapcar (lambda (id) (or (alist-get 'freshMessageCounter (deltachat--lookup items id)) 0))
+                                   ids)))
+         (avatar (and images (deltachat--list-avatar `((avatarPath . ,(alist-get 'profileImage info))
+                                                       (name . ,(cdr account)) (color . ,color))))))
+    (concat (if collapsed "▸ " "▾ ")
+            (when avatar (concat avatar " "))
+            (propertize (cdr account) 'face (if color `(:foreground ,color :weight bold) 'bold))
+            "  "
+            (propertize (concat (deltachat--count-of chats "%d chat" "%d chats")
+                                (when (> fresh 0) (format ", %d new" fresh)))
+                        'face 'shadow))))
 
 (defun deltachat--refresh-list-async ()
   "Load the chat list again if it is on screen, else when it shows next."
@@ -2096,13 +2169,30 @@ A muted chat is unmuted."
 (defun deltachat--print-list (accounts lists)
   "Show the chat LISTS, each (ACCOUNT IDS ITEMS), of ACCOUNTS."
   (deltachat--in (get-buffer "*deltachat*")
-    (let ((images (and deltachat-list-avatars (display-images-p) (image-type-available-p 'svg))))
-      (setq tabulated-list-format
-            (vconcat (when (cdr accounts) '(("Profile" 12 nil)))
-                     '(("New" 4 nil :right-align t))
-                     (when images '(("" 2 nil)))
-                     '(("Chat" 28 nil) ("Last message" 0 nil))))
-      (setq tabulated-list-entries (deltachat--chatlist-entries (cdr accounts) lists images)))
+    (setq deltachat--list-last (list accounts lists))
+    (let* ((images (and deltachat-list-avatars (display-images-p) (image-type-available-p 'svg)))
+           (format (vconcat '(("New" 4 nil :right-align t))
+                            (when images '(("" 2 nil)))
+                            '(("Chat" 28 nil) ("Last message" 0 nil))))
+           (several (cdr accounts))
+           (filtered (or deltachat--list-query deltachat--list-archived)))
+      (setq tabulated-list-format format
+            tabulated-list-printer #'deltachat--list-print-entry
+            deltachat--list-colors
+            (and several (mapcar (lambda (a) (cons (car a) (alist-get 'color (gethash (car a) deltachat--account-infos))))
+                                 accounts)))
+      ;; with several profiles, each gets a header over its chats
+      (setq tabulated-list-entries
+            (if (not several)
+                (deltachat--chatlist-entries nil lists images)
+              (cl-loop for list in lists
+                       for (account ids items) = list
+                       for collapsed = (memql (car account) deltachat--list-collapsed)
+                       unless (and filtered (null ids))
+                       append (cons (list (list :profile (car account))
+                                          (vconcat (list (deltachat--list-header account ids items images collapsed))
+                                                   (make-list (1- (length format)) "")))
+                                    (unless collapsed (deltachat--chatlist-entries nil (list list) images)))))))
     (tabulated-list-init-header)
     (deltachat--print-keeping-place)))
 
@@ -2222,13 +2312,13 @@ as after waking up, so that it reconnects right away."
 (defun deltachat-list-open ()
   "Open the chat on this line."
   (interactive)
-  (pcase-let ((`(,account . ,chat) (or (tabulated-list-get-id) (user-error "No chat here"))))
+  (pcase-let ((`(,account . ,chat) (deltachat--list-chat-at-point)))
     (deltachat-open-chat account chat)))
 
 (defun deltachat-list-accept ()
   "Accept the contact request on this line."
   (interactive)
-  (pcase-let ((`(,account . ,chat) (or (tabulated-list-get-id) (user-error "No chat here"))))
+  (pcase-let ((`(,account . ,chat) (deltachat--list-chat-at-point)))
     (deltachat-call-sync "accept_chat" account chat)
     (deltachat-list-refresh)))
 
