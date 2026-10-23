@@ -22,7 +22,10 @@ It is one file and needs no other Emacs packages.
 
     or put the file on the `load-path` and `(require 'deltachat)`.
 
-3.  Configure where the server and the profiles are:
+3.  Nothing more is needed when `deltachat-rpc-server` is on the `PATH`
+    (the `exec-path` of Emacs): the first `M-x deltachat` asks for the accounts
+    directory, suggesting `~/.emacs.d/deltachat`, and offers to save the answer.
+    To set either beforehand:
 
     ```elisp
     (setq deltachat-rpc-server "~/.local/bin/deltachat-rpc-server"
@@ -31,7 +34,6 @@ It is one file and needs no other Emacs packages.
 
     An accounts directory can be open in one process only,
     so Emacs needs one of its own, not the one Delta Chat Desktop uses.
-    The default is `~/.emacs.d/deltachat`.
 
 `M-x deltachat` starts the server and shows the chat list.
 The chat list buffer `*deltachat*` holds the connection, as ERC's server buffer does:

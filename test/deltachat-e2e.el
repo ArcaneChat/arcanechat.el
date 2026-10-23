@@ -662,7 +662,14 @@
            (list (deltachat)))
       (with-current-buffer list
         (deltachat-list-refresh)
+        ;; all of Fay's chats in the list, not just the groups
         (deltachat-e2e--wait "the groups" (lambda () (deltachat-e2e--in-list list "Fay" "two")))
+        (deltachat-e2e--wait "all of Fay's chats"
+                             (lambda ()
+                               (deltachat-list-refresh)
+                               (accept-process-output nil 0.2)
+                               (= (seq-count (lambda (id) (eql (car id) fay)) (deltachat--list-chats-in (point-min) (point-max)))
+                                  (length (deltachat-call-sync "get_chatlist_entries" fay :null :null :null)))))
         ;; * on Fay's header marks all her chats, and e archives them in core
         (goto-char (point-min))
         (re-search-forward "^▾ .*Fay  ")

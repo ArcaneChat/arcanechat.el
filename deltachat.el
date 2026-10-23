@@ -16,6 +16,9 @@
 ;; `deltachat-add-second-device' with the QR code text of a phone,
 ;; or `deltachat-create-profile' for a fresh profile on a chatmail relay.
 ;;
+;; deltachat-rpc-server is taken from the `exec-path', and the accounts
+;; directory is asked for on the first start, unless they are set:
+;;
 ;;   (setq deltachat-rpc-server "~/.local/bin/deltachat-rpc-server"
 ;;         deltachat-accounts-dir "~/.local/share/deltachat-emacs")
 ;;
@@ -42,14 +45,16 @@
   :group 'comm
   :prefix "deltachat-")
 
-(defcustom deltachat-rpc-server "deltachat-rpc-server"
-  "The deltachat-rpc-server program, a name on variable `exec-path' or a file name."
-  :type 'string)
+(defcustom deltachat-rpc-server nil
+  "The deltachat-rpc-server program, a name on variable `exec-path' or a file name.
+nil is deltachat-rpc-server on the `exec-path'."
+  :type '(choice (const :tag "deltachat-rpc-server on the exec-path" nil) string))
 
-(defcustom deltachat-accounts-dir (locate-user-emacs-file "deltachat")
+(defcustom deltachat-accounts-dir nil
   "The accounts directory deltachat-rpc-server opens.
-It holds the profiles, and only one process at a time can use it."
-  :type 'directory)
+It holds the profiles, and only one process at a time can use it.
+nil asks for it on the first start, and offers to save the answer."
+  :type '(choice (const :tag "Ask" nil) directory))
 
 (defcustom deltachat-history 50
   "How many messages a chat buffer shows when it opens."
@@ -413,11 +418,23 @@ NOW is the time to take as the present."
     (setq deltachat--last-tick now)))
 
 (defun deltachat--server-program ()
-  (let ((name (expand-file-name deltachat-rpc-server)))
-    (or (and (file-executable-p name) (not (file-directory-p name)) name)
-        (executable-find deltachat-rpc-server)
-        (user-error "Cannot find deltachat-rpc-server %S, see `deltachat-rpc-server'"
-                    deltachat-rpc-server))))
+  (let* ((program (or deltachat-rpc-server "deltachat-rpc-server"))
+         ;; a bare name is looked up on the exec-path, not in this directory
+         (name (and (file-name-directory program) (expand-file-name program))))
+    (or (and name (file-executable-p name) (not (file-directory-p name)) name)
+        (and (not name) (executable-find program))
+        (user-error "Cannot find %s, install it or set `deltachat-rpc-server'" program))))
+
+(defun deltachat--accounts-dir ()
+  "Return `deltachat-accounts-dir', asking for it when it is not set."
+  (or deltachat-accounts-dir
+      (let ((dir (expand-file-name
+                  (read-directory-name "Accounts directory for Delta Chat (a new one, not Desktop's): "
+                                       (file-name-as-directory (locate-user-emacs-file "deltachat"))))))
+        (setq deltachat-accounts-dir dir)
+        (when (y-or-n-p (format "Keep %s as `deltachat-accounts-dir' for next time? " dir))
+          (customize-save-variable 'deltachat-accounts-dir dir))
+        dir)))
 
 (defun deltachat-start ()
   "Start deltachat-rpc-server on `deltachat-accounts-dir', unless it runs."
@@ -425,7 +442,7 @@ NOW is the time to take as the present."
   (unless (process-live-p deltachat--process)
     (let ((program (deltachat--server-program))
           (process-environment
-           (cons (concat "DC_ACCOUNTS_PATH=" (expand-file-name deltachat-accounts-dir))
+           (cons (concat "DC_ACCOUNTS_PATH=" (expand-file-name (deltachat--accounts-dir)))
                  process-environment))
           (stderr (get-buffer-create " *deltachat-stderr*")))
       (with-current-buffer stderr (erase-buffer))
@@ -522,7 +539,7 @@ NOW is the time to take as the present."
 (defun deltachat--read-account (&optional prompt)
   "Return the id of a profile, asking with PROMPT when there are several."
   (let ((accounts (deltachat--accounts)))
-    (cond ((null accounts) (user-error "No profile in %s yet" deltachat-accounts-dir))
+    (cond ((null accounts) (user-error "No profile in %s yet" (deltachat--accounts-dir)))
           ((null (cdr accounts)) (caar accounts))
           (t (let ((choice (completing-read (or prompt "Profile: ")
                                             (mapcar (lambda (a) (format "%d %s" (car a) (cdr a)))

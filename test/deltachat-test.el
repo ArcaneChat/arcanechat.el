@@ -2479,5 +2479,38 @@ Timers are not started; BODY calls `deltachat--flush' itself."
                 (should (equal (car (sent)) "three"))))
           (kill-buffer buf))))))
 
+(ert-deftest deltachat-test-server-and-accounts-dir-defaults ()
+  (let* ((dir (make-temp-file "deltachat-test-" t))
+         (default-directory (file-name-as-directory dir))
+         (decoy (expand-file-name "deltachat-rpc-server" dir))
+         found asked saved)
+    (with-temp-file decoy (insert "#!/bin/sh\n"))
+    (set-file-modes decoy #o755)
+    (unwind-protect
+        (cl-letf (((symbol-function 'executable-find) (lambda (name) (setq found name) "/usr/bin/deltachat-rpc-server"))
+                  ((symbol-function 'read-directory-name) (lambda (&rest args) (setq asked args) "~/dc-accounts/"))
+                  ((symbol-function 'y-or-n-p) #'always)
+                  ((symbol-function 'customize-save-variable) (lambda (var value &rest _) (setq saved (list var value)))))
+          ;; unset, the server is the one on PATH, not a file of that name here
+          (let ((deltachat-rpc-server nil))
+            (should (equal (deltachat--server-program) "/usr/bin/deltachat-rpc-server"))
+            (should (equal found "deltachat-rpc-server")))
+          (let ((deltachat-rpc-server "deltachat-rpc-server"))
+            (should (equal (deltachat--server-program) "/usr/bin/deltachat-rpc-server")))
+          ;; a file name is taken as it is
+          (let ((deltachat-rpc-server decoy))
+            (should (equal (deltachat--server-program) decoy)))
+          ;; unset, the accounts directory is asked for, and kept
+          (let ((deltachat-accounts-dir nil))
+            (should (equal (deltachat--accounts-dir) (expand-file-name "~/dc-accounts/")))
+            (should asked)
+            (should (equal deltachat-accounts-dir (expand-file-name "~/dc-accounts/")))
+            (should (equal saved (list 'deltachat-accounts-dir (expand-file-name "~/dc-accounts/"))))
+            ;; and not asked again
+            (setq asked nil)
+            (deltachat--accounts-dir)
+            (should-not asked)))
+      (delete-directory dir t))))
+
 (provide 'deltachat-test)
 ;;; deltachat-test.el ends here
