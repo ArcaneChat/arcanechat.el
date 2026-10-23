@@ -655,6 +655,7 @@ It shows above the prompt.")
   (define-key map (kbd "C-c C-j") #'deltachat-pinned-next)
   (define-key map (kbd "C-c C-t") #'deltachat-pin)
   (define-key map (kbd "C-c C-f") #'deltachat-forward)
+  (define-key map (kbd "C-c C-m") #'deltachat-mark-message)
   (define-key map (kbd "C-c C-SPC") #'deltachat-next-unread))
 
 (define-derived-mode deltachat-chat-mode text-mode "DC"
@@ -1138,6 +1139,8 @@ It shows the avatar, the name, and under it the subtitle and description."
                (deltachat--call-k "get_messages" (list account (vconcat ids))
                                   (lambda (msgs) (fill all ids msgs)))))))))))
 
+(defvar-local deltachat--marked nil "The ids of the marked messages of this chat.")
+
 (defun deltachat--fill (all ids msgs)
   "Show the messages IDS, out of ALL of the chat, from the map MSGS.
 The input stays as it is."
@@ -1168,6 +1171,8 @@ The input stays as it is."
     (goto-char (if here (+ deltachat--input-marker here) (point-max)))
     (dolist (w windows)
       (set-window-point (car w) (if (cdr w) (+ deltachat--input-marker (cdr w)) (point-max))))
+    (setq deltachat--marked (seq-filter (lambda (id) (memql id ids)) deltachat--marked))
+    (deltachat--show-msg-marks)
     (set-buffer-modified-p nil)))
 
 (defun deltachat--draw-prompt ()
@@ -1484,6 +1489,9 @@ SHOWN is the list of the chat's message ids, asked for when not given."
       (when show
         (goto-char (if region (car region) deltachat--prompt-marker))
         (insert (deltachat--format-message msg))))
+    (when (or deltachat--marked (overlays-in (point-min) (point-max)))
+      (unless show (setq deltachat--marked (delq id deltachat--marked)))
+      (deltachat--show-msg-marks))
     (set-buffer-modified-p nil)))
 
 (defun deltachat--fetch (account id)
@@ -1683,6 +1691,47 @@ of the message."
     (message "No new messages")))
 
 ;;;; Commands in a chat buffer
+
+(defun deltachat--show-msg-marks ()
+  "Highlight the marked messages."
+  (remove-overlays (point-min) (point-max) 'deltachat-mark t)
+  (dolist (id deltachat--marked)
+    (when-let* ((region (deltachat--message-region id)))
+      (let ((o (make-overlay (car region) (cdr region))))
+        (overlay-put o 'deltachat-mark t)
+        (overlay-put o 'face 'deltachat-marked)))))
+
+(defun deltachat-mark-message (unmark-all)
+  "Mark the message at point for the next commands, or unmark it, and go on.
+With an active region, that goes for the messages in it; with prefix
+argument UNMARK-ALL, all messages are unmarked."
+  (interactive "P")
+  (let ((ids (cond (unmark-all nil)
+                   ((use-region-p) (prog1 (deltachat--msgs-in (region-beginning) (region-end)) (deactivate-mark)))
+                   (t (list (deltachat--msg-at-point))))))
+    (if unmark-all (setq deltachat--marked nil)
+      (let ((unmark (and ids (seq-every-p (lambda (id) (memql id deltachat--marked)) ids))))
+        (dolist (id ids)
+          (setq deltachat--marked (delq id deltachat--marked))
+          (unless unmark (push id deltachat--marked)))
+        (when (= (length ids) 1)
+          (goto-char (cdr (deltachat--message-region (car ids)))))))
+    (deltachat--show-msg-marks)
+    (message (if deltachat--marked
+                 (format "%s marked; C-u C-c C-m unmarks all"
+                         (deltachat--count-of (length deltachat--marked) "%d message" "%d messages"))
+               "No message marked"))))
+
+(defun deltachat--msg-targets ()
+  "Return the ids of the messages a command acts on, oldest first.
+That is the marked messages, else those in the active region, else the
+message at point."
+  (cond (deltachat--marked
+         (sort (copy-sequence deltachat--marked)
+               (lambda (a b) (< (or (car (deltachat--message-region a)) 0) (or (car (deltachat--message-region b)) 0)))))
+        ((use-region-p) (or (deltachat--msgs-in (region-beginning) (region-end))
+                            (user-error "No message in the region")))
+        (t (list (deltachat--msg-at-point)))))
 
 (defun deltachat--msg-at-point ()
   (or (get-text-property (point) 'deltachat-msg)
@@ -1935,13 +1984,18 @@ this is a plain reply."
   (deltachat-call-sync "send_edit_request" deltachat--account (deltachat--msg-at-point) text))
 
 (defun deltachat-delete (everyone)
-  "Delete the message at point here.\nWith prefix argument EVERYONE, delete it for all members."
+  "Delete the message at point here, or the marked ones, or those in the region.
+With prefix argument EVERYONE, delete them for all members."
   (interactive "P")
-  (let ((id (deltachat--msg-at-point)))
-    (when (yes-or-no-p (if everyone "Delete this message for everyone? " "Delete this message here? "))
-      (deltachat-call-sync (if everyone "delete_messages_for_all" "delete_messages")
-                           deltachat--account (vector id))
-      (deltachat--put-message id nil))))
+  (let* ((ids (deltachat--msg-targets))
+         (what (if (cdr ids) (format "these %d messages" (length ids)) "this message")))
+    (when (yes-or-no-p (if everyone (format "Delete %s for everyone? " what) (format "Delete %s here? " what)))
+      (condition-case err
+          (deltachat-call-sync (if everyone "delete_messages_for_all" "delete_messages")
+                               deltachat--account (vconcat ids))
+        (error (user-error "%s" (error-message-string err))))
+      (deactivate-mark)
+      (dolist (id ids) (deltachat--put-message id nil)))))
 
 (defun deltachat--file-at-point ()
   (or (get-text-property (point) 'deltachat-file)
@@ -1968,16 +2022,47 @@ The file is copied under its real name first, since core keeps it under another.
     (message "Opened %s" name)))
 
 (defun deltachat-save-attachment (target)
-  "Copy the file of the message at point to TARGET."
+  "Copy the file of the message at point to TARGET.
+With marked messages, or messages in the region, their files go into the
+directory TARGET under their names."
   (interactive
-   (let ((msg (deltachat--fetch deltachat--account (deltachat--msg-at-point))))
-     (unless (alist-get 'file msg) (user-error "This message has no file"))
-     (list (read-file-name "Save to: " nil nil nil (alist-get 'fileName msg)))))
-  (let ((file (deltachat--file-at-point)))
-    (copy-file file (if (file-directory-p target)
-                        (expand-file-name (file-name-nondirectory file) target)
-                      target)
-               1)))
+   (let ((ids (deltachat--msg-targets)))
+     (if (cdr ids)
+         (list (read-directory-name "Save the files to directory: "))
+       (let ((msg (deltachat--fetch deltachat--account (car ids))))
+         (unless (alist-get 'file msg) (user-error "This message has no file"))
+         (list (read-file-name "Save to: " nil nil nil (alist-get 'fileName msg)))))))
+  (let ((ids (deltachat--msg-targets)))
+    (if (cdr ids)
+        (deltachat--save-files ids target)
+      (let ((file (deltachat--file-at-point)))
+        (copy-file file (if (file-directory-p target)
+                            (expand-file-name (file-name-nondirectory file) target)
+                          target)
+                   1)))))
+
+(defun deltachat--save-files (ids dir)
+  "Copy the files of the messages IDS into DIR under their names, numbering
+a name already taken."
+  (let* ((msgs (deltachat-call-sync "get_messages" deltachat--account (vconcat ids)))
+         (files (delq nil (mapcar (lambda (id)
+                                    (let ((msg (deltachat--lookup msgs id)))
+                                      (when (alist-get 'file msg)
+                                        (cons (alist-get 'file msg)
+                                              (file-name-nondirectory (or (alist-get 'fileName msg)
+                                                                          (alist-get 'file msg)))))))
+                                  ids))))
+    (unless files (user-error "None of these messages has a file"))
+    (make-directory dir t)
+    (pcase-dolist (`(,blob . ,name) files)
+      (let ((target (expand-file-name name dir)) (n 1))
+        (while (file-exists-p target)
+          (setq target (expand-file-name (format "%s (%d)%s" (file-name-sans-extension name) (cl-incf n)
+                                                 (if (file-name-extension name) (concat "." (file-name-extension name)) ""))
+                                         dir)))
+        (copy-file blob target)))
+    (deactivate-mark)
+    (message "Saved %s to %s" (deltachat--count-of (length files) "%d file" "%d files") dir)))
 
 (defun deltachat-download ()
   "Download the full message at point, for files not fetched automatically."
@@ -2753,13 +2838,11 @@ as after waking up, so that it reconnects right away."
     (nreverse ids)))
 
 (defun deltachat-forward ()
-  "Forward the message at point, or the messages in the region, to a chat.
+  "Forward the message at point, or the marked ones, or those in the region.
 The chat is chosen in a list of the chats of all profiles that can be
 written to; RET there forwards.  Return that list."
   (interactive)
-  (let ((ids (if (use-region-p)
-                 (or (deltachat--msgs-in (region-beginning) (region-end)) (user-error "No message in the region"))
-               (list (deltachat--msg-at-point))))
+  (let ((ids (deltachat--msg-targets))
         (account deltachat--account)
         (buf (get-buffer-create "*dc forward*")))
     (deactivate-mark)

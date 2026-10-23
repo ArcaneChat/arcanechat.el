@@ -149,6 +149,7 @@ In a chat:
 | C-c C-q    | leave this group, or delete this chat                 |
 | C-c C-t    | pin the message at point, or unpin it                 |
 | C-c C-f    | forward the message at point, or those in the region, to a chat of any profile |
+| C-c C-m    | mark the message at point, or unmark it; with C-u unmark all |
 | C-c C-j    | go to the pinned message in the banner, which then shows the next older one |
 | C-c C-b    | the pinned messages as in the chat, oldest first; RET goes to one |
 | C-c C-n    | the members of this group or channel; RET opens a chat with one, d removes one, a adds |
@@ -192,6 +193,11 @@ stopping Delta Chat or Emacs keeps the drafts of the open chats too.
 be written to, like the device chat, contact requests and groups left, are not in it.
 RET on a chat forwards there and opens it, `/` searches, TAB hides a profile, `q` cancels.
 A forwarded message shows "Forwarded" over its text.
+
+`C-c C-k` (delete, with C-u for everyone), `C-c C-f` (forward) and `C-c C-s` (save)
+act on the marked messages, or without marks on those in the active region,
+else on the message at point. Saving several asks for a directory and copies
+their files in under their names, numbering a name taken twice.
 
 A quote in a message is a link: RET or a click on it goes to the quoted message,
 loading older ones if needed, or opens the chat it is in; the reply above the

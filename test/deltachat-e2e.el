@@ -731,6 +731,29 @@
         (should (eq (window-buffer) (deltachat--chat-buffer fay group)))
         (deltachat-e2e--wait "the forwarded mark" (lambda () (deltachat-e2e--has (window-buffer) "Forwarded\n  pass it on")))))))
 
+(ert-deftest deltachat-e2e-delete-several-messages ()
+  (deltachat-e2e--with-dir
+    (deltachat-start)
+    (let* ((fay (deltachat-create-profile deltachat-e2e-relay "Fay"))
+           (self (deltachat-call-sync "create_chat_by_contact_id" fay 1))
+           (ids (mapcar (lambda (text) (deltachat-call-sync "misc_send_text_message" fay self text))
+                        '("keep this" "drop one" "drop two")))
+           (buf (deltachat-open-chat fay self)))
+      (deltachat-e2e--wait "the messages" (lambda () (deltachat-e2e--has buf "drop two")))
+      (with-current-buffer buf
+        (deltachat-e2e--goto buf "drop one")
+        (deltachat-mark-message nil)
+        (deltachat-e2e--goto buf "drop two")
+        (deltachat-mark-message nil)
+        (cl-letf (((symbol-function 'yes-or-no-p) #'always))
+          (deltachat-delete nil))
+        (let ((left (deltachat-call-sync "get_message_ids" fay self :false :false)))
+          (should (memql (car ids) left))
+          (should-not (memql (nth 1 ids) left))
+          (should-not (memql (nth 2 ids) left)))
+        (should (deltachat-e2e--has buf "keep this"))
+        (should-not (deltachat-e2e--has buf "drop"))))))
+
 (ert-deftest deltachat-e2e-two-profiles-chat ()
   (deltachat-e2e--with-dir
     (deltachat-start)
