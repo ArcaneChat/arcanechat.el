@@ -458,6 +458,42 @@
         (with-current-buffer (window-buffer)
           (should (string-match-p "me: who takes the minutes" (thing-at-point 'line t))))))))
 
+(ert-deftest deltachat-e2e-chat-settings-reach-the-members ()
+  (deltachat-e2e--with-dir
+    (deltachat-start)
+    (pcase-let* ((`(,alice ,bob ,alice-chat ,_) (deltachat-e2e--pair))
+                 (group (deltachat-call-sync "create_group_chat" alice "Club" :false))
+                 (answers nil))
+      (deltachat-call-sync "add_contact_to_chat" alice group
+                           (car (deltachat-call-sync "get_chat_contacts" alice alice-chat)))
+      (deltachat-call-sync "misc_send_text_message" alice group "hi")
+      (let ((bob-group (deltachat-e2e--wait "the group at Bob" (lambda () (deltachat-e2e--chat-named bob "Club")))))
+        (cl-letf (((symbol-function 'read-multiple-choice) (lambda (_p choices &rest _) (assq (pop answers) choices)))
+                  ((symbol-function 'read-string) (lambda (&rest _) (pop answers))))
+          (with-current-buffer (deltachat--chat-buffer alice group t)
+            (dolist (change '((?n "Book club") (?d "We read one book a month") (?t ?h)))
+              (setq answers change)
+              ;; changes too close together can lose against each other in core
+              (sleep-for 1.5)
+              (deltachat-chat-settings))
+            (should (string-prefix-p "Book club" (deltachat--header-line 80))))
+          (deltachat-e2e--wait "all three at Bob"
+                               (lambda ()
+                                 (let ((full (deltachat-call-sync "get_full_chat_by_id" bob bob-group)))
+                                   (and (equal (alist-get 'name full) "Book club")
+                                        (equal (deltachat-call-sync "get_chat_description" bob bob-group)
+                                               "We read one book a month")
+                                        (eql (alist-get 'ephemeralTimer full) 3600)))))
+          ;; in a one-to-one chat the name is the contact's, only here
+          (with-current-buffer (deltachat--chat-buffer alice alice-chat t)
+            (setq answers (list ?n "Bobby"))
+            (deltachat-chat-settings)
+            (should (string-prefix-p "Bobby" (deltachat--header-line 80)))
+            ;; an empty name takes the alias away again
+            (setq answers (list ?n ""))
+            (deltachat-chat-settings)
+            (should (string-prefix-p "Bob " (deltachat--header-line 80)))))))))
+
 (ert-deftest deltachat-e2e-two-profiles-chat ()
   (deltachat-e2e--with-dir
     (deltachat-start)

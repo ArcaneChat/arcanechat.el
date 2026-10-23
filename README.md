@@ -115,6 +115,7 @@ In a chat:
 | C-c C-p    | show older messages                                   |
 | C-c C-y    | accept the contact request                            |
 | C-c C-l    | the chat list                                         |
+| C-c C-v    | change the name, description or disappearing messages of this chat; in a one-to-one chat the name is my alias for the contact, empty removes it |
 | C-c C-q    | leave this group, or delete this chat                 |
 | C-c C-t    | pin the message at point, or unpin it                 |
 | C-c C-j    | go to the pinned message in the banner, which then shows the next older one |

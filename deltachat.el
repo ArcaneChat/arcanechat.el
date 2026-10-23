@@ -603,6 +603,7 @@ It shows above the prompt.")
   (define-key map (kbd "C-c C-l") #'deltachat-list)
   (define-key map (kbd "C-c C-q") #'deltachat-leave-chat)
   (define-key map (kbd "C-c C-n") #'deltachat-members)
+  (define-key map (kbd "C-c C-v") #'deltachat-chat-settings)
   (define-key map (kbd "C-c C-b") #'deltachat-pinned-list)
   (define-key map (kbd "C-c C-j") #'deltachat-pinned-next)
   (define-key map (kbd "C-c C-t") #'deltachat-pin)
@@ -1595,6 +1596,56 @@ RET sends it with the text typed; its [Discard] button takes it back."
     (deltachat--set-attachment (cons file (file-name-nondirectory file)))
     ;; ready to type the text that goes with it
     (goto-char (point-max))))
+
+;;;; Chat settings
+
+(defconst deltachat--timers
+  '((?o "off" 0) (?m "5 minutes" 300) (?h "1 hour" 3600) (?d "1 day" 86400)
+    (?w "1 week" 604800) (?f "5 weeks" 3024000) (?y "1 year" 31536000))
+  "The disappearing message timers offered, as (KEY LABEL SECONDS).")
+
+(defun deltachat--timer-label (seconds)
+  (if (memql seconds '(0 nil)) "off"
+    (format "after %s" (or (cadr (seq-find (lambda (timer) (eql (nth 2 timer) seconds)) deltachat--timers))
+                           (format "%d seconds" seconds)))))
+
+(defun deltachat-chat-settings ()
+  "Change the name, the description or the disappearing messages of this chat.
+In a one-to-one chat, the name is the contact's."
+  (interactive)
+  (let* ((info deltachat--info)
+         (name (alist-get 'name info))
+         (single (equal (alist-get 'chatType info) "Single"))
+         (what (car (read-multiple-choice
+                     (format "Change %s (disappearing messages %s):" name
+                             (deltachat--timer-label (alist-get 'ephemeralTimer info)))
+                     (append '((?n "name"))
+                             (when (member (alist-get 'chatType info) '("Group" "OutBroadcast"))
+                               '((?d "description")))
+                             '((?t "disappearing messages") (?c "cancel")))))))
+    (condition-case err
+        (pcase what
+          (?n (let ((new (string-trim (read-string (if single "Name (empty for their own): " "Name: ")
+                                                   name))))
+                ;; for a contact the name is my alias, and an empty one takes it away
+                (when (and (string-empty-p new) (not single)) (user-error "A name cannot be empty"))
+                (if single
+                    ;; the other one, never me
+                    (deltachat-call-sync "change_contact_name" deltachat--account
+                                         (car (remq 1 (alist-get 'contactIds info))) new)
+                  (deltachat-call-sync "set_chat_name" deltachat--account deltachat--chat new))))
+          (?d (deltachat-call-sync "set_chat_description" deltachat--account deltachat--chat
+                                   (string-trim (read-string "Description: " deltachat--description))))
+          (?t (when-let* ((timer (assq (car (read-multiple-choice "Messages disappear"
+                                                                  (mapcar (lambda (timer) (list (car timer) (cadr timer)))
+                                                                          deltachat--timers)))
+                                       deltachat--timers)))
+                (deltachat-call-sync "set_chat_ephemeral_timer" deltachat--account deltachat--chat
+                                     (nth 2 timer)))))
+      (error (user-error "%s" (error-message-string err))))
+    (when (memq what '(?n ?d ?t))
+      (deltachat--load-info)
+      (deltachat--chatlist-changed))))
 
 ;;;; Leaving and deleting chats
 

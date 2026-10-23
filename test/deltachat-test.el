@@ -1012,6 +1012,70 @@ Timers are not started; BODY calls `deltachat--flush' itself."
             (kill-buffer group)
             (when (buffer-live-p private) (kill-buffer private))))))))
 
+(ert-deftest deltachat-test-chat-settings ()
+  (let ((type "Group") (name "Trip") (description "old plans") (timer 0) answers offered prompts)
+    (deltachat-test--with-server
+        (lambda (method params)
+          (pcase method
+            ("get_full_chat_by_id" `((name . ,name) (id . 10) (chatType . ,type) (contactIds . (1 11))
+                                     (ephemeralTimer . ,timer) (canSend . t)))
+            ("get_chat_description" description)
+            ("get_message_ids" nil)
+            ("set_chat_name" (setq name (nth 2 params)) nil)
+            ("set_chat_description" (setq description (nth 2 params)) nil)
+            ("set_chat_ephemeral_timer" (setq timer (nth 2 params)) nil)
+            ("change_contact_name" nil)))
+      (cl-letf (((symbol-function 'read-multiple-choice)
+                 (lambda (prompt choices &rest _) (push (cons prompt (mapcar #'cadr choices)) offered)
+                   (assq (pop answers) choices)))
+                ((symbol-function 'read-string)
+                 (lambda (prompt initial &rest _) (push (cons prompt initial) prompts) (pop answers))))
+        (let ((buf (deltachat--chat-buffer 1 10 t)))
+          (unwind-protect
+              (with-current-buffer buf
+                (should (eq (lookup-key deltachat-chat-mode-map (kbd "C-c C-v")) #'deltachat-chat-settings))
+                ;; the name, offered with the old one to edit
+                (setq answers (list ?n "Summer trip"))
+                (deltachat-chat-settings)
+                (should (equal (car offered) '("Change Trip (disappearing messages off):"
+                                               "name" "description" "disappearing messages" "cancel")))
+                (should (equal (cdar prompts) "Trip"))
+                (should (equal name "Summer trip"))
+                (should (string-prefix-p "Summer trip" (deltachat--header-line 80)))
+                ;; the description
+                (setq answers (list ?d "new plans"))
+                (deltachat-chat-settings)
+                (should (equal (cdar prompts) "old plans"))
+                (should (equal description "new plans"))
+                ;; disappearing messages after one day, then off again
+                (setq answers (list ?t ?d))
+                (deltachat-chat-settings)
+                (should (equal timer 86400))
+                ;; the question shows what is set now; cancel changes nothing
+                (setq answers (list ?c) calls nil)
+                (deltachat-chat-settings)
+                (should (string-match-p "disappearing messages after 1 day" (car (car offered))))
+                (should-not (seq-filter (lambda (c) (string-prefix-p "set_" (car c))) calls))
+                (setq answers (list ?t ?o))
+                (deltachat-chat-settings)
+                (should (equal timer 0))
+                ;; a one-to-one chat renames the contact, and has no description
+                (setq type "Single" answers (list ?n "Ally"))
+                (deltachat--load-info)
+                (deltachat-chat-settings)
+                (should-not (member "description" (cdr (car offered))))
+                (should (equal (cdr (assoc "change_contact_name" calls)) '(1 11 "Ally")))
+                ;; an empty name takes the alias away, so it is allowed here
+                (setq answers (list ?n "  ") calls nil)
+                (deltachat-chat-settings)
+                (should (equal (cdr (assoc "change_contact_name" calls)) '(1 11 "")))
+                (should (string-match-p "empty" (car (car prompts))))
+                ;; but not for a group
+                (setq type "Group" answers (list ?n ""))
+                (deltachat--load-info)
+                (should-error (deltachat-chat-settings) :type 'user-error))
+            (kill-buffer buf)))))))
+
 (ert-deftest deltachat-test-drafts-are-kept-in-core ()
   (defvar deltachat-test--msgs)
   (let* ((deltachat-test--msgs (list (deltachat-test--msg 1)))
