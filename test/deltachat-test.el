@@ -924,6 +924,50 @@ Timers are not started; BODY calls `deltachat--flush' itself."
           (kill-buffer buf)
           (delete-file file))))))
 
+(ert-deftest deltachat-test-quotes-lead-to-the-quoted-message ()
+  (defvar deltachat-test--msgs)
+  (let ((deltachat-test--msgs
+         (list (deltachat-test--msg 1 'text "the original")
+               (deltachat-test--msg 2 'text "in between")
+               (deltachat-test--msg 3 'text "my answer"
+                                    'quote '((kind . "WithMessage") (messageId . 1) (chatId . 10)
+                                             (authorDisplayName . "Alice") (text . "the original")))
+               (deltachat-test--msg 4 'text "a plain one"
+                                    'quote '((kind . "JustText") (text . "said somewhere"))))))
+    (deltachat-test--with-server (deltachat-test--answers 'deltachat-test--msgs)
+      (cl-letf (((symbol-function 'deltachat-open-chat)
+                 (lambda (a c) (should (equal (list a c) '(1 10))) (deltachat--chat-buffer a c t))))
+        (let ((buf (deltachat--chat-buffer 1 10 t)))
+          (unwind-protect
+              (with-current-buffer buf
+                (set-window-buffer (selected-window) buf)
+                ;; RET on the quote in message 3 goes to message 1
+                (goto-char (point-min))
+                (search-forward "> Alice: the orig")
+                (deltachat-return)
+                (should (eql (get-text-property (point) 'deltachat-msg) 1))
+                ;; a click does too
+                (goto-char (point-min))
+                (search-forward "> Alice: the orig")
+                (let ((pos (point)))
+                  (goto-char (point-min))
+                  (deltachat-goto-quote (list 'mouse-1 (list (selected-window) pos '(0 . 0) 0))))
+                (should (eql (get-text-property (point) 'deltachat-msg) 1))
+                ;; a quote without its message stays text: RET goes to the input
+                (goto-char (point-min))
+                (search-forward "said some")
+                (deltachat-return)
+                (should (= (point) (point-max)))
+                ;; the reply waiting above the prompt leads to its message as well
+                (goto-char (point-min))
+                (search-forward "in between")
+                (deltachat-reply)
+                (goto-char deltachat--prompt-marker)
+                (forward-char 3)
+                (deltachat-return)
+                (should (eql (get-text-property (point) 'deltachat-msg) 2)))
+            (kill-buffer buf)))))))
+
 (ert-deftest deltachat-test-drafts-are-kept-in-core ()
   (defvar deltachat-test--msgs)
   (let* ((deltachat-test--msgs (list (deltachat-test--msg 1)))

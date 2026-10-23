@@ -154,6 +154,10 @@ Closing a chat keeps what was typed, the file and the reply as the chat's draft 
 as other Delta Chat clients do, and opening the chat brings them back;
 stopping Delta Chat or Emacs keeps the drafts of the open chats too.
 
+A quote in a message is a link: RET or a click on it goes to the quoted message,
+loading older ones if needed, or opens the chat it is in; the reply above the
+prompt leads there too.
+
 Reactions show as buttons like `[👍 1] [😂 2]`: RET or a click reacts the same,
 and on my own reaction, in bold, takes it back.
 

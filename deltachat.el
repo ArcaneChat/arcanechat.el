@@ -1171,13 +1171,50 @@ A one-to-one request is blocked with its contact, a group one deleted."
       (kill-buffer)
       (deltachat--chatlist-changed))))
 
+(defvar deltachat-quote-map
+  (let ((map (make-sparse-keymap)))
+    (define-key map (kbd "RET") #'deltachat-goto-quote)
+    (define-key map [mouse-1] #'deltachat-goto-quote)
+    map)
+  "Keymap on a quote, which leads to the quoted message.")
+
+(defun deltachat--quote-link (text id chat)
+  "Return TEXT as a link to message ID of CHAT; without ID, just TEXT."
+  (if (not id)
+      text
+    (let ((text (copy-sequence text)))
+      (add-text-properties 0 (length text)
+                           `(deltachat-quote-msg ,id deltachat-quote-chat ,chat
+                                                 keymap ,deltachat-quote-map mouse-face highlight
+                                                 help-echo "go to the quoted message")
+                           text)
+      text)))
+
+(defun deltachat-goto-quote (&optional event)
+  "Go to the message quoted at point, or where EVENT clicked.
+A message quoted from another chat opens that chat."
+  (interactive (list last-nonmenu-event))
+  (let* ((posn (and (mouse-event-p event) (event-start event)))
+         (buf (if posn (window-buffer (posn-window posn)) (current-buffer)))
+         (pos (if posn (posn-point posn) (point))))
+    (with-current-buffer buf
+      (let ((id (get-text-property pos 'deltachat-quote-msg))
+            (chat (or (get-text-property pos 'deltachat-quote-chat) deltachat--chat)))
+        (unless id (user-error "No quoted message here"))
+        (if (eql chat deltachat--chat)
+            (deltachat--goto-message id)
+          (with-current-buffer (deltachat-open-chat deltachat--account chat)
+            (deltachat--goto-message id)))))))
+
 (defun deltachat--reply-line (author color text)
   "Return the line showing the message the next one replies to.
 AUTHOR, COLOR and TEXT describe it; [Discard] after it cancels the reply."
-  (concat (deltachat--tint "> " color 'deltachat-quote)
-          (when author
-            (concat (deltachat--name author color) (deltachat--tint ": " color 'deltachat-quote)))
-          (deltachat--tint (deltachat--first-line text 60) color 'deltachat-quote)
+  (concat (deltachat--quote-link
+           (concat (deltachat--tint "> " color 'deltachat-quote)
+                   (when author
+                     (concat (deltachat--name author color) (deltachat--tint ": " color 'deltachat-quote)))
+                   (deltachat--tint (deltachat--first-line text 60) color 'deltachat-quote))
+           deltachat--quote deltachat--chat)
           " "
           (make-text-button "[Discard]" nil 'action (lambda (_) (deltachat-cancel-reply)))
           "\n"))
@@ -1342,10 +1379,14 @@ It reacts the same, or takes my reaction back if it is mine."
                (let ((qcolor (alist-get 'authorDisplayColor quoted)))
                  (concat
                   "\n  "
-                  (deltachat--tint "> " qcolor 'deltachat-quote)
-                  (when-let* ((author (alist-get 'authorDisplayName quoted)))
-                    (concat (deltachat--name author qcolor) (deltachat--tint ": " qcolor 'deltachat-quote)))
-                  (deltachat--tint (deltachat--first-line (alist-get 'text quoted) 60) qcolor 'deltachat-quote)
+                  (deltachat--quote-link
+                   (concat
+                    (deltachat--tint "> " qcolor 'deltachat-quote)
+                    (when-let* ((author (alist-get 'authorDisplayName quoted)))
+                      (concat (deltachat--name author qcolor) (deltachat--tint ": " qcolor 'deltachat-quote)))
+                    (deltachat--tint (deltachat--first-line (alist-get 'text quoted) 60) qcolor 'deltachat-quote))
+                   (and (equal (alist-get 'kind quoted) "WithMessage") (alist-get 'messageId quoted))
+                   (alist-get 'chatId quoted))
                   "\n  ")))
              (replace-regexp-in-string "\n" "\n  " body)
              (when (alist-get 'isEdited msg) (propertize " (edited)" 'face 'deltachat-time))
@@ -1529,6 +1570,7 @@ The quote and the waiting file go with it, and the draft is gone."
 Above it, open the file of the message at point, or go to the input."
   (interactive)
   (cond ((>= (point) deltachat--input-marker) (deltachat-send-input))
+        ((get-text-property (point) 'deltachat-quote-msg) (deltachat-goto-quote))
         ((get-text-property (point) 'deltachat-opens)
          (funcall deltachat-open-file-function (get-text-property (point) 'deltachat-opens)))
         (t (goto-char (point-max)))))

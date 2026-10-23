@@ -446,6 +446,12 @@
         (deltachat-react "👍"))
       (deltachat-e2e--wait "the quoted reply at Bob"
                            (lambda () (deltachat-e2e--has bob-buf "> .*hallo Alice.*\n  hi Bob")))
+      ;; the quote leads to the quoted message
+      (deltachat-e2e--goto bob-buf "> .*hallo Alice")
+      (with-current-buffer bob-buf
+        (forward-char 4)
+        (deltachat-return)
+        (should (string-match-p "me: hallo Alice" (thing-at-point 'line t))))
       (deltachat-e2e--wait "the reaction at Bob" (lambda () (deltachat-e2e--has bob-buf "\\[👍 1\\]")))
       ;; Bob clicks it to react the same, Alice then takes hers back with a click
       (deltachat-e2e--goto bob-buf "\\[👍 1\\]")
