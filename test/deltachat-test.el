@@ -452,6 +452,9 @@ Timers are not started; BODY calls `deltachat--flush' itself."
             (with-current-buffer buf
               (let ((line (deltachat--header-line 50)))
                 (should (string-prefix-p "Trip  3 members | Plans for the summer trip" line))
+                ;; in the color of the name, not a light gray hard to read
+                (should (eq (get-text-property 7 'face line) 'deltachat-header-detail))
+                (should (eq (face-attribute 'deltachat-header-detail :foreground) 'unspecified))
                 (should (string-suffix-p "…" line))
                 (should-not (string-match-p "\n" line))
                 (should (<= (string-width line) 50)))
@@ -489,6 +492,7 @@ Timers are not started; BODY calls `deltachat--flush' itself."
               ;; the name moves up, the banner shows the most recent pin as 1/3
               (should (equal tab-line-format '(:eval (deltachat--header-display))))
               (should (equal (deltachat--pinned-banner 80) "1/3 | Alice: the place"))
+              (should (eq (get-text-property 0 'face (deltachat--pinned-display)) 'deltachat-header-detail))
               (should (<= (string-width (deltachat--pinned-banner 20)) 20))
               (should (string-suffix-p "…" (deltachat--pinned-banner 20)))
               ;; the banner is a link: it goes to the message it shows, then shows the

@@ -144,6 +144,10 @@ MESSAGE is the alist core returns for `get_message'.")
 (defface deltachat-fresh '((t :inherit bold))
   "Face of chats with new messages in the chat list.")
 
+(defface deltachat-header-detail '((t))
+  "Face of the subtitle and the pinned message over a chat.
+It has the color of the chat's name, so that it reads in a terminal too.")
+
 (defface deltachat-marked '((t :inherit region))
   "Face of marked chats in the chat list.")
 
@@ -858,7 +862,7 @@ It reads like \"1/4 | Alice: text\", 1 being the most recent."
 (defun deltachat--pinned-display ()
   (when-let* ((banner (deltachat--pinned-banner (1- (window-width)))))
     (propertize (string-replace "%" "%%" banner)
-                'face 'deltachat-time 'mouse-face 'highlight 'keymap deltachat-pinned-banner-map
+                'face 'deltachat-header-detail 'mouse-face 'highlight 'keymap deltachat-pinned-banner-map
                 'help-echo "go to this message, C-c C-j too; C-c C-b shows them all")))
 
 (defun deltachat--goto-message (id)
@@ -997,7 +1001,7 @@ or channel.  WIDTH is the window's width by default."
                             " | ")))
     (if (or (string-empty-p rest) (< room 2))
         head
-      (concat head "  " (propertize (deltachat--fit rest room) 'face 'shadow)))))
+      (concat head "  " (propertize (deltachat--fit rest room) 'face 'deltachat-header-detail)))))
 
 (defun deltachat--header-display ()
   "Return what the header line shows: a drawn header or the text line."
@@ -1119,7 +1123,9 @@ It shows the avatar, the name, and under it the subtitle and description."
                      (and parts (deltachat--fit (string-join parts " | ") room))))
          (fg (deltachat--color 'tab-line :foreground))
          (bg (deltachat--color 'tab-line :background))
-         (gray (deltachat--color 'shadow :foreground))
+         (detail (if (stringp (face-attribute 'deltachat-header-detail :foreground nil t))
+                     (deltachat--color 'deltachat-header-detail :foreground)
+                   fg))
          (family (deltachat--color 'default :family))
          ;; a monospace glyph is about 0.6 of the font size wide; older SVG
          ;; renderers ignore textLength, so the size alone has to fit the columns
@@ -1127,7 +1133,7 @@ It shows the avatar, the name, and under it the subtitle and description."
                              (ignore-errors (aref (funcall #'font-info (face-font 'default)) 2)))
                         (round (* 0.8 line)))
                     (floor char 0.6)))
-         (key (list width height avatar color letter title subtitle fg bg gray family)))
+         (key (list width height avatar color letter title subtitle fg bg detail family)))
     (if (equal key (car deltachat--header-cache))
         (cdr deltachat--header-cache)
       (let ((svg (svg-create width height)))
@@ -1146,7 +1152,7 @@ It shows the avatar, the name, and under it the subtitle and description."
                                      (deltachat--svg-text text))))))
           (let ((y1 (round (* 0.78 line))) (y2 (+ line (round (* 0.78 line)))))
             (put title 0 y1 fg t)
-            (put subtitle 0 y2 gray)))
+            (put subtitle 0 y2 detail)))
         (let ((image (svg-image svg :ascent 'center :scale 1)))
           (setq deltachat--header-cache (cons key (propertize " " 'display image)))
           (cdr deltachat--header-cache))))))
