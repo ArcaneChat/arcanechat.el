@@ -150,6 +150,7 @@ In a chat:
 | C-c C-k    | delete the message at point; with C-u for everyone; in the input, clear the text, reply and file being written |
 | C-c C-o    | open the file of the message at point (RET on it too) |
 | C-c C-z    | run the app (webxdc) at point in its window (RET on it too) |
+| C-c M-c    | call: video or audio, in a window of its own; RET on a ringing call answers it |
 | C-c C-s    | save the file of the message at point                 |
 | C-c C-x    | open the file of the message at point in its app      |
 | C-c C-d    | download a message not downloaded yet                 |
@@ -200,6 +201,15 @@ The webxdc API (`sendUpdate`, `setUpdateListener`, `sendToChat`, `importFiles`,
 reach the chat and come back from the others; `sendToChat` offers the chats as sharing
 does, and puts what the app sends into the draft of the one chosen.
 What the app logs goes to `*deltachat-log*`.
+
+`C-c M-c` in a chat calls its contact, with the camera or audio only, in a window of
+the same kind, running the calls web app of Delta Chat (embedded, v0.12.1), the
+same screens other clients show. An incoming call in a chat and a profile that are
+not muted opens its window, ringing, to answer or decline; `deltachat-call-windows`
+set to nil leaves that to RET on the call message, which answers a ringing call.
+The window ends the call when it is closed, and closes when the other side hangs up
+or the call is answered on another device. The camera and the microphone are the
+only permissions the call window gets.
 A shared contact (vCard) shows with its picture, or its first letter on its color,
 its name, and a `[Start Chat]` button that adds the contact and opens the chat.
 
@@ -295,7 +305,8 @@ and that a locked accounts directory gives a clear error.
 `RELAY2` is a second relay for adding and removing relays; without it, that part is skipped.
 `WEBXDC_PYTHON` runs the test app headless (Qt's offscreen platform): it must reach
 core through the API, and find the internet closed to fetch, images and WebRTC,
-also from frames it makes; without it, that test is skipped.
+also from frames it makes; and Alice calls Bob, both in such windows with a fake
+camera and microphone, until they connect. Without it, those tests are skipped.
 The end-to-end tests keep notifications off, so that none reach your desktop.
 
     make notify EMACS_GUI=/path/to/graphical/emacs RPC_SERVER=… RELAY=…

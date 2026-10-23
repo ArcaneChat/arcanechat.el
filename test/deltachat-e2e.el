@@ -900,7 +900,7 @@
 (ert-deftest deltachat-e2e-run-an-app ()
   "The test app runs in Qt WebEngine without a display, uses the API, and finds
 the internet closed.  It needs DELTACHAT_TEST_WEBXDC_PYTHON, a Python with PySide6."
-  (skip-unless (getenv "DELTACHAT_TEST_WEBXDC_PYTHON"))
+  (skip-unless (not (member (getenv "DELTACHAT_TEST_WEBXDC_PYTHON") '(nil ""))))
   (deltachat-e2e--with-dir
     (deltachat-start)
     (let* ((deltachat-webxdc-python (list (getenv "DELTACHAT_TEST_WEBXDC_PYTHON")))
@@ -936,6 +936,63 @@ the internet closed.  It needs DELTACHAT_TEST_WEBXDC_PYTHON, a Python with PySid
               (should (funcall logged (concat "rtc none in " where)))))
         (let ((proc (gethash (cons fay app) deltachat--apps)))
           (when (process-live-p proc) (delete-process proc)))))))
+
+(defmacro deltachat-e2e--headless-windows (&rest body)
+  "Run BODY with app and call windows offscreen, a fake camera and microphone,
+and no way to the desktop's sound or D-Bus."
+  (declare (indent 0))
+  `(let* ((xdg (make-temp-file "deltachat-xdg" t))
+          (deltachat-webxdc-python (list (getenv "DELTACHAT_TEST_WEBXDC_PYTHON")))
+          (process-environment
+           (append (list "QT_QPA_PLATFORM=offscreen" "DBUS_SESSION_BUS_ADDRESS=" "PULSE_SERVER=unix:/nonexistent"
+                         (concat "XDG_RUNTIME_DIR=" xdg)
+                         (concat "QTWEBENGINE_CHROMIUM_FLAGS=--use-fake-device-for-media-stream"
+                                 " --use-fake-ui-for-media-stream --mute-audio --disable-gpu"))
+                   process-environment)))
+     (set-file-modes xdg #o700)
+     (unwind-protect (progn ,@body)
+       (dolist (proc (append deltachat--calls (hash-table-values deltachat--apps)))
+         (when (process-live-p proc) (delete-process proc)))
+       (delete-directory xdg t))))
+
+(ert-deftest deltachat-e2e-a-call ()
+  "Alice calls Bob through the calls app in windows without a display;
+it needs DELTACHAT_TEST_WEBXDC_PYTHON, a Python with PySide6."
+  (skip-unless (not (member (getenv "DELTACHAT_TEST_WEBXDC_PYTHON") '(nil ""))))
+  (deltachat-e2e--with-dir
+    (deltachat-start)
+    (deltachat-e2e--headless-windows
+      (pcase-let ((`(,alice ,bob ,alice-chat ,bob-chat) (deltachat-e2e--pair)))
+        (let ((logged (lambda (text) (with-current-buffer (get-buffer-create "*deltachat-log*")
+                                       (save-excursion (goto-char (point-min)) (search-forward text nil t)))))
+              (outgoing (progn
+                          ;; Bob was muted and is not anymore, as M leaves it
+                          (deltachat-call-sync "set_config" bob "is_muted" "1")
+                          (deltachat-call-sync "set_config" bob "is_muted" "0")
+                          (with-current-buffer (deltachat-open-chat alice alice-chat) (deltachat-start-call t))))
+              incoming call)
+          ;; the app makes its offer, which core sends to Bob
+          (deltachat-e2e--wait "the offer" (lambda () (setq call (process-get outgoing 'msg))) 120)
+          ;; Bob's Emacs opens the window to answer
+          (deltachat-e2e--wait "the window at Bob"
+                               (lambda () (setq incoming (seq-find (lambda (p) (eql (process-get p 'account) bob))
+                                                                   deltachat--calls)))
+                               60)
+          (should (process-get incoming 'msg))
+          (deltachat-e2e--wait "the incoming call screen" (lambda () (funcall logged "Incoming call (with user prompt)")) 60)
+          ;; Bob answers, as the button does, and the two connect
+          (deltachat--call-send incoming `((op . "hash")
+                                           (hash . ,(concat "#acceptCall="
+                                                            (deltachat--call-payload
+                                                             (alist-get 'sdpOffer (deltachat-call-sync "call_info" bob (process-get incoming 'msg))))))))
+          (deltachat-e2e--wait "the answer at Alice" (lambda () (funcall logged "Outgoing call was accepted with answer")) 60)
+          (should (equal (alist-get 'kind (alist-get 'state (deltachat-call-sync "call_info" alice call))) "Active"))
+          (deltachat-e2e--wait "the two connected" (lambda () (funcall logged "Selected candidate pair")) 60)
+          ;; Bob hangs up: both windows close
+          (deltachat-call-sync "end_call" bob (process-get incoming 'msg))
+          (deltachat-e2e--wait "Alice's window closed" (lambda () (not (process-live-p outgoing))) 60)
+          (deltachat-e2e--wait "Bob's window closed" (lambda () (not (process-live-p incoming))) 60)
+          (ignore bob-chat))))))
 
 (ert-deftest deltachat-e2e-two-profiles-chat ()
   (deltachat-e2e--with-dir

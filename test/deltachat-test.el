@@ -3156,5 +3156,87 @@ Timers are not started; BODY calls `deltachat--flush' itself."
             (when (processp app) (delete-process app))
             (let ((deltachat--process nil)) (kill-buffer buf))))))))
 
+(ert-deftest deltachat-test-calls ()
+  (defvar deltachat-test--msgs)
+  (let ((deltachat-test--msgs nil) (deltachat--calls nil) (chat-muted nil) (profile-muted nil)
+        (deltachat-accounts-dir "/tmp/dc-accounts-for-the-test")
+        windows sent)
+    (deltachat-test--with-server
+        (let ((answers (deltachat-test--answers 'deltachat-test--msgs)))
+          (lambda (method params)
+            (pcase method
+              ("get_basic_chat_info" `((name . "Alice") (id . 10) (isMuted . ,chat-muted)))
+              ("get_config" (and (equal (nth 1 params) "is_muted") (if profile-muted "1" "0")))
+              ("place_outgoing_call" 77)
+              ("ice_servers" "[{\"urls\":\"turn:turn.example.org\"}]")
+              (_ (funcall answers method params)))))
+      (cl-letf (((symbol-function 'deltachat--start-window)
+                 (lambda (name file config on-line on-exit)
+                   (let ((proc (make-pipe-process :name "fake-call" :noquery t)))
+                     (push (list name file config on-line on-exit proc) windows)
+                     proc)))
+                ((symbol-function 'process-send-string) (lambda (proc string) (push (cons proc string) sent))))
+        (let ((buf (deltachat--chat-buffer 1 10 t)))
+          (unwind-protect
+              (with-current-buffer buf
+                (should (eq (lookup-key deltachat-chat-mode-map (kbd "C-c M-c")) #'deltachat-start-call))
+                ;; an outgoing call: the calls app, told to start, audio only
+                (deltachat-start-call nil)
+                (pcase-let ((`(,name ,file ,config ,on-line ,_ ,proc) (car windows)))
+                  (should (equal name "dc-call Alice"))
+                  (should (equal (with-temp-buffer (insert-file-contents file) (buffer-string)) deltachat--calls-app))
+                  (should (equal (alist-get 'mode config) "call"))
+                  (should (equal (alist-get 'title config) "Call with Alice"))
+                  (should (equal (alist-get 'query config) "?noOutgoingVideoInitially#startCall"))
+                  ;; the app asks for the ICE servers and gives its offer
+                  (funcall on-line proc "{\"op\":\"getIceServers\",\"id\":1}")
+                  (should (equal (json-parse-string (cdar sent) :object-type 'alist)
+                                 '((op . "result") (id . 1) (result . "[{\"urls\":\"turn:turn.example.org\"}]"))))
+                  (funcall on-line proc "{\"op\":\"startCall\",\"payload\":\"v=0 offer\"}")
+                  (should (equal (cdr (assoc "place_outgoing_call" calls)) '(1 10 "v=0 offer" :false)))
+                  (should (eql (process-get proc 'msg) 77))
+                  ;; the answer comes: to the app, base64 and url-encoded, = too
+                  (deltachat--handle-event 1 '((kind . "OutgoingCallAccepted") (msg_id . 77) (chat_id . 10)
+                                               (accept_call_info . "v=0 answer")))
+                  (let ((hash (alist-get 'hash (json-parse-string (cdar sent) :object-type 'alist))))
+                    (should (equal hash (concat "#onAnswer=" (url-hexify-string (base64-encode-string "v=0 answer")))))
+                    (should-not (string-match-p "=.*=" hash)))
+                  ;; ended on the other side: the window closes
+                  (deltachat--handle-event 1 '((kind . "CallEnded") (msg_id . 77) (chat_id . 10)))
+                  (should (equal (cdar sent) "{\"op\":\"close\"}\n"))
+                  (delete-process proc))
+                ;; an incoming call opens the window to answer
+                (setq windows nil)
+                (deltachat--handle-event 1 '((kind . "IncomingCall") (msg_id . 80) (chat_id . 10)
+                                             (place_call_info . "v=0 offer") (has_video . t)))
+                (pcase-let ((`(,_ ,_ ,config ,on-line ,on-exit ,proc) (car windows)))
+                  (should (equal (alist-get 'query config)
+                                 (concat "#offerIncomingCall=" (url-hexify-string (base64-encode-string "v=0 offer")))))
+                  (funcall on-line proc "{\"op\":\"acceptCall\",\"payload\":\"v=0 mine\"}")
+                  (should (equal (cdr (assoc "accept_incoming_call" calls)) '(1 80 "v=0 mine")))
+                  ;; closing the window ends the call
+                  (delete-process proc)
+                  (funcall on-exit proc)
+                  (should (equal (cdr (assoc "end_call" calls)) '(1 80))))
+                ;; not in a muted chat, nor a muted profile
+                (setq windows nil chat-muted t)
+                (deltachat--handle-event 1 '((kind . "IncomingCall") (msg_id . 81) (chat_id . 10)
+                                             (place_call_info . "v=0") (has_video . t)))
+                (setq chat-muted nil profile-muted t)
+                (deltachat--handle-event 1 '((kind . "IncomingCall") (msg_id . 82) (chat_id . 10)
+                                             (place_call_info . "v=0") (has_video . t)))
+                (should-not windows)
+                ;; and the log says why
+                (with-current-buffer "*deltachat-log*"
+                  (should (string-match-p "call 81: no window, the chat Alice is muted" (buffer-string)))
+                  (should (string-match-p "call 82: no window, profile 1 is muted" (buffer-string))))
+                ;; unmuted again, as M leaves it: it rings
+                (setq profile-muted nil)
+                (deltachat--handle-event 1 '((kind . "IncomingCall") (msg_id . 83) (chat_id . 10)
+                                             (place_call_info . "v=0") (has_video . t)))
+                (should windows))
+            (dolist (w windows) (when (process-live-p (nth 5 w)) (delete-process (nth 5 w))))
+            (let ((deltachat--process nil)) (kill-buffer buf))))))))
+
 (provide 'deltachat-test)
 ;;; deltachat-test.el ends here
