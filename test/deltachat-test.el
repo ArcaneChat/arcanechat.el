@@ -3802,5 +3802,39 @@ Timers are not started; BODY calls `deltachat--flush' itself."
               (should (string-match-p "^▾ Work +1 chat  Not connected\n" (buffer-string))))
           (kill-buffer buf))))))
 
+(ert-deftest deltachat-test-media-of-a-whole-profile ()
+  (let (gone)
+    (deltachat-test--with-server
+        (lambda (method params)
+          (pcase method
+            ("get_all_account_ids" '(1 2))
+            ("get_account_info" (if (eql (car params) 1) '((kind . "Configured") (displayName . "Work"))
+                                  '((kind . "Configured") (displayName . "Home"))))
+            ("get_chat_media" (and (eql (car params) 2) (eq (nth 1 params) :null) '(7 8)))
+            ("get_messages"
+             (cl-loop for id across (nth 1 params)
+                      collect (cons (intern (number-to-string id))
+                                    (deltachat-test--msg id 'chatId (if (eql id 7) 20 21) 'viewType "File"
+                                                         'file (format "/blobs/%d.pdf" id)
+                                                         'fileName (format "doc%d.pdf" id) 'fileBytes 1024))))))
+      (cl-letf (((symbol-function 'read-multiple-choice) (lambda (&rest _) '(?f)))
+                ((symbol-function 'deltachat--list-profile-at-point) (lambda () 2))
+                ((symbol-function 'deltachat-open-chat) (lambda (a c) (setq gone (list a c)) (current-buffer)))
+                ((symbol-function 'deltachat--goto-message) (lambda (id) (setq gone (append gone (list id))))))
+        (should (eq (lookup-key deltachat-list-mode-map "G") #'deltachat-list-media))
+        (with-current-buffer (deltachat-list-media)
+          (unwind-protect
+              (progn
+                ;; null for the chat: the files of all chats of Home
+                (should (equal (cdr (assoc "get_chat_media" calls)) '(2 :null "File" :null :null)))
+                (should (equal (buffer-name) "*dc files: Home*"))
+                (should (string-match-p "doc7.pdf.*\n.*doc8.pdf" (buffer-string)))
+                ;; j goes to the message in its own chat
+                (goto-char (point-min))
+                (forward-line 1)
+                (deltachat-media-goto-message)
+                (should (equal gone '(2 21 8))))
+            (kill-buffer)))))))
+
 (provide 'deltachat-test)
 ;;; deltachat-test.el ends here

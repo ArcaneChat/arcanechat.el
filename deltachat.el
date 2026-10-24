@@ -2688,6 +2688,7 @@ a name already taken."
   (define-key map (kbd "E") #'deltachat-list-edit-profile)
   (define-key map (kbd "S") #'deltachat-list-backup)
   (define-key map (kbd "P") #'deltachat-list-proxies)
+  (define-key map (kbd "G") #'deltachat-list-media)
   (define-key map (kbd "p") #'deltachat-list-pin)
   (define-key map (kbd "r") #'deltachat-list-toggle-read)
   (define-key map (kbd "*") #'deltachat-list-mark)
@@ -4931,6 +4932,20 @@ KIND, one of `deltachat--media-kinds', is asked with one key.
 Images are square thumbnails, apps their cards, the others the time,
 name and size of each file."
   (interactive)
+  (deltachat--media deltachat--account deltachat--chat (alist-get 'name deltachat--info) kind))
+
+(defun deltachat-list-media (&optional kind)
+  "Show the images, videos, audio, apps or files of all chats of the profile
+on this line, KIND asked with one key, as `deltachat-media' does for a chat."
+  (interactive)
+  (let ((account (deltachat--list-profile-at-point)))
+    (deltachat--media account nil
+                      (or (alist-get account (deltachat--accounts)) (format "profile %d" account))
+                      kind)))
+
+(defun deltachat--media (account chat title kind)
+  "Show the media of KIND of CHAT of ACCOUNT, or of all its chats for nil.
+TITLE names the buffer."
   (let* ((kind (or kind (assq (car (read-multiple-choice
                                      "Show"
                                      (append (mapcar (lambda (k) (list (car k) (cadr k))) deltachat--media-kinds)
@@ -4938,13 +4953,11 @@ name and size of each file."
                               deltachat--media-kinds)
                    (user-error "Cancelled")))
          (types (cddr kind))
-         (account deltachat--account)
-         (chat deltachat--chat)
-         (ids (deltachat-call-sync "get_chat_media" account chat (car types)
+         (ids (deltachat-call-sync "get_chat_media" account (or chat :null) (car types)
                                    (or (nth 1 types) :null) (or (nth 2 types) :null)))
          (msgs (and ids (deltachat-call-sync "get_messages" account (vconcat ids))))
-         (buf (get-buffer-create (format "*dc %s: %s*" (cadr kind) (alist-get 'name deltachat--info)))))
-    (unless ids (user-error "No %s in this chat" (cadr kind)))
+         (buf (get-buffer-create (format "*dc %s: %s*" (cadr kind) title))))
+    (unless ids (user-error "No %s in %s" (cadr kind) (if chat "this chat" title)))
     (with-current-buffer buf
       (deltachat-media-mode)
       (setq deltachat--account account deltachat--chat chat)
@@ -4961,7 +4974,8 @@ name and size of each file."
 
 (defun deltachat--media-props (msg)
   "Return the text properties that make the commands on files work on MSG."
-  `(deltachat-msg ,(alist-get 'id msg) deltachat-file ,(alist-get 'file msg)
+  `(deltachat-msg ,(alist-get 'id msg) deltachat-media-chat ,(alist-get 'chatId msg)
+                  deltachat-file ,(alist-get 'file msg)
                   deltachat-file-name ,(alist-get 'fileName msg)
                   deltachat-external ,(deltachat--external-p msg)
                   deltachat-app ,(equal (alist-get 'viewType msg) "Webxdc")))
@@ -5033,7 +5047,9 @@ which Emacs cannot play."
   "Go to the message of the file at point in its chat."
   (interactive)
   (let ((id (or (get-text-property (point) 'deltachat-msg) (user-error "Nothing here")))
-        (account deltachat--account) (chat deltachat--chat))
+        (account deltachat--account)
+        ;; from the media of all chats, the chat of the message
+        (chat (or (get-text-property (point) 'deltachat-media-chat) deltachat--chat)))
     (with-current-buffer (deltachat-open-chat account chat)
       (deltachat--goto-message id))))
 

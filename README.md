@@ -89,6 +89,7 @@ In the chat list:
 | M         | mute the profile on the line, so that it shows no notifications, or unmute it |
 | E         | change the image, name or bio of the profile on the line; an empty image or bio takes it away |
 | S         | save a backup of the profile on the line into a directory, to import on another device |
+| G         | the media of all chats of the profile on the line: images, videos, audio, apps or files, as `C-c M-m` in a chat |
 | P         | the proxies of the profile on the line; there RET uses one, or on the one in use turns proxies off, `a` adds one and uses it, `d` removes |
 | D         | delete the profile on the line with all its chats, after asking |
 | g         | refresh, telling core first to reconnect if needed |
