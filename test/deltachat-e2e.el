@@ -986,12 +986,15 @@ it needs DELTACHAT_TEST_WEBXDC_PYTHON, a Python with PySide6."
                                60)
           (should (process-get incoming 'msg))
           (deltachat-e2e--wait "the incoming call screen" (lambda () (funcall logged "Incoming call (with user prompt)")) 60)
+          ;; it rings, with the tone, and stops once answered
+          (deltachat-e2e--wait "the ringing" (lambda () (funcall logged "ringing: tone")) 30)
           ;; Bob answers, as the button does, and the two connect
           (deltachat--call-send incoming `((op . "hash")
                                            (hash . ,(concat "#acceptCall="
                                                             (deltachat--call-payload
                                                              (alist-get 'sdpOffer (deltachat-call-sync "call_info" bob (process-get incoming 'msg))))))))
           (deltachat-e2e--wait "the answer at Alice" (lambda () (funcall logged "Outgoing call was accepted with answer")) 60)
+          (should (funcall logged "ringing stopped"))
           (should (equal (alist-get 'kind (alist-get 'state (deltachat-call-sync "call_info" alice call))) "Active"))
           (deltachat-e2e--wait "the two connected" (lambda () (funcall logged "Selected candidate pair")) 60)
           ;; Bob hangs up: both windows close

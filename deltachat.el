@@ -3785,13 +3785,55 @@ CALLS_SHIM = '''
     });
     queue.forEach(function (m) { bridge.send(JSON.stringify(m)); }); queue = [];
   });
+  // an incoming call rings in its window, with the ringtone chosen or a
+  // tone, until it is answered or declined, or the window goes
+  var stop = null;
+  function tone() {
+    var ctx = new AudioContext(), stopped = false, timer = null;
+    function burst() {
+      if (stopped) return;
+      var gain = ctx.createGain();
+      gain.gain.value = 0.15;
+      gain.connect(ctx.destination);
+      [440, 480].forEach(function (f) {
+        var o = ctx.createOscillator();
+        o.frequency.value = f; o.connect(gain); o.start(); o.stop(ctx.currentTime + 2);
+      });
+      timer = setTimeout(burst, 6000);
+    }
+    burst();
+    return function () { stopped = true; clearTimeout(timer); ctx.close(); };
+  }
+  function startRinging() {
+    if (!config.ringtone) { stop = tone(); console.log('ringing: tone'); return; }
+    var audio = new Audio(config.ringtone), fallback = null;
+    audio.loop = true;
+    stop = function () { audio.pause(); if (fallback) fallback(); };
+    audio.play().then(function () { console.log('ringing: ringtone'); }, function (e) {
+      console.log('ringtone failed: ' + e + ', ringing: tone');
+      if (stop) fallback = tone();
+    });
+  }
+  function stopRinging() {
+    if (stop) { var s = stop; stop = null; s(); console.log('ringing stopped'); }
+  }
+  if (config.ringing) {
+    startRinging();
+    // a click or a key on the answer screen, or an answer from Emacs, ends it
+    window.addEventListener('pointerdown', stopRinging, true);
+    window.addEventListener('keydown', stopRinging, true);
+    window.addEventListener('hashchange', function () {
+      if (location.hash.indexOf('#acceptCall') === 0) stopRinging();
+    });
+    window.addEventListener('pagehide', stopRinging);
+  }
   // what goes wrong in the calls app reaches the log
   window.addEventListener('unhandledrejection', function (e) { console.log('unhandled: ' + e.reason); });
   window.addEventListener('error', function (e) { console.log('error: ' + e.message); });
   window.calls = {
     startCall: function (offer) { post({op: 'startCall', payload: offer}); },
-    acceptCall: function (answer) { post({op: 'acceptCall', payload: answer}); },
-    endCall: function () { post({op: 'endCall'}); },
+    acceptCall: function (answer) { stopRinging(); post({op: 'acceptCall', payload: answer}); },
+    endCall: function () { stopRinging(); post({op: 'endCall'}); },
     getIceServers: function () { return call('getIceServers', {}); },
     getAvatar: function () { return config.avatar; }
   };
@@ -3946,7 +3988,18 @@ def main():
     script = QWebEngineScript()
     script.setName('webxdc')
     if calling:
-        api = CALLS_SHIM.replace('CONFIG_JSON', json.dumps({'avatar': config.get('avatar')}))
+        # the chat's image and the ringtone are files of the page, not data in
+        # the command line, which has a limit
+        urls = {}
+        for key in ('avatar', 'ringtone'):
+            if config.get(key):
+                name = key + os.path.splitext(config[key])[1]
+                with open(config[key], 'rb') as f:
+                    files.zip[name] = f.read()
+                urls[key] = 'webxdc://app/' + name
+        api = CALLS_SHIM.replace('CONFIG_JSON', json.dumps({'avatar': urls.get('avatar'),
+                                                            'ringtone': urls.get('ringtone'),
+                                                            'ringing': bool(config.get('ringing'))}))
     else:
         api = SHIM.replace('CONFIG_JSON', json.dumps({'selfAddr': config['selfAddr'],
                                                      'selfName': config['selfName']}))
@@ -4139,6 +4192,11 @@ when it ended."
 ;; Emacs tells it, through the hash of its address, what came; core
 ;; carries the offers and answers in the chat.
 
+(defcustom deltachat-ringtone nil
+  "The sound file an incoming call rings with in its window, looped.
+nil, or a file that cannot be read or played, rings with a tone."
+  :type '(choice (const :tag "A tone" nil) file))
+
 (defcustom deltachat-call-windows t
   "Whether an incoming call opens its window to answer it.
 Never for a muted chat or a muted profile."
@@ -4167,15 +4225,6 @@ Never for a muted chat or a muted profile."
   (when (and (processp proc) (process-live-p proc))
     (process-send-string proc (concat (json-serialize message) "\n"))))
 
-(defun deltachat--avatar-url (file)
-  "Return FILE, an image, as a data URL, or nil."
-  (when (and file (file-readable-p file))
-    (with-temp-buffer
-      (set-buffer-multibyte nil)
-      (insert-file-contents-literally file)
-      (concat "data:" (deltachat--mime file) ";base64,"
-              (base64-encode-region (point-min) (point-max) t) (buffer-string)))))
-
 (defun deltachat--call-window (account chat msg hash video &optional info)
   "Open the call window for CHAT of ACCOUNT, the call MSG or nil for a new one.
 HASH tells the calls app what to do, VIDEO whether to start with the camera on.
@@ -4189,7 +4238,11 @@ as they must not wait for the server."
                   (mode . "call")
                   (profile . ,(format "call-%d" account))
                   (storage . ,(expand-file-name (format "calls/%d" account) (deltachat--accounts-dir)))
-                  (avatar . ,(or (ignore-errors (deltachat--avatar-url (alist-get 'profileImage info))) :null))
+                  (avatar . ,(let ((file (alist-get 'profileImage info)))
+                               (if (and file (file-readable-p file)) file :null)))
+                  (ringing . ,(if (string-prefix-p "#offerIncomingCall" hash) t :false))
+                  (ringtone . ,(let ((file (and deltachat-ringtone (expand-file-name deltachat-ringtone))))
+                                 (if (and file (file-readable-p file)) file :null)))
                   (query . ,(concat (unless video "?noOutgoingVideoInitially") hash)))
                 #'deltachat--call-message
                 (lambda (proc)

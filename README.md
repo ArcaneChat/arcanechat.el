@@ -214,7 +214,10 @@ the same kind, running the calls web app of Delta Chat (embedded, v0.12.1), the
 same screens other clients show. An incoming call in a chat and a profile that are
 not muted opens its window, ringing, to answer or decline; `deltachat-call-windows`
 set to nil leaves that to RET on the call message, which answers a ringing call.
-The window ends the call when it is closed, and closes when the other side hangs up
+An incoming call rings in its window, with the sound file `deltachat-ringtone`
+names, looped, or else, and when that file cannot be played, with a tone
+(440 and 480 Hz, 2 seconds on, 4 off); a click or a key in the window, answering,
+declining or the window going stops it. The window ends the call when it is closed, and closes when the other side hangs up
 or the call is answered on another device. The camera and the microphone are the
 only permissions the call window gets.
 The media of a chat (`C-c M-m`) are, for images, square thumbnails as many on a

@@ -3251,6 +3251,8 @@ Timers are not started; BODY calls `deltachat--flush' itself."
                   (should (equal (alist-get 'mode config) "call"))
                   (should (equal (alist-get 'title config) "Call with Alice"))
                   (should (equal (alist-get 'query config) "?noOutgoingVideoInitially#startCall"))
+                  ;; an outgoing call does not ring here
+                  (should (eq (alist-get 'ringing config) :false))
                   ;; the app asks for the ICE servers and gives its offer
                   (funcall on-line proc "{\"op\":\"getIceServers\",\"id\":1}")
                   (should (equal (json-parse-string (cdar sent) :object-type 'alist)
@@ -3275,12 +3277,28 @@ Timers are not started; BODY calls `deltachat--flush' itself."
                 (pcase-let ((`(,_ ,_ ,config ,on-line ,on-exit ,proc) (car windows)))
                   (should (equal (alist-get 'query config)
                                  (concat "#offerIncomingCall=" (url-hexify-string (base64-encode-string "v=0 offer")))))
+                  ;; an incoming one rings, with a tone as no ringtone is set
+                  (should (eq (alist-get 'ringing config) t))
+                  (should (eq (alist-get 'ringtone config) :null))
                   (funcall on-line proc "{\"op\":\"acceptCall\",\"payload\":\"v=0 mine\"}")
                   (should (equal (cdr (assoc "accept_incoming_call" calls)) '(1 80 "v=0 mine")))
                   ;; closing the window ends the call
                   (delete-process proc)
                   (funcall on-exit proc)
                   (should (equal (cdr (assoc "end_call" calls)) '(1 80))))
+                ;; with a ringtone that is there, that one; with one that is not, the tone
+                (let ((deltachat-ringtone (make-temp-file "ring" nil ".ogg")))
+                  (setq windows nil)
+                  (deltachat--handle-event 1 '((kind . "IncomingCall") (msg_id . 90) (chat_id . 10)
+                                               (place_call_info . "v=0") (has_video . t)))
+                  (should (equal (alist-get 'ringtone (nth 2 (car windows))) deltachat-ringtone))
+                  (delete-process (nth 5 (car windows)))
+                  (delete-file deltachat-ringtone)
+                  (setq windows nil)
+                  (deltachat--handle-event 1 '((kind . "IncomingCall") (msg_id . 91) (chat_id . 10)
+                                               (place_call_info . "v=0") (has_video . t)))
+                  (should (eq (alist-get 'ringtone (nth 2 (car windows))) :null))
+                  (delete-process (nth 5 (car windows))))
                 ;; not in a muted chat, nor a muted profile
                 (setq windows nil chat-muted t)
                 (deltachat--handle-event 1 '((kind . "IncomingCall") (msg_id . 81) (chat_id . 10)
