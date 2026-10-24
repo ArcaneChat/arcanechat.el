@@ -1088,6 +1088,35 @@ it needs DELTACHAT_TEST_WEBXDC_PYTHON, a Python with PySide6."
             (should (deltachat-call-sync "get_config" fay "selfavatar"))
             (should (alist-get 'profileImage (deltachat-call-sync "get_account_info" fay)))))))))
 
+(ert-deftest deltachat-e2e-back-up-a-profile ()
+  (deltachat-e2e--with-dir
+    (deltachat-start)
+    (let* ((fay (deltachat-create-profile deltachat-e2e-relay "Fay"))
+           (backups (file-name-as-directory (expand-file-name "backups" dir)))
+           (list (progn (deltachat-create-profile deltachat-e2e-relay "Gus") (deltachat))))
+      (make-directory backups)
+      (deltachat-call-sync "misc_send_text_message" fay (deltachat-call-sync "create_chat_by_contact_id" fay 1)
+                           "remember this")
+      (cl-letf (((symbol-function 'read-directory-name) (lambda (&rest _) backups)))
+        (with-current-buffer list
+          (deltachat-list-refresh)
+          (deltachat-e2e--wait "the list" (lambda () (string-match-p "^▾ .*Fay  " (buffer-string))))
+          (goto-char (point-min))
+          (re-search-forward "^▾ .*Fay  ")
+          (deltachat-list-backup)))
+      (deltachat-e2e--wait "the backup" (lambda () (not deltachat--backup)) 120)
+      (let ((file (car (directory-files backups t "\\.tar\\'"))))
+        (should file)
+        ;; it comes back as the same profile
+        (let ((copy (deltachat-call-sync "add_account")))
+          (deltachat-call-sync "import_backup" copy file :null)
+          (should (equal (deltachat-call-sync "get_config" copy "displayname") "Fay"))
+          (should (seq-find (lambda (m) (equal (alist-get 'text (cdr m)) "remember this"))
+                            (deltachat-call-sync "get_messages" copy
+                                                 (vconcat (deltachat-call-sync "get_message_ids" copy
+                                                                               (deltachat-call-sync "create_chat_by_contact_id" copy 1)
+                                                                               :false :false))))))))))
+
 (ert-deftest deltachat-e2e-two-profiles-chat ()
   (deltachat-e2e--with-dir
     (deltachat-start)

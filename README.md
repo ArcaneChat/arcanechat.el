@@ -88,6 +88,7 @@ In the chat list:
 | C         | the configuration of the profile on the line; there RET changes a value, `v` shows a hidden one |
 | M         | mute the profile on the line, so that it shows no notifications, or unmute it |
 | E         | change the image, name or bio of the profile on the line; an empty image or bio takes it away |
+| S         | save a backup of the profile on the line into a directory, to import on another device |
 | D         | delete the profile on the line with all its chats, after asking |
 | g         | refresh, telling core first to reconnect if needed |
 | u         | only chats with unread messages, again for all |

@@ -3645,5 +3645,44 @@ Timers are not started; BODY calls `deltachat--flush' itself."
                 (should (equal (cdr (assoc "set_config" calls)) '(1 "selfavatar" :null))))
             (kill-buffer buf)))))))
 
+(ert-deftest deltachat-test-back-up-a-profile ()
+  (let ((dir (file-name-as-directory (make-temp-file "deltachat-backup-" t))) answered msgs)
+    (deltachat-test--with-server
+        (lambda (method _params)
+          (pcase method
+            ("get_all_account_ids" '(1 2))
+            ("get_account_info" '((kind . "Configured") (displayName . "Work")))
+            ("get_chatlist_entries" nil)))
+      ;; the export takes long: its answer comes later, with progress before it
+      (cl-letf (((symbol-function 'deltachat-call)
+                 (lambda (method params &optional callback _errback)
+                   (push (cons method params) calls)
+                   (when (equal method "export_backup") (setq answered callback))
+                   (when (and callback (not (member method '("export_backup" "get_next_event_batch"))))
+                     (funcall callback (pcase method
+                                         ("get_chatlist_entries" nil)
+                                         (_ nil))))))
+                ((symbol-function 'read-directory-name) (lambda (&rest _) dir))
+                ((symbol-function 'message) (lambda (fmt &rest args) (when fmt (push (apply #'format fmt args) msgs)))))
+        (let ((buf (get-buffer-create "*deltachat*")))
+          (unwind-protect
+              (with-current-buffer buf
+                (deltachat-list-mode)
+                (should (eq (lookup-key deltachat-list-mode-map "S") #'deltachat-list-backup))
+                (cl-letf (((symbol-function 'deltachat--list-profile-at-point) (lambda () 2)))
+                  (deltachat-list-backup))
+                (should (equal (cdr (assoc "export_backup" calls)) (list 2 dir :null)))
+                ;; one at a time
+                (cl-letf (((symbol-function 'deltachat--list-profile-at-point) (lambda () 2)))
+                  (should-error (deltachat-list-backup) :type 'user-error))
+                (deltachat--handle-event 2 '((kind . "ImexProgress") (progress . 420)))
+                (should (string-match-p "Backing up Work: 42%" (car msgs)))
+                (deltachat--handle-event 2 '((kind . "ImexFileWritten") (path . "/tmp/x/delta-chat-backup.tar")))
+                (funcall answered nil)
+                (should (string-match-p "Saved the backup of Work: /tmp/x/delta-chat-backup.tar" (car msgs)))
+                (should-not deltachat--backup))
+            (kill-buffer buf)
+            (delete-directory dir t)))))))
+
 (provide 'deltachat-test)
 ;;; deltachat-test.el ends here

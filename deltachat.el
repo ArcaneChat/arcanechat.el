@@ -427,6 +427,7 @@ Both would leave the buffers as they are until `revert-buffer'."
        (deltachat--dirty-message account chat msg)
        (setq deltachat--list-stale t)
        (deltachat--schedule))
+      ((or "ImexProgress" "ImexFileWritten") (deltachat--backup-event account event))
       ((or "IncomingCall" "OutgoingCallAccepted" "IncomingCallAccepted" "CallEnded")
        (deltachat--call-event account event))
       ("WebxdcRealtimeData"
@@ -2680,6 +2681,7 @@ a name already taken."
   (define-key map (kbd "m") #'deltachat-list-mute)
   (define-key map (kbd "M") #'deltachat-list-mute-profile)
   (define-key map (kbd "E") #'deltachat-list-edit-profile)
+  (define-key map (kbd "S") #'deltachat-list-backup)
   (define-key map (kbd "p") #'deltachat-list-pin)
   (define-key map (kbd "r") #'deltachat-list-toggle-read)
   (define-key map (kbd "*") #'deltachat-list-mark)
@@ -3188,6 +3190,41 @@ It cannot be undone. " name))
             deltachat--list-collapsed (delq account deltachat--list-collapsed))
       (message "Deleted the profile %s" name)
       (deltachat-list-refresh))))
+
+(defvar deltachat--backup nil
+  "The backup being made, (ACCOUNT NAME FILE): FILE once core wrote it.")
+
+(defun deltachat-list-backup ()
+  "Save a backup of the profile on this line into a directory asked for.
+It can be imported on another device; it takes a while, its progress
+shows in the echo area."
+  (interactive)
+  (when deltachat--backup (user-error "A backup of %s is being made" (cadr deltachat--backup)))
+  (let* ((account (deltachat--list-profile-at-point))
+         (name (or (alist-get account (deltachat--accounts)) (format "profile %d" account)))
+         (dir (file-name-as-directory (expand-file-name (read-directory-name (format "Save a backup of %s in: " name)
+                                                                             nil nil t)))))
+    (setq deltachat--backup (list account name nil))
+    (message "Backing up %s..." name)
+    (deltachat-call "export_backup" (list account dir :null)
+                    (lambda (_)
+                      (message "Saved the backup of %s: %s" name (or (nth 2 deltachat--backup) dir))
+                      (setq deltachat--backup nil))
+                    (lambda (failure)
+                      (message "The backup of %s failed: %s" name (alist-get 'message failure))
+                      (setq deltachat--backup nil)))))
+
+(defun deltachat--backup-event (account event)
+  "Show the progress of the backup of ACCOUNT, and note the file EVENT names."
+  (when (eql (car deltachat--backup) account)
+    (pcase (alist-get 'kind event)
+      ("ImexProgress"
+       (let ((progress (alist-get 'progress event)))
+         (when (< 0 progress 1000)
+           ;; in the echo area only, not a hundred lines in *Messages*
+           (let ((message-log-max nil))
+             (message "Backing up %s: %d%%" (cadr deltachat--backup) (/ progress 10))))))
+      ("ImexFileWritten" (setf (nth 2 deltachat--backup) (alist-get 'path event))))))
 
 (defun deltachat-list-edit-profile ()
   "Change the image, name or bio of the profile on this line, asked with one key.
