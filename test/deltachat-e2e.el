@@ -1265,6 +1265,20 @@ server, which stands in for the second device."
                 (should-not (string-search (cdr entry) (buffer-string)))))
             (kill-buffer)))))))
 
+(ert-deftest deltachat-e2e-encryption-info ()
+  (deltachat-e2e--with-dir
+    (deltachat-start)
+    (pcase-let ((`(,alice ,bob ,alice-chat ,_) (deltachat-e2e--pair)))
+      (let ((bob-addr (deltachat-call-sync "get_config" bob "configured_addr")))
+        (with-current-buffer (with-current-buffer (deltachat-open-chat alice alice-chat) (deltachat-encryption-info))
+          (should (string-match-p "end-to-end encrypted" (buffer-string)))
+          (should (string-match-p "^Bob (" (buffer-string)))
+          ;; Bob's relay, not his address
+          (should (string-search (cadr (split-string bob-addr "@")) (buffer-string)))
+          (should-not (string-search bob-addr (buffer-string)))
+          (should-not (string-search (car (split-string bob-addr "@")) (buffer-string)))
+          (kill-buffer))))))
+
 (ert-deftest deltachat-e2e-two-profiles-chat ()
   (deltachat-e2e--with-dir
     (deltachat-start)

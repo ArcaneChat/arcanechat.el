@@ -4021,5 +4021,38 @@ Timers are not started; BODY calls `deltachat--flush' itself."
               (should buffer-read-only))
           (kill-buffer))))))
 
+(ert-deftest deltachat-test-encryption-info ()
+  (defvar deltachat-test--msgs)
+  (let ((deltachat-test--msgs nil) (type "Single"))
+    (deltachat-test--with-server
+        (let ((answers (deltachat-test--answers 'deltachat-test--msgs)))
+          (lambda (method params)
+            (pcase method
+              ((or "get_basic_chat_info" "get_full_chat_by_id")
+               `((name . "Bob") (id . 10) (chatType . ,type) (contactIds . (1 11)) (canSend . t)))
+              ("get_contact" '((displayName . "Bob")))
+              ("get_contact_encryption_info"
+               (and (equal params '(1 11))
+                    "Messages are end-to-end encrypted.\nFingerprints:\n\nBob (bob123@relay.example):\nAAAA BBBB\n\nRelays:\nbob123@relay.example"))
+              (_ (funcall answers method params)))))
+      (let ((buf (deltachat--chat-buffer 1 10 t)))
+        (unwind-protect
+            (with-current-buffer buf
+              (should (eq (lookup-key deltachat-chat-mode-map (kbd "C-c M-k")) #'deltachat-encryption-info))
+              (should (eq (lookup-key deltachat-contacts-mode-map "E") #'deltachat-contacts-encryption-info))
+              (with-current-buffer (deltachat-encryption-info)
+                (should (equal (buffer-name) "*dc encryption: Bob*"))
+                (should (string-match-p "AAAA BBBB" (buffer-string)))
+                ;; the relay, never the address
+                (should (string-match-p "^Bob (relay.example):$" (buffer-string)))
+                (should (string-match-p "^Relays:\nrelay.example$" (buffer-string)))
+                (should-not (string-match-p "bob123" (buffer-string)))
+                (kill-buffer))
+              ;; only for a one-to-one chat
+              (setq type "Group")
+              (deltachat--load-info)
+              (should-error (deltachat-encryption-info) :type 'user-error))
+          (let ((deltachat--process nil)) (kill-buffer buf)))))))
+
 (provide 'deltachat-test)
 ;;; deltachat-test.el ends here

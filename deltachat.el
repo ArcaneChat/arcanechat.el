@@ -834,6 +834,7 @@ It shows above the prompt.")
   (define-key map (kbd "C-c M-m") #'deltachat-media)
   (define-key map (kbd "C-c M-v") #'deltachat-record-voice)
   (define-key map (kbd "C-c M-i") #'deltachat-message-info)
+  (define-key map (kbd "C-c M-k") #'deltachat-encryption-info)
   (define-key map [remap yank] #'deltachat-yank)
   (define-key map (kbd "C-c C-m") #'deltachat-mark-message)
   (define-key map (kbd "C-c C-/") #'deltachat-search-messages)
@@ -4962,6 +4963,43 @@ received, its state, its ids and the relays it passed."
     (pop-to-buffer buf)
     buf))
 
+;;;; Encryption info
+
+(defun deltachat--without-addresses (text)
+  "Return TEXT with each address cut to its relay; no address is shown."
+  (replace-regexp-in-string "[^][ \t\n()<>@,;:\"]+@\\([^][ \t\n()<>@,;:\"]+\\)" "\\1" text))
+
+(defun deltachat--show-encryption-info (account contact)
+  "Show how messages with CONTACT of ACCOUNT are encrypted.
+That is the fingerprints and the relays."
+  (let* ((info (deltachat-call-sync "get_contact_encryption_info" account contact))
+         (name (or (alist-get 'displayName (deltachat-call-sync "get_contact" account contact)) "?"))
+         (buf (get-buffer-create (format "*dc encryption: %s*" name))))
+    (with-current-buffer buf
+      (let ((inhibit-read-only t))
+        (erase-buffer)
+        (insert (deltachat--without-addresses info))
+        (unless (bolp) (insert "\n")))
+      (special-mode)
+      (goto-char (point-min)))
+    (pop-to-buffer buf)
+    buf))
+
+(defun deltachat-encryption-info ()
+  "Show how the messages of this one-to-one chat are encrypted."
+  (interactive)
+  (unless (equal (alist-get 'chatType deltachat--info) "Single")
+    (user-error "Only a one-to-one chat; the members list has the others"))
+  (let ((contact (car (remq 1 (alist-get 'contactIds deltachat--info)))))
+    (unless contact (user-error "Messages to myself have no other key"))
+    (deltachat--show-encryption-info deltachat--account contact)))
+
+(defun deltachat-contacts-encryption-info ()
+  "Show how the messages with the contact on this line are encrypted."
+  (interactive)
+  (pcase-let ((`(,account . ,contact) (deltachat--contact-at-point)))
+    (deltachat--show-encryption-info account contact)))
+
 ;;;; Voice messages
 
 (defvar-local deltachat--recording nil "The recording of a voice message for this chat, its process.")
@@ -5070,7 +5108,8 @@ tone instead of the microphone, for tests."
   (define-key map (kbd "g") #'deltachat-contacts-refresh)
   (define-key map (kbd "/") #'deltachat-contacts-search)
   (define-key map (kbd "B") #'deltachat-contacts-toggle-blocked)
-  (define-key map (kbd "b") #'deltachat-contacts-block))
+  (define-key map (kbd "b") #'deltachat-contacts-block)
+  (define-key map (kbd "E") #'deltachat-contacts-encryption-info))
 
 (defvar-local deltachat--contacts-query nil "What the contact list is narrowed to.")
 (defvar-local deltachat--contacts-blocked nil "Whether the contact list shows the blocked ones.")
