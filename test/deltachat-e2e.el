@@ -1386,6 +1386,46 @@ skipped without it."
           (should (equal (alist-get 'viewType last) "Webxdc"))
           (should (alist-get 'quote last)))))))
 
+(ert-deftest deltachat-e2e-the-map ()
+  "The maps app opens as the profile's map, with the internet, and a place
+it sends shows in the chat; it needs DELTACHAT_TEST_WEBXDC_PYTHON."
+  (skip-unless (not (member (getenv "DELTACHAT_TEST_WEBXDC_PYTHON") '(nil ""))))
+  (deltachat-e2e--with-dir
+    (deltachat-start)
+    (deltachat-e2e--headless-windows
+      (let* ((fay (deltachat-create-profile deltachat-e2e-relay "Fay"))
+             (group (deltachat-call-sync "create_group_chat" fay "Picnic" :false))
+             (buf (deltachat-open-chat fay group))
+             (logged (lambda (text) (with-current-buffer (get-buffer-create "*deltachat-log*")
+                                      (save-excursion (goto-char (point-min)) (search-forward text nil t)))))
+             map)
+        (with-current-buffer buf (setq map (deltachat-open-map)))
+        (should (processp map))
+        ;; core made it the profile's map, which may reach the internet
+        (let (msg)
+          (maphash (lambda (key proc) (when (eq proc map) (setq msg (cdr key)))) deltachat--apps)
+          (let ((info (deltachat-call-sync "get_webxdc_info" fay msg)))
+            (should (equal (alist-get 'name info) "Maps"))
+            (should (eq (alist-get 'internetAccess info) t)))
+          (deltachat-e2e--wait "the map loaded" (lambda () (funcall logged "\"op\": \"loaded\", \"ok\": true")) 60)
+          ;; opened without a place to show, its page runs to the end
+          (should-not (funcall logged "Uncaught"))
+          ;; a long click and Send there sends a place like this
+          (deltachat--app-message
+           fay msg (concat "{\"op\":\"sendUpdate\",\"update\":{\"payload\":{\"action\":\"pos\",\"independent\":true,"
+                           "\"timestamp\":1790000000,\"lat\":52.52,\"lng\":13.405,\"label\":\"Blanket here\","
+                           "\"name\":\"Fay\",\"color\":\"#888\"}},\"descr\":\"POI added\"}"))
+          (deltachat-e2e--wait "the place in the chat"
+                               (lambda ()
+                                 (seq-find (lambda (m) (and (equal (alist-get 'text (cdr m)) "Blanket here")
+                                                            (alist-get 'hasLocation (cdr m))))
+                                           (deltachat-call-sync "get_messages" fay
+                                                                (vconcat (deltachat-call-sync "get_message_ids" fay group
+                                                                                              :false :false)))))
+                               60)
+          ;; opened again: the same map comes to the front
+          (with-current-buffer buf (should (eq (deltachat-open-map) map))))))))
+
 (ert-deftest deltachat-e2e-two-profiles-chat ()
   (deltachat-e2e--with-dir
     (deltachat-start)

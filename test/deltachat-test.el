@@ -4211,5 +4211,51 @@ Timers are not started; BODY calls `deltachat--flush' itself."
             (when (get-buffer "*dc apps*") (kill-buffer "*dc apps*"))
             (let ((deltachat--process nil)) (kill-buffer chat))))))))
 
+(ert-deftest deltachat-test-the-map ()
+  (defvar deltachat-test--msgs)
+  (let ((deltachat-test--msgs nil) (deltachat--apps (make-hash-table :test #'equal))
+        (deltachat-accounts-dir "/tmp/dc-accounts-for-the-test")
+        (deltachat-webxdc-python '("/usr/bin/python3"))
+        (version nil) integration started)
+    (deltachat-test--with-server
+        (let ((answers (deltachat-test--answers 'deltachat-test--msgs)))
+          (lambda (method params)
+            (pcase method
+              ("get_config" (and (equal (nth 1 params) "ui.emacs_maps_version") version))
+              ("set_config" (setq version (nth 2 params)) nil)
+              ("set_webxdc_integration"
+               (setq integration (with-temp-buffer (set-buffer-multibyte nil)
+                                                   (insert-file-contents-literally (nth 1 params)) (buffer-string)))
+               nil)
+              ("init_webxdc_integration" (and (equal params '(1 10)) 55))
+              ("get_messages" '((\55 . ((id . 55) (file . "/blobs/maps.xdc") (viewType . "Webxdc")))))
+              ("get_webxdc_info" '((name . "Maps") (internetAccess . t) (selfAddr . "x")))
+              (_ (funcall answers method params)))))
+      (cl-letf (((symbol-function 'make-process)
+                 (lambda (&rest args) (setq started args) (make-pipe-process :name "fake-map" :noquery t))))
+        (let ((buf (deltachat--chat-buffer 1 10 t)))
+          (unwind-protect
+              (with-current-buffer buf
+                (should (eq (lookup-key deltachat-chat-mode-map (kbd "C-c M-l")) #'deltachat-open-map))
+                (deltachat-open-map)
+                ;; the embedded maps app becomes the profile's map, once
+                (should (string-prefix-p "PK" integration))
+                (should (equal version deltachat--maps-version))
+                (should (equal (cdr (assoc "init_webxdc_integration" calls)) '(1 10)))
+                ;; it runs with the internet core grants it
+                (let ((config (json-parse-string (nth 3 (plist-get started :command)) :object-type 'alist)))
+                  (should (eq (alist-get 'internet config) t))
+                  (should-not (alist-get 'query config))
+                  (should (equal (alist-get 'title config) "Maps")))
+                (setq calls nil)
+                ;; closed, as its sentinel would forget it
+                (let ((proc (gethash '(1 . 55) deltachat--apps)))
+                  (remhash '(1 . 55) deltachat--apps)
+                  (delete-process proc))
+                (deltachat-open-map)
+                (should-not (assoc "set_webxdc_integration" calls)))
+            (maphash (lambda (_ p) (when (process-live-p p) (delete-process p))) deltachat--apps)
+            (let ((deltachat--process nil)) (kill-buffer buf))))))))
+
 (provide 'deltachat-test)
 ;;; deltachat-test.el ends here

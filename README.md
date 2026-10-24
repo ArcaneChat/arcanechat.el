@@ -171,6 +171,7 @@ In a chat:
 | C-c M-e    | who reacted to the message at point, with what; RET opens the chat with one |
 | C-c M-s    | who read my message at point, and when, the first reader first |
 | C-c M-i    | what core knows of the message at point: sent, received, state, ids, the relays it passed |
+| C-c M-l    | the map of this chat, `deltachat-open-map`: right click on a place sends it with a label |
 | C-c M-x    | the app store, `deltachat-webxdc-store`: RET puts an app into this chat's draft, `i` shows all about it, `/` searches |
 | C-c M-k    | how the messages of this chat are encrypted: the contact's fingerprints and relays, in a group or channel its members' (`E` in any list of contacts) |
 | C-c M-n    | a new group or channel like this one (as N in the chat list); a channel's subscribers come by its invite link |
@@ -237,6 +238,12 @@ line of its description drawn as in a chat, then its author and category. Its in
 icons and apps come through core, which caches them. RET downloads the app on the
 line and puts it into the draft of the chat, `i` shows its description, version,
 date, size and source, `/` searches, `g` loads the index again.
+
+The map (`C-c M-l`) is the maps app of https://github.com/deltachat/maps
+(MPL-2.0), commit a1d6d76, built into deltachat.el and handed to core as its webxdc integration,
+so it shows the locations shared in the chat; a place picked on it (right click,
+a label, Send) goes to the chat as a location message. Unlike any other app it
+gets the internet, for the OpenStreetMap tiles, since core marks it so.
 
 A voice message (`C-c M-v`) is recorded by the same Python with PySide6, from the
 default microphone, as AAC in an .m4a file, which every Delta Chat plays; the small
