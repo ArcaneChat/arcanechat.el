@@ -3541,13 +3541,17 @@ it, or paste its text there.  The profile goes over the network, directly."
       ("ImexFileWritten" (setf (nth 2 deltachat--backup) (alist-get 'path event))))))
 
 (defun deltachat-list-edit-profile ()
-  "Change the image, name or bio of the profile on this line, asked with one key.
-An empty image or bio takes it away; a name cannot be empty."
+  "Change the image, name, bio or calls of the profile on this line.
+What is asked with one key.
+An empty image or bio takes it away; a name cannot be empty.  Calls says
+whether accepted contacts can call, showing the calls screen, or nobody."
   (interactive)
   (let* ((account (deltachat--list-profile-at-point))
          (name (or (deltachat-call-sync "get_config" account "displayname") ""))
          (what (car (read-multiple-choice (format "Change for %s" (if (string-empty-p name) "this profile" name))
-                                          '((?a "image") (?n "name") (?s "bio") (?c "cancel"))))))
+                                          '((?a "image") (?n "name") (?s "bio")
+                                            (?k "calls" "show calls screen for accepted contacts, or not")
+                                            (?c "cancel"))))))
     (pcase what
       (?a (let ((file (read-file-name "Image (empty takes it away): " nil "" t)))
             (if (string-empty-p file)
@@ -3558,8 +3562,14 @@ An empty image or bio takes it away; a name cannot be empty."
             (when (string-empty-p new) (user-error "A profile needs a name"))
             (deltachat-call-sync "set_config" account "displayname" new)))
       (?s (let ((new (string-trim (read-string "Bio: " (or (deltachat-call-sync "get_config" account "selfstatus") "")))))
-            (deltachat-call-sync "set_config" account "selfstatus" (if (string-empty-p new) :null new)))))
-    (when (memq what '(?a ?n ?s))
+            (deltachat-call-sync "set_config" account "selfstatus" (if (string-empty-p new) :null new))))
+      ;; of the three ways core knows, Contacts (1) and Nobody (2)
+      (?k (let* ((on (not (equal (deltachat-call-sync "get_config" account "who_can_call_me") "2")))
+                 (yes (y-or-n-p (format "Calls: show calls screen for accepted contacts? (now %s) "
+                                        (if on "yes" "no")))))
+            (deltachat-call-sync "set_config" account "who_can_call_me" (if yes "1" "2"))
+            (message "Calls %s for %s" (if yes "ring from accepted contacts" "do not ring") name))))
+    (when (memq what '(?a ?n ?s ?k))
       ;; the header shows the new name and image
       (setq deltachat--accounts nil)
       (remhash account deltachat--account-infos)

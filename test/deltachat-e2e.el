@@ -1105,7 +1105,16 @@ it needs DELTACHAT_TEST_WEBXDC_PYTHON, a Python with PySide6."
             (setq key ?a answer image)
             (deltachat-list-edit-profile)
             (should (deltachat-call-sync "get_config" fay "selfavatar"))
-            (should (alist-get 'profileImage (deltachat-call-sync "get_account_info" fay)))))))))
+            (should (alist-get 'profileImage (deltachat-call-sync "get_account_info" fay)))
+            ;; calls: core's default lets accepted contacts call; no is nobody
+            (should (equal (deltachat-call-sync "get_config" fay "who_can_call_me") "1"))
+            (on-fay)
+            (setq key ?k)
+            (cl-letf (((symbol-function 'y-or-n-p) #'ignore)) (deltachat-list-edit-profile))
+            (should (equal (deltachat-call-sync "get_config" fay "who_can_call_me") "2"))
+            (on-fay)
+            (cl-letf (((symbol-function 'y-or-n-p) #'always)) (deltachat-list-edit-profile))
+            (should (equal (deltachat-call-sync "get_config" fay "who_can_call_me") "1"))))))))
 
 (ert-deftest deltachat-e2e-back-up-a-profile ()
   (deltachat-e2e--with-dir

@@ -88,7 +88,7 @@ In the chat list:
 | +         | add a profile: an invite link or relay code (optional), a name, an image (optional) |
 | C         | the configuration of the profile on the line; there RET changes a value, `v` shows a hidden one |
 | M         | mute the profile on the line, so that it shows no notifications, or unmute it |
-| E         | change the image, name or bio of the profile on the line; an empty image or bio takes it away |
+| E         | change the image, name, bio or calls of the profile on the line; an empty image or bio takes it away; Calls is "Show calls screen for accepted contacts", yes or no |
 | S         | save a backup of the profile on the line into a directory, to import on another device |
 | T         | add a second device: a QR code to scan with "Add as Second Device" on the other one, which then gets the profile; q stops |
 | G         | the media of all chats of the profile on the line: images, videos, audio, apps or files, as `C-c M-m` in a chat |
