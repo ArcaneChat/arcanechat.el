@@ -3238,5 +3238,47 @@ Timers are not started; BODY calls `deltachat--flush' itself."
             (dolist (w windows) (when (process-live-p (nth 5 w)) (delete-process (nth 5 w))))
             (let ((deltachat--process nil)) (kill-buffer buf))))))))
 
+(ert-deftest deltachat-test-who-reacted ()
+  (defvar deltachat-test--msgs)
+  (let ((deltachat-test--msgs (list (deltachat-test--msg 5 'text "the plan"))) opened)
+    (deltachat-test--with-server
+        (let ((answers (deltachat-test--answers 'deltachat-test--msgs)))
+          (lambda (method params)
+            (pcase method
+              ("get_message_reactions"
+               `((reactionsByContact . ((,(intern "1") "👍") (,(intern "11") "😂") (,(intern "12") "👍")))
+                 (reactions . (((emoji . "👍") (count . 2) (isFromSelf . t))
+                               ((emoji . "😂") (count . 1) (isFromSelf . nil))))))
+              ("get_contacts_by_ids"
+               (cl-loop for id across (nth 1 params)
+                        collect (cons (intern (number-to-string id))
+                                      (pcase id
+                                        (1 '((id . 1) (displayName . "Me") (color . "#123456")))
+                                        (11 '((id . 11) (displayName . "Bob") (color . "#0033aa")))
+                                        (12 '((id . 12) (displayName . "Alice") (color . "#aa3300")))))))
+              ("create_chat_by_contact_id" 33)
+              (_ (funcall answers method params)))))
+      (cl-letf (((symbol-function 'deltachat-open-chat) (lambda (a c) (setq opened (list a c)))))
+        (let ((buf (deltachat--chat-buffer 1 10 t)))
+          (unwind-protect
+              (progn
+                (should (eq (lookup-key deltachat-chat-mode-map (kbd "C-c M-e")) #'deltachat-reactions))
+                (let ((list (with-current-buffer buf
+                              (goto-char (point-min)) (search-forward "the plan")
+                              (deltachat-reactions))))
+                  (with-current-buffer list
+                    (should (equal (buffer-name) "*dc reactions*"))
+                    ;; by reaction, the most frequent first, then by name
+                    (should (equal (mapcar #'car tabulated-list-entries) '(12 1 11)))
+                    (should (string-match-p "Alice +👍\n.*Me +👍\n.*Bob +😂" (buffer-string)))
+                    (goto-char (point-min))
+                    (search-forward "Alice")
+                    (should (equal (plist-get (get-text-property (1- (point)) 'face) :foreground) "#aa3300"))
+                    ;; RET opens the chat with the one who reacted
+                    (deltachat-reactions-open)
+                    (should (equal opened '(1 33)))
+                    (kill-buffer))))
+            (let ((deltachat--process nil)) (kill-buffer buf))))))))
+
 (provide 'deltachat-test)
 ;;; deltachat-test.el ends here

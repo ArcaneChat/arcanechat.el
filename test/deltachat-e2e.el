@@ -1052,6 +1052,13 @@ it needs DELTACHAT_TEST_WEBXDC_PYTHON, a Python with PySide6."
       (deltachat-e2e--goto bob-buf "\\[👍\u00a01\\]")
       (with-current-buffer bob-buf (push-button))
       (deltachat-e2e--wait "both reactions at Alice" (lambda () (deltachat-e2e--has alice-buf "\\[👍\u00a02\\]")))
+      ;; who reacted: Bob and Alice herself, both with 👍
+      (with-current-buffer alice-buf
+        (deltachat-e2e--goto alice-buf "\\[👍\u00a02\\]")
+        (with-current-buffer (deltachat-reactions)
+          (should (= (length tabulated-list-entries) 2))
+          (should (string-match-p "Bob +👍" (buffer-string)))
+          (kill-buffer)))
       (deltachat-e2e--goto alice-buf "\\[👍\u00a02\\]")
       (with-current-buffer alice-buf (push-button))
       (deltachat-e2e--wait "only Bob's reaction left" (lambda () (and (deltachat-e2e--has bob-buf "\\[👍\u00a01\\]")

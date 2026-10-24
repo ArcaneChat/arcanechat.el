@@ -747,6 +747,7 @@ It shows above the prompt.")
   (define-key map (kbd "C-c M-a") #'deltachat-attach-contact)
   (define-key map (kbd "C-c C-z") #'deltachat-open-app)
   (define-key map (kbd "C-c M-c") #'deltachat-start-call)
+  (define-key map (kbd "C-c M-e") #'deltachat-reactions)
   (define-key map [remap yank] #'deltachat-yank)
   (define-key map (kbd "C-c C-m") #'deltachat-mark-message)
   (define-key map (kbd "C-c C-/") #'deltachat-search-messages)
@@ -4475,6 +4476,59 @@ With IMAGES, a column of contact images goes in front."
     (vector (if color (propertize name 'face `(:foreground ,color :weight bold)) name)
             (propertize (or (deltachat--subtitle '((chatType . "Single") (canSend . t)) contact) "")
                         'face 'shadow))))
+
+;;;; Who reacted
+
+(defvar deltachat-reactions-mode-map (make-sparse-keymap) "Keymap of `deltachat-reactions-mode'.")
+
+(let ((map deltachat-reactions-mode-map))
+  (set-keymap-parent map tabulated-list-mode-map)
+  (define-key map (kbd "RET") #'deltachat-reactions-open))
+
+(define-derived-mode deltachat-reactions-mode tabulated-list-mode "Delta Chat reactions"
+  "Who reacted to a message, with what; RET opens the chat with one.
+\\{deltachat-reactions-mode-map}"
+  (setq tabulated-list-padding 1))
+
+(defun deltachat-reactions ()
+  "Show who reacted to the message at point, and with what.
+Core keeps no time for a reaction, so the list does not say when."
+  (interactive)
+  (let* ((account deltachat--account)
+         (reactions (or (deltachat-call-sync "get_message_reactions" account (deltachat--msg-at-point))
+                        (user-error "No reactions to this message")))
+         (by-contact (mapcar (lambda (entry) (cons (string-to-number (symbol-name (car entry))) (cadr entry)))
+                             (alist-get 'reactionsByContact reactions)))
+         (order (mapcar (lambda (r) (alist-get 'emoji r)) (alist-get 'reactions reactions)))
+         (contacts (and by-contact (deltachat-call-sync "get_contacts_by_ids" account
+                                                        (vconcat (mapcar #'car by-contact)))))
+         (images (deltachat--list-images-p))
+         (entries (mapcar (lambda (entry)
+                            (let ((contact (deltachat--lookup contacts (car entry))))
+                              (list (car entry)
+                                    (vconcat (seq-take (deltachat--contact-cells contact images) (if images 2 1))
+                                             (list (or (cdr entry) ""))))))
+                          by-contact))
+         (rank (lambda (e) (or (cl-position (aref (cadr e) (if images 2 1)) order :test #'equal) 99)))
+         (name (lambda (e) (downcase (substring-no-properties (aref (cadr e) (if images 1 0))))))
+         (buf (get-buffer-create "*dc reactions*")))
+    (with-current-buffer buf
+      (deltachat-reactions-mode)
+      (setq deltachat--account account)
+      (setq tabulated-list-format (vconcat (when images '(("" 2 nil))) '(("Contact" 30 nil) ("Reaction" 0 nil)))
+            tabulated-list-entries
+            (sort entries (lambda (a b) (let ((ra (funcall rank a)) (rb (funcall rank b)))
+                                          (or (< ra rb) (and (= ra rb) (string< (funcall name a) (funcall name b))))))))
+      (tabulated-list-init-header)
+      (tabulated-list-print))
+    (pop-to-buffer buf)
+    buf))
+
+(defun deltachat-reactions-open ()
+  "Open the chat with the one who reacted on this line."
+  (interactive)
+  (let ((contact (or (tabulated-list-get-id) (user-error "No one here"))))
+    (deltachat-open-chat deltachat--account (deltachat-call-sync "create_chat_by_contact_id" deltachat--account contact))))
 
 ;;;; Picking contacts to add
 

@@ -146,6 +146,7 @@ In a chat:
 | C-c M-a    | attach a contact: pick one, its vCard waits above the prompt as the contact |
 | C-c M-y    | attach the image on the clipboard, a screenshot or an image copied from a web page |
 | C-c C-e    | react to the message at point; empty takes it back    |
+| C-c M-e    | who reacted to the message at point, with what; RET opens the chat with one |
 | C-c C-w    | edit my message at point                              |
 | C-c C-k    | delete the message at point; with C-u for everyone; in the input, clear the text, reply and file being written |
 | C-c C-o    | open the file of the message at point (RET on it too) |
