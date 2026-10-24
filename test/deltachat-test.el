@@ -1238,6 +1238,32 @@ Timers are not started; BODY calls `deltachat--flush' itself."
                 (should (equal (assoc "markseen_msgs" calls) '("markseen_msgs" 1 [1]))))
             (kill-buffer buf)))))))
 
+(ert-deftest deltachat-test-reaction-in-open-chat-is-seen ()
+  "Core marks a reaction seen, on all devices, when its chat gets noticed."
+  (defvar deltachat-test--msgs)
+  (let ((deltachat-test--msgs (list (deltachat-test--msg 1 'fromId 1 'state 26))) (focused nil))
+    (deltachat-test--with-server (deltachat-test--answers 'deltachat-test--msgs)
+      (let ((buf (deltachat--chat-buffer 1 10 t)))
+        (unwind-protect
+            (cl-letf (((symbol-function 'deltachat--focused-p) (lambda (_) focused)))
+              ;; on screen, the reaction to my message counts as seen at once
+              (setq focused t calls nil)
+              (deltachat-test--event "IncomingReaction" 'chatId 10 'msgId 1 'contactId 11)
+              (deltachat--flush)
+              (should (equal (assoc "marknoticed_chat" calls) '("marknoticed_chat" 1 10)))
+              ;; elsewhere, once Emacs has the focus again
+              (setq focused nil calls nil)
+              (deltachat-test--event "IncomingReaction" 'chatId 10 'msgId 1 'contactId 11)
+              (deltachat--flush)
+              (should-not (assoc "marknoticed_chat" calls))
+              (setq focused t)
+              (deltachat--focus-changed)
+              (should (equal (assoc "marknoticed_chat" calls) '("marknoticed_chat" 1 10)))
+              (setq calls nil)
+              (deltachat--focus-changed)
+              (should-not (assoc "marknoticed_chat" calls)))
+          (kill-buffer buf))))))
+
 (ert-deftest deltachat-test-notifications ()
   (defvar deltachat-test--msgs)
   (let ((deltachat-test--msgs (list (deltachat-test--msg 1 'text "see you <at 5> & bring the map")

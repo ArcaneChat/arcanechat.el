@@ -429,6 +429,8 @@ Both would leave the buffers as they are until `revert-buffer'."
        (deltachat--schedule))
       ((or "MsgsChanged" "MsgDelivered" "MsgFailed" "MsgRead" "ReactionsChanged"
            "IncomingReaction" "MsgDeleted")
+       (when (equal (alist-get 'kind event) "IncomingReaction")
+         (deltachat--reaction-arrived account chat msg))
        (deltachat--dirty-message account chat msg)
        (setq deltachat--list-stale t)
        (deltachat--schedule))
@@ -2149,6 +2151,9 @@ SHOWN is the list of the chat's message ids, asked for when not given."
 (defun deltachat--visible-p (buf)
   (and buf (get-buffer-window buf t)))
 
+(defvar-local deltachat--unseen-reaction nil
+  "Whether a reaction came while the chat was not on screen.")
+
 (defun deltachat--seen (buf &optional ids)
   "Tell core that the user saw the messages IDS of the chat in BUF.
 Without IDS, all messages in the buffer count."
@@ -2161,7 +2166,8 @@ Without IDS, all messages in the buffer count."
             (while (setq match (text-property-search-forward 'deltachat-msg nil nil))
               (unless (get-text-property (prop-match-beginning match) 'deltachat-out)
                 (push (prop-match-value match) ids))))))
-      (setq deltachat--activity (assoc-delete-all (cons account chat) deltachat--activity))
+      (setq deltachat--activity (assoc-delete-all (cons account chat) deltachat--activity)
+            deltachat--unseen-reaction nil)
       (force-mode-line-update t)
       (deltachat--close-notification account chat)
       (deltachat-call "marknoticed_chat" (list account chat))
@@ -2189,6 +2195,15 @@ Without IDS, all messages in the buffer count."
   "Whether BUF is on screen in a frame that has the focus."
   (when-let* ((window (deltachat--visible-p buf)))
     (not (null (frame-focus-state (window-frame window))))))
+
+(defun deltachat--reaction-arrived (account chat msg)
+  "Have core notice CHAT of ACCOUNT on screen, which marks its reactions seen.
+MSG is the message reacted to, seen with them.
+Then the other devices of the profile drop their notification of it."
+  (when-let* ((buf (deltachat--chat-buffer account chat)))
+    (if (deltachat--focused-p buf)
+        (deltachat--seen buf (list msg))
+      (with-current-buffer buf (setq deltachat--unseen-reaction t)))))
 
 (defun deltachat--arrived (account chat msg)
   (let ((buf (deltachat--chat-buffer account chat)))
@@ -2306,8 +2321,10 @@ of the message."
 (defun deltachat--focus-changed ()
   "When Emacs gets the focus, the chats on screen count as seen."
   (maphash (lambda (_key buf) (when (and (buffer-live-p buf) (deltachat--focused-p buf)
-                                         (assoc (with-current-buffer buf (cons deltachat--account deltachat--chat))
-                                                deltachat--activity))
+                                         (with-current-buffer buf
+                                           (or deltachat--unseen-reaction
+                                               (assoc (cons deltachat--account deltachat--chat)
+                                                      deltachat--activity))))
                                 (deltachat--seen buf)))
            deltachat--buffers))
 

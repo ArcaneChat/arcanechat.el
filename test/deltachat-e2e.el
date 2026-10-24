@@ -1246,6 +1246,55 @@ server, which stands in for the second device."
       (deltachat-e2e--wait "the offer over" (lambda () (not deltachat--backup)) 60)
       (should-not (buffer-live-p buf)))))
 
+(defun deltachat-e2e--text-in (account text)
+  "The id of the message of ACCOUNT in its chat with Bob that says TEXT."
+  (when-let* ((chat (deltachat-e2e--chat-named account "Bob")))
+    (seq-find (lambda (id) (equal (alist-get 'text (deltachat--fetch account id)) text))
+              (deltachat-call-sync "get_message_ids" account chat :false :false))))
+
+(ert-deftest deltachat-e2e-reaction-in-open-chat-seen-everywhere ()
+  "Bob's reaction to Fay's message, while her chat with him is on screen,
+counts as seen on her second device too, which then drops its notification."
+  (deltachat-e2e--with-dir
+    (deltachat-start)
+    (let* ((fay (deltachat-create-profile deltachat-e2e-relay "Fay"))
+           (bob (deltachat-create-profile deltachat-e2e-relay "Bob"))
+           (bob-chat (deltachat-join bob (deltachat-invite-link fay)))
+           (chat (deltachat-e2e--wait "the handshake" (lambda () (deltachat-e2e--chat-named fay "Bob")) 120))
+           (buf (deltachat-add-second-device fay))
+           qr second noticed copy)
+      (deltachat-e2e--wait "the QR code" (lambda () (setq qr (buffer-local-value 'deltachat--second-device-qr buf))) 60)
+      (let ((deltachat-timeout 120))
+        (setq second (deltachat-add-as-second-device qr)))
+      (deltachat-e2e--wait "the offer over" (lambda () (not deltachat--backup)) 60)
+      (let* ((mine (deltachat-call-sync "misc_send_text_message" fay chat "who brings the cake?"))
+             (theirs (deltachat-e2e--wait "the message at Bob"
+                                          (lambda ()
+                                            (seq-find (lambda (id) (equal (alist-get 'text (deltachat--fetch bob id))
+                                                                          "who brings the cake?"))
+                                                      (deltachat-call-sync "get_message_ids" bob bob-chat :false :false)))
+                                          60))
+             (record (lambda (account event)
+                       (when (and (eql account second) (equal (alist-get 'kind event) "MsgsNoticed"))
+                         (setq noticed t)))))
+        (deltachat-e2e--wait "the message at the second device"
+                             (lambda () (setq copy (deltachat-e2e--text-in second "who brings the cake?"))) 60)
+        (cl-letf (((symbol-function 'deltachat--focused-p) (lambda (b) (eq b (deltachat--chat-buffer fay chat)))))
+          (advice-add 'deltachat--handle-event :before record)
+          (unwind-protect
+              (progn
+                ;; opening the chat has Bob's messages seen everywhere first
+                (deltachat-open-chat fay chat)
+                (deltachat-e2e--wait "the chat noticed on the second device" (lambda () noticed) 60)
+                (setq noticed nil)
+                (deltachat-call-sync "send_reaction" bob theirs ["🎂"])
+                (deltachat-e2e--wait "the reaction at Fay"
+                                     (lambda () (alist-get 'reactions (deltachat--fetch fay mine))) 60)
+                (deltachat-e2e--wait "the reaction at the second device"
+                                     (lambda () (alist-get 'reactions (deltachat--fetch second copy))) 60)
+                (deltachat-e2e--wait "the reaction noticed on the second device" (lambda () noticed) 30))
+            (advice-remove 'deltachat--handle-event record)))))))
+
 (ert-deftest deltachat-e2e-invite-qr-codes ()
   (deltachat-e2e--with-dir
     (deltachat-start)

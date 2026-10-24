@@ -326,6 +326,9 @@ A message arriving in a chat that is not on screen, or while Emacs has no focus,
 shows a desktop notification, "Alice" or "Alice in Trip", with the chat's image.
 Further messages update it, "… (3 new)", a click on it opens the chat,
 and it goes away once the chat was seen. Muted chats and muted profiles stay silent.
+Messages and reactions arriving in a chat on screen, while Emacs has the focus,
+count as seen at once, also on the profile's other devices, which then drop
+their notifications of them.
 It needs a notification service on D-Bus, as desktops have; without one,
 the message shows in the echo area. `deltachat-notify` set to nil turns it off,
 `deltachat-notify-sound` asks for a sound, like "message-new-instant",
