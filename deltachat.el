@@ -504,12 +504,42 @@ NOW is the time to take as the present."
     (deltachat--watch-events)))
 
 (defun deltachat--server-program ()
+  "Return the program to run as deltachat-rpc-server.
+Unset and not on the `exec-path', or not running there, it is asked for,
+and kept for next time if wanted."
   (let* ((program (or deltachat-rpc-server "deltachat-rpc-server"))
          ;; a bare name is looked up on the exec-path, not in this directory
          (name (and (file-name-directory program) (expand-file-name program))))
     (or (and name (file-executable-p name) (not (file-directory-p name)) name)
-        (and (not name) (executable-find program))
-        (user-error "Cannot find %s, install it or set `deltachat-rpc-server'" program))))
+        (and (not name)
+             (let ((found (executable-find program)))
+               (and found (or deltachat-rpc-server (deltachat--runs-p found)) found)))
+        (if deltachat-rpc-server
+            (user-error "Cannot find %s, install it or set `deltachat-rpc-server'" program)
+          (deltachat--ask-server-program)))))
+
+(defun deltachat--runs-p (program)
+  "Whether PROGRAM runs, answering --version."
+  (eql 0 (ignore-errors (call-process program nil nil nil "--version"))))
+
+(defun deltachat--ask-server-program ()
+  "Ask where deltachat-rpc-server is, until it is a program that runs."
+  (let (program)
+    (while (not program)
+      (let ((file (expand-file-name (read-file-name "deltachat-rpc-server is not on the PATH; where is it? "
+                                                    nil nil t))))
+        (if (and (file-executable-p file) (not (file-directory-p file)) (deltachat--runs-p file))
+            (setq program file)
+          (message "%s does not run as deltachat-rpc-server" file)
+          (sit-for 1))))
+    (setq deltachat-rpc-server program)
+    (when (deltachat--keep-p (format "Keep %s as `deltachat-rpc-server' for next time? " program))
+      (customize-save-variable 'deltachat-rpc-server program))
+    program))
+
+(defun deltachat--keep-p (prompt)
+  "Ask PROMPT with one key; y is yes, RET or n is no."
+  (memq (read-char-choice (concat prompt "(y or RET for no) ") '(?y ?Y ?n ?N ?\r ?\n)) '(?y ?Y)))
 
 (defun deltachat--accounts-dir ()
   "Return `deltachat-accounts-dir', asking for it when it is not set."
@@ -518,7 +548,7 @@ NOW is the time to take as the present."
                   (read-directory-name "Accounts directory for Delta Chat (a new one, not Desktop's): "
                                        (file-name-as-directory (locate-user-emacs-file "deltachat"))))))
         (setq deltachat-accounts-dir dir)
-        (when (y-or-n-p (format "Keep %s as `deltachat-accounts-dir' for next time? " dir))
+        (when (deltachat--keep-p (format "Keep %s as `deltachat-accounts-dir' for next time? " dir))
           (customize-save-variable 'deltachat-accounts-dir dir))
         dir)))
 

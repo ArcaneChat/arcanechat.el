@@ -24,7 +24,9 @@ It is one file and needs no other Emacs packages.
 
 3.  Nothing more is needed when `deltachat-rpc-server` is on the `PATH`
     (the `exec-path` of Emacs): the first `M-x deltachat` asks for the accounts
-    directory, suggesting `~/.emacs.d/deltachat`, and offers to save the answer.
+    directory, suggesting `~/.emacs.d/deltachat`, and offers to save the answer
+    (`y` saves, RET or `n` does not). Without the server on the `PATH`, or when
+    `deltachat-rpc-server --version` fails there, it first asks where it is.
     To set either beforehand:
 
     ```elisp

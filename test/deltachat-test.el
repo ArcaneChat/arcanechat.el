@@ -2532,7 +2532,8 @@ Timers are not started; BODY calls `deltachat--flush' itself."
     (unwind-protect
         (cl-letf (((symbol-function 'executable-find) (lambda (name) (setq found name) "/usr/bin/deltachat-rpc-server"))
                   ((symbol-function 'read-directory-name) (lambda (&rest args) (setq asked args) "~/dc-accounts/"))
-                  ((symbol-function 'y-or-n-p) #'always)
+                  ((symbol-function 'read-char-choice) (lambda (&rest _) ?y))
+                  ((symbol-function 'deltachat--runs-p) #'always)
                   ((symbol-function 'customize-save-variable) (lambda (var value &rest _) (setq saved (list var value)))))
           ;; unset, the server is the one on PATH, not a file of that name here
           (let ((deltachat-rpc-server nil))
@@ -2553,6 +2554,46 @@ Timers are not started; BODY calls `deltachat--flush' itself."
             (setq asked nil)
             (deltachat--accounts-dir)
             (should-not asked)))
+      (delete-directory dir t))))
+
+(ert-deftest deltachat-test-server-asked-for-when-not-found ()
+  (let* ((dir (make-temp-file "deltachat-test-" t))
+         (server (expand-file-name "my-dc-server" dir))
+         (answer ?\r) asked saved checked)
+    (with-temp-file server (insert "#!/bin/sh\n"))
+    (set-file-modes server #o755)
+    (unwind-protect
+        (cl-letf (((symbol-function 'executable-find) (lambda (_) nil))
+                  ((symbol-function 'read-file-name) (lambda (prompt &rest _) (setq asked prompt) server))
+                  ((symbol-function 'deltachat--runs-p) (lambda (p) (push p checked) t))
+                  ((symbol-function 'read-char-choice) (lambda (&rest _) answer))
+                  ((symbol-function 'customize-save-variable) (lambda (var value &rest _) (setq saved (list var value)))))
+          ;; not on the PATH: asked for, and RET does not keep it
+          (let ((deltachat-rpc-server nil))
+            (should (equal (deltachat--server-program) server))
+            (should (string-match-p "not on the PATH" asked))
+            (should (equal deltachat-rpc-server server))
+            (should-not saved)
+            ;; set now, not asked again
+            (setq asked nil)
+            (should (equal (deltachat--server-program) server))
+            (should-not asked))
+          ;; y keeps it
+          (let ((deltachat-rpc-server nil))
+            (setq answer ?y)
+            (deltachat--server-program)
+            (should (equal saved (list 'deltachat-rpc-server server))))
+          ;; on the PATH but not running is as good as not there
+          (let ((deltachat-rpc-server nil) (asked nil))
+            (cl-letf (((symbol-function 'executable-find) (lambda (_) "/usr/bin/deltachat-rpc-server"))
+                      ((symbol-function 'deltachat--runs-p) (lambda (p) (not (equal p "/usr/bin/deltachat-rpc-server")))))
+              (should (equal (deltachat--server-program) server))))
+          ;; RET says no to keeping the accounts directory too
+          (let ((deltachat-accounts-dir nil))
+            (setq answer ?\r saved nil)
+            (cl-letf (((symbol-function 'read-directory-name) (lambda (&rest _) "~/dc/")))
+              (deltachat--accounts-dir))
+            (should-not saved)))
       (delete-directory dir t))))
 
 (ert-deftest deltachat-test-new-chat-in-the-profile-at-point ()
