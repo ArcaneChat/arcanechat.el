@@ -1652,7 +1652,13 @@ READERS, when known, is how many have read it, as groups and channels say."
   (when (eql (alist-get 'fromId msg) 1)
     (pcase (alist-get 'state msg)
       ((or 18 20) " …")
-      (24 (propertize " ✗" 'face 'deltachat-failed))
+      (24 (let ((err (alist-get 'error msg)))
+            (if (not (and err (not (string-empty-p err))))
+                (propertize " ✗" 'face 'deltachat-failed)
+              ;; the error only on request, RET or a click on the mark
+              (concat " " (make-text-button "✗" nil 'face 'deltachat-failed
+                                            'help-echo "why it was not sent"
+                                            'action (lambda (_) (deltachat--show-error err)))))))
       (26 " ✓")
       (28 (if (and readers (> readers 0)) (format " ✓✓ %d" readers) " ✓✓")))))
 
@@ -1681,6 +1687,17 @@ Drawn here, the count is asked for, and the message drawn anew when it changed."
                (puthash id n deltachat--read-counts)
                (when (deltachat--message-region id)
                  (let ((deltachat--redrawing t)) (deltachat--put-message id msg)))))))))))
+
+(defun deltachat--show-error (err)
+  "Show ERR, why a message was not sent, in a buffer of its own."
+  (with-current-buffer (get-buffer-create "*dc error*")
+    (let ((inhibit-read-only t))
+      (erase-buffer)
+      (insert (propertize "Not sent:" 'face 'deltachat-failed) "\n\n" err "\n"))
+    (special-mode)
+    (goto-char (point-min))
+    (display-buffer (current-buffer))
+    (current-buffer)))
 
 (defun deltachat--first-line (text width)
   (truncate-string-to-width (car (split-string (or text "") "\n")) width nil nil "…"))
@@ -1887,8 +1904,7 @@ It reacts the same, or takes my reaction back if it is mine."
              ;; the buttons, so that a list too long wraps between them
              (when reactions
                (concat "\n  " (mapconcat (lambda (r) (deltachat--reaction-button id r)) reactions "\u00a0")))
-             (when-let* ((err (and self (eql (alist-get 'state msg) 24) (alist-get 'error msg))))
-               (propertize (concat "\n  not sent: " err) 'face 'deltachat-failed))))))
+             ))))
     (setq out (deltachat--lock-faces (concat out "\n")))
     (add-text-properties 0 (length out)
                          `(deltachat-msg ,id deltachat-out ,self deltachat-file ,(alist-get 'file msg)

@@ -3315,5 +3315,27 @@ Timers are not started; BODY calls `deltachat--flush' itself."
                   (kill-buffer))))
           (let ((deltachat--process nil)) (kill-buffer buf)))))))
 
+(ert-deftest deltachat-test-a-failed-message-shows-its-error-on-request ()
+  (let* ((msg (deltachat-test--msg 7 'fromId 1 'state 24 'text "hello" 'error "Recipient unknown"))
+         (text (deltachat--format-message msg)))
+    ;; only the mark, no line with the error
+    (should (string-match-p "hello ✗\n\\'" text))
+    (should-not (string-match-p "Recipient" text))
+    (with-temp-buffer
+      (insert text)
+      (goto-char (point-min))
+      (search-forward "✗")
+      ;; RET on it shows the error in a buffer of its own
+      (let ((button (button-at (1- (point)))))
+        (should button)
+        (button-activate button))
+      (let ((buf (get-buffer "*dc error*")))
+        (should buf)
+        (should (string-match-p "Recipient unknown" (with-current-buffer buf (buffer-string))))
+        (kill-buffer buf)))
+    ;; without an error text, the mark alone
+    (let ((plain (deltachat--state-mark (deltachat-test--msg 8 'fromId 1 'state 24))))
+      (should (equal (substring-no-properties plain) " ✗")))))
+
 (provide 'deltachat-test)
 ;;; deltachat-test.el ends here
