@@ -1056,6 +1056,38 @@ it needs DELTACHAT_TEST_WEBXDC_PYTHON, a Python with PySide6."
             (should (string-match-p "image_.*\\.png" (buffer-string)))
             (should-not (string-match-p "notes.txt" (buffer-string)))))))))
 
+(ert-deftest deltachat-e2e-edit-a-profile ()
+  (deltachat-e2e--with-dir
+    (deltachat-start)
+    (let* ((fay (deltachat-create-profile deltachat-e2e-relay "Fay"))
+           (image (expand-file-name "fay.png" dir))
+           (list (progn (deltachat-create-profile deltachat-e2e-relay "Gus") (deltachat)))
+           key answer)
+      (with-temp-file image
+        (set-buffer-multibyte nil)
+        (insert (base64-decode-string "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEUlEQVR4nGM4YWODFTEMLQkAZZlQAVIPr1MAAAAASUVORK5CYII=")))
+      (cl-letf (((symbol-function 'read-multiple-choice) (lambda (_p choices &rest _) (assq key choices)))
+                ((symbol-function 'read-string) (lambda (&rest _) answer))
+                ((symbol-function 'read-file-name) (lambda (&rest _) answer)))
+        (with-current-buffer list
+          (deltachat-list-refresh)
+          (deltachat-e2e--wait "the list" (lambda () (string-match-p "^▾ .*Fay  " (buffer-string))))
+          (cl-flet ((on-fay () (goto-char (point-min)) (re-search-forward "^▾ .*\\(Fay\\|Faye\\)  ")))
+            (on-fay)
+            (setq key ?n answer "Faye")
+            (deltachat-list-edit-profile)
+            (should (equal (deltachat-call-sync "get_config" fay "displayname") "Faye"))
+            (deltachat-e2e--wait "the new name" (lambda () (string-match-p "^▾ .*Faye  " (buffer-string))))
+            (on-fay)
+            (setq key ?s answer "out hiking")
+            (deltachat-list-edit-profile)
+            (should (equal (deltachat-call-sync "get_config" fay "selfstatus") "out hiking"))
+            (on-fay)
+            (setq key ?a answer image)
+            (deltachat-list-edit-profile)
+            (should (deltachat-call-sync "get_config" fay "selfavatar"))
+            (should (alist-get 'profileImage (deltachat-call-sync "get_account_info" fay)))))))))
+
 (ert-deftest deltachat-e2e-two-profiles-chat ()
   (deltachat-e2e--with-dir
     (deltachat-start)

@@ -87,6 +87,7 @@ In the chat list:
 | +         | add a profile: an invite link or relay code (optional), a name, an image (optional) |
 | C         | the configuration of the profile on the line; there RET changes a value, `v` shows a hidden one |
 | M         | mute the profile on the line, so that it shows no notifications, or unmute it |
+| E         | change the image, name or bio of the profile on the line; an empty image or bio takes it away |
 | D         | delete the profile on the line with all its chats, after asking |
 | g         | refresh, telling core first to reconnect if needed |
 | u         | only chats with unread messages, again for all |

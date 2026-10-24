@@ -3597,5 +3597,53 @@ Timers are not started; BODY calls `deltachat--flush' itself."
       (should (eq deltachat--flush-timer 'timer))
       (should (eq (cdr (assoc 0.05 timers)) #'deltachat--flush)))))
 
+(ert-deftest deltachat-test-edit-a-profile ()
+  (let ((config '(("displayname" . "Work") ("selfstatus" . "at the desk")))
+        key answer file)
+    (deltachat-test--with-server
+        (lambda (method params)
+          (pcase method
+            ("get_all_account_ids" '(1 2))
+            ("get_account_info" `((kind . "Configured") (displayName . ,(if (eql (car params) 1) "Work" "Home"))))
+            ("get_config" (cdr (assoc (nth 1 params) config)))
+            ("set_config" (setf (alist-get (nth 1 params) config nil nil #'equal) (nth 2 params)) nil)
+            ("get_chatlist_entries" '())))
+      (cl-letf (((symbol-function 'read-multiple-choice) (lambda (_p choices &rest _) (assq key choices)))
+                ((symbol-function 'read-string) (lambda (_p &optional initial &rest _) (ignore initial) answer))
+                ((symbol-function 'read-file-name) (lambda (&rest _) file))
+                ((symbol-function 'y-or-n-p) #'always))
+        (let ((buf (get-buffer-create "*deltachat*")))
+          (unwind-protect
+              (with-current-buffer buf
+                (deltachat-list-mode)
+                (set-window-buffer (selected-window) buf)
+                (deltachat-list-refresh)
+                (should (eq (lookup-key deltachat-list-mode-map "E") #'deltachat-list-edit-profile))
+                (goto-char (point-min))
+                ;; the name
+                (setq key ?n answer "Office")
+                (deltachat-list-edit-profile)
+                (should (equal (cdr (assoc "set_config" calls)) '(1 "displayname" "Office")))
+                ;; an empty name is refused
+                (setq answer "  ")
+                (should-error (deltachat-list-edit-profile) :type 'user-error)
+                ;; the bio, empty clears it
+                (setq key ?s answer "on holiday")
+                (deltachat-list-edit-profile)
+                (should (equal (cdr (assoc "set_config" calls)) '(1 "selfstatus" "on holiday")))
+                (setq answer "")
+                (deltachat-list-edit-profile)
+                (should (equal (cdr (assoc "set_config" calls)) '(1 "selfstatus" :null)))
+                ;; the image, an empty answer takes it away
+                (setq key ?a file (expand-file-name "me.png" temporary-file-directory))
+                (with-temp-file file (insert "PNG"))
+                (deltachat-list-edit-profile)
+                (should (equal (cdr (assoc "set_config" calls)) (list 1 "selfavatar" file)))
+                (delete-file file)
+                (setq file "")
+                (deltachat-list-edit-profile)
+                (should (equal (cdr (assoc "set_config" calls)) '(1 "selfavatar" :null))))
+            (kill-buffer buf)))))))
+
 (provide 'deltachat-test)
 ;;; deltachat-test.el ends here

@@ -2679,6 +2679,7 @@ a name already taken."
   (define-key map (kbd "e") #'deltachat-list-archive)
   (define-key map (kbd "m") #'deltachat-list-mute)
   (define-key map (kbd "M") #'deltachat-list-mute-profile)
+  (define-key map (kbd "E") #'deltachat-list-edit-profile)
   (define-key map (kbd "p") #'deltachat-list-pin)
   (define-key map (kbd "r") #'deltachat-list-toggle-read)
   (define-key map (kbd "*") #'deltachat-list-mark)
@@ -3186,6 +3187,31 @@ It cannot be undone. " name))
       (setq deltachat--accounts nil
             deltachat--list-collapsed (delq account deltachat--list-collapsed))
       (message "Deleted the profile %s" name)
+      (deltachat-list-refresh))))
+
+(defun deltachat-list-edit-profile ()
+  "Change the image, name or bio of the profile on this line, asked with one key.
+An empty image or bio takes it away; a name cannot be empty."
+  (interactive)
+  (let* ((account (deltachat--list-profile-at-point))
+         (name (or (deltachat-call-sync "get_config" account "displayname") ""))
+         (what (car (read-multiple-choice (format "Change for %s" (if (string-empty-p name) "this profile" name))
+                                          '((?a "image") (?n "name") (?s "bio") (?c "cancel"))))))
+    (pcase what
+      (?a (let ((file (read-file-name "Image (empty takes it away): " nil "" t)))
+            (if (string-empty-p file)
+                (when (y-or-n-p "Take the profile image away? ")
+                  (deltachat-call-sync "set_config" account "selfavatar" :null))
+              (deltachat-call-sync "set_config" account "selfavatar" (expand-file-name file)))))
+      (?n (let ((new (string-trim (read-string "Name: " name))))
+            (when (string-empty-p new) (user-error "A profile needs a name"))
+            (deltachat-call-sync "set_config" account "displayname" new)))
+      (?s (let ((new (string-trim (read-string "Bio: " (or (deltachat-call-sync "get_config" account "selfstatus") "")))))
+            (deltachat-call-sync "set_config" account "selfstatus" (if (string-empty-p new) :null new)))))
+    (when (memq what '(?a ?n ?s))
+      ;; the header shows the new name and image
+      (setq deltachat--accounts nil)
+      (remhash account deltachat--account-infos)
       (deltachat-list-refresh))))
 
 (defun deltachat-list-mute-profile ()
