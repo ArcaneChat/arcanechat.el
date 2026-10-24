@@ -628,7 +628,7 @@
                                (deltachat-list-refresh)
                                (accept-process-output nil 0.2)
                                (and (eql (gethash gus deltachat--connectivity) 4000)
-                                    (string-match-p "^▾ .*Gus  [0-9]+ chats?$" (buffer-string))))
+                                    (string-match-p "^▾ .*Gus  [0-9]+ chats?\\(, [0-9]+ new\\)?$" (buffer-string))))
                              60)
         ;; M on Fay's header mutes her in core, and the header says so
         (goto-char (point-min))
