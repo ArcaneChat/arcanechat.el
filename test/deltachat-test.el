@@ -3380,5 +3380,108 @@ Timers are not started; BODY calls `deltachat--flush' itself."
                 (should-error (deltachat-clone-chat) :type 'user-error))
             (let ((deltachat--process nil)) (kill-buffer buf))))))))
 
+(ert-deftest deltachat-test-media-gallery ()
+  (defvar deltachat-test--msgs)
+  (let* ((deltachat-test--msgs
+          (list (deltachat-test--msg 1 'text "look" 'viewType "Image" 'file "/blobs/a.jpg" 'fileName "beach.jpg"
+                                     'fileBytes 2048)
+                (deltachat-test--msg 2 'text "" 'viewType "File" 'file "/blobs/b.pdf" 'fileName "notes.pdf"
+                                     'fileBytes 4096 'timestamp 1791381820)
+                (deltachat-test--msg 3 'text "" 'viewType "Webxdc" 'file "/blobs/c.xdc" 'fileName "poll.xdc")
+                (deltachat-test--msg 4 'text "x" 'viewType "Gif" 'file "/blobs/d.gif" 'fileName "fun.gif")))
+         (kind nil) (images nil) opened app gone)
+    (deltachat-test--with-server
+        (let ((answers (deltachat-test--answers 'deltachat-test--msgs)))
+          (lambda (method params)
+            (pcase method
+              ("get_chat_media" (pcase (nth 2 params) ("Image" '(1 4)) ("File" '(2)) ("Webxdc" '(3)) (_ nil)))
+              ("get_webxdc_info" '((name . "Poll") (summary . "3 votes") (icon . "icon.png")))
+              ("get_webxdc_blob" (base64-encode-string "PNG"))
+              (_ (funcall answers method params)))))
+      (cl-letf (((symbol-function 'read-multiple-choice) (lambda (&rest _) (list kind)))
+                ((symbol-function 'display-images-p) (lambda (&rest _) images))
+                ((symbol-function 'image-type-available-p) (lambda (&rest _) images))
+                ((symbol-function 'create-image) (lambda (data &rest _) `(image :type svg :data ,data)))
+                ((symbol-function 'deltachat-open-app) (lambda () (setq app (get-text-property (point) 'deltachat-msg))))
+                ((symbol-function 'deltachat--goto-message) (lambda (id) (setq gone (list (current-buffer) id)))))
+        (let ((buf (deltachat--chat-buffer 1 10 t))
+              (deltachat-open-file-function (lambda (f) (setq opened f))))
+          (unwind-protect
+              (with-current-buffer buf
+                (should (eq (lookup-key deltachat-chat-mode-map (kbd "C-c M-m")) #'deltachat-media))
+                ;; files: time, name and size, nothing more
+                (setq kind ?f)
+                (with-current-buffer (deltachat-media)
+                  (should (equal (cdr (assoc "get_chat_media" calls)) '(1 10 "File" :null :null)))
+                  (should (string-match-p "\\`[-0-9: ]+ +notes.pdf +4k\n\\'" (buffer-string)))
+                  (should (eq (lookup-key (current-local-map) (kbd "C-c C-x")) #'deltachat-open-attachment-externally))
+                  (goto-char (point-min))
+                  (deltachat-media-open)
+                  (should (equal opened "/blobs/b.pdf"))
+                  ;; j goes to its message in the chat
+                  (deltachat-media-goto-message)
+                  (should (equal gone (list buf 2)))
+                  (kill-buffer))
+                ;; images, with gifs, as square thumbnails side by side
+                (setq kind ?i images t)
+                (with-current-buffer (deltachat-media)
+                  (should (equal (cdr (assoc "get_chat_media" calls)) '(1 10 "Image" "Gif" "Sticker")))
+                  (let ((thumbs (seq-filter (lambda (pos) (eq (car-safe (get-text-property pos 'display)) 'image))
+                                            (number-sequence (point-min) (1- (point-max))))))
+                    (should (= (length thumbs) 2))
+                    (should (string-match-p "a.jpg" (plist-get (cdr (get-text-property (car thumbs) 'display)) :data)))
+                    (should (string-match-p "preserveAspectRatio=\"xMidYMid slice\"" (plist-get (cdr (get-text-property (car thumbs) 'display)) :data)))
+                    (goto-char (cadr thumbs))
+                    (deltachat-media-open)
+                    (should (equal opened "/blobs/d.gif")))
+                  (kill-buffer))
+                ;; apps: the date and the card, and RET runs the app
+                (setq kind ?x)
+                (with-current-buffer (deltachat-media)
+                  (should (string-match-p "Poll 3 votes" (buffer-string)))
+                  (should-not (string-match-p "Alice" (buffer-string)))
+                  (goto-char (point-min))
+                  (search-forward "Poll")
+                  (deltachat-media-open)
+                  (should (eql app 3))
+                  (kill-buffer))
+                ;; nothing of a kind says so
+                (setq kind ?v)
+                (should-error (deltachat-media) :type 'user-error))
+            (let ((deltachat--process nil)) (kill-buffer buf))))))))
+
+(ert-deftest deltachat-test-video-and-audio-open-in-their-application ()
+  (defvar deltachat-test--msgs)
+  (let ((deltachat-test--msgs (list (deltachat-test--msg 1 'text "" 'viewType "Video" 'file "/blobs/a.mp4" 'fileName "trip.mp4")
+                                    (deltachat-test--msg 2 'text "" 'viewType "Voice" 'file "/blobs/b.opus" 'fileName "voice.opus")
+                                    (deltachat-test--msg 3 'text "" 'viewType "File" 'file "/blobs/c.txt" 'fileName "notes.txt")))
+        external viewed)
+    (deltachat-test--with-server
+        (let ((answers (deltachat-test--answers 'deltachat-test--msgs)))
+          (lambda (method params)
+            (pcase method
+              ("get_chat_media" (pcase (nth 2 params) ("Video" '(1)) ("Audio" '(2)) (_ nil)))
+              (_ (funcall answers method params)))))
+      (cl-letf (((symbol-function 'deltachat-open-attachment-externally)
+                 (lambda () (push (get-text-property (point) 'deltachat-file) external)))
+                ((symbol-function 'read-multiple-choice) (lambda (&rest _) '(?v))))
+        (let ((buf (deltachat--chat-buffer 1 10 t))
+              (deltachat-open-file-function (lambda (f) (push f viewed))))
+          (unwind-protect
+              (with-current-buffer buf
+                ;; in the chat: video and audio go to their application, a file to Emacs
+                (dolist (name '("trip.mp4" "voice.opus" "notes.txt"))
+                  (goto-char (point-min)) (search-forward name) (deltachat-return))
+                (should (equal external '("/blobs/b.opus" "/blobs/a.mp4")))
+                (should (equal viewed '("/blobs/c.txt")))
+                ;; in the media list the same
+                (setq external nil)
+                (with-current-buffer (deltachat-media)
+                  (goto-char (point-min))
+                  (deltachat-media-open)
+                  (should (equal external '("/blobs/a.mp4")))
+                  (kill-buffer)))
+            (let ((deltachat--process nil)) (kill-buffer buf))))))))
+
 (provide 'deltachat-test)
 ;;; deltachat-test.el ends here

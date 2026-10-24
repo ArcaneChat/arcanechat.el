@@ -1024,6 +1024,35 @@ it needs DELTACHAT_TEST_WEBXDC_PYTHON, a Python with PySide6."
         (should (equal (deltachat-call-sync "get_chat_description" alice clone) "up the hills on sundays"))
         (should (eq (window-buffer) (deltachat--chat-buffer alice clone)))))))
 
+(ert-deftest deltachat-e2e-media-of-a-chat ()
+  (deltachat-e2e--with-dir
+    (deltachat-start)
+    (let* ((fay (deltachat-create-profile deltachat-e2e-relay "Fay"))
+           (self (deltachat-call-sync "create_chat_by_contact_id" fay 1))
+           (image (expand-file-name "sea.png" dir))
+           (notes (expand-file-name "notes.txt" dir))
+           buf)
+      (with-temp-file image
+        (set-buffer-multibyte nil)
+        (insert (base64-decode-string "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEUlEQVR4nGM4YWODFTEMLQkAZZlQAVIPr1MAAAAASUVORK5CYII=")))
+      (with-temp-file notes (insert "milk, bread"))
+      (deltachat-call-sync "send_msg" fay self `((file . ,image) (filename . "sea.png") (viewtype . "Image")))
+      (let ((file-msg (deltachat-call-sync "send_msg" fay self `((file . ,notes) (filename . "notes.txt")))))
+        (setq buf (deltachat-open-chat fay self))
+        (with-current-buffer buf
+          (with-current-buffer (deltachat-media '(?f "files" "File"))
+            (should (string-match-p "notes.txt +11$" (buffer-string)))
+            (should-not (string-match-p "\\.png" (buffer-string)))
+            (goto-char (point-min))
+            (deltachat-media-goto-message))
+          (should (eq (window-buffer) buf))
+          (should (eql (get-text-property (point) 'deltachat-msg) file-msg))
+          ;; in a terminal the images are a list too
+          (with-current-buffer (deltachat-media '(?i "images" "Image" "Gif" "Sticker"))
+            ;; core names a sent image by its time
+            (should (string-match-p "image_.*\\.png" (buffer-string)))
+            (should-not (string-match-p "notes.txt" (buffer-string)))))))))
+
 (ert-deftest deltachat-e2e-two-profiles-chat ()
   (deltachat-e2e--with-dir
     (deltachat-start)

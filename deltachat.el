@@ -750,6 +750,7 @@ It shows above the prompt.")
   (define-key map (kbd "C-c M-e") #'deltachat-reactions)
   (define-key map (kbd "C-c M-s") #'deltachat-read-receipts)
   (define-key map (kbd "C-c M-n") #'deltachat-clone-chat)
+  (define-key map (kbd "C-c M-m") #'deltachat-media)
   (define-key map [remap yank] #'deltachat-yank)
   (define-key map (kbd "C-c C-m") #'deltachat-mark-message)
   (define-key map (kbd "C-c C-/") #'deltachat-search-messages)
@@ -1910,6 +1911,7 @@ It reacts the same, or takes my reaction back if it is mine."
     (add-text-properties 0 (length out)
                          `(deltachat-msg ,id deltachat-out ,self deltachat-file ,(alist-get 'file msg)
                                          deltachat-call ,(equal (alist-get 'viewType msg) "Call")
+                                         deltachat-external ,(deltachat--external-p msg)
                                          deltachat-app ,(and (equal (alist-get 'viewType msg) "Webxdc")
                                                              (equal (alist-get 'downloadState msg) "Done")
                                                              (alist-get 'file msg) t)
@@ -2239,6 +2241,8 @@ Above it, open the file of the message at point, or go to the quoted message."
         ((get-text-property (point) 'deltachat-quote-msg) (deltachat-goto-quote))
         ((get-text-property (point) 'deltachat-app) (deltachat-open-app))
         ((get-text-property (point) 'deltachat-call) (deltachat-answer-call))
+        ((and (get-text-property (point) 'deltachat-external) (get-text-property (point) 'deltachat-opens))
+         (deltachat-open-attachment-externally))
         ((get-text-property (point) 'deltachat-opens)
          (funcall deltachat-open-file-function (get-text-property (point) 'deltachat-opens)))))
 
@@ -4528,6 +4532,159 @@ With IMAGES, a column of contact images goes in front."
     (vector (if color (propertize name 'face `(:foreground ,color :weight bold)) name)
             (propertize (or (deltachat--subtitle '((chatType . "Single") (canSend . t)) contact) "")
                         'face 'shadow))))
+
+;;;; The media of a chat
+
+(defcustom deltachat-thumbnail-size 120
+  "The side of the square thumbnails of the images of a chat, in pixels."
+  :type 'natnum)
+
+(defvar deltachat-media-mode-map (make-sparse-keymap) "Keymap of `deltachat-media-mode'.")
+
+(let ((map deltachat-media-mode-map))
+  (define-key map (kbd "RET") #'deltachat-media-open)
+  (define-key map (kbd "C-c C-x") #'deltachat-open-attachment-externally)
+  (define-key map (kbd "j") #'deltachat-media-goto-message)
+  (define-key map (kbd "C-c C-j") #'deltachat-media-goto-message)
+  (define-key map (kbd "n") #'deltachat-media-next)
+  (define-key map (kbd "p") #'deltachat-media-previous))
+
+(define-derived-mode deltachat-media-mode special-mode "Delta Chat media"
+  "The images, videos, audio, apps or files of a chat.
+RET opens one, an app it runs; C-c C-x opens it in its application,
+j goes to its message in the chat.
+\\{deltachat-media-mode-map}"
+  (setq-local nobreak-char-display nil))
+
+(defconst deltachat--media-kinds
+  '((?i "images" "Image" "Gif" "Sticker") (?v "videos" "Video") (?a "audio" "Audio" "Voice")
+    (?x "apps" "Webxdc") (?f "files" "File"))
+  "The kinds of media, each a key, its name and up to three view types.")
+
+(defun deltachat-media (&optional kind)
+  "Show the images, videos, audio, apps or files of this chat.
+KIND, one of `deltachat--media-kinds', is asked with one key.
+Images are square thumbnails, apps their cards, the others the time,
+name and size of each file."
+  (interactive)
+  (let* ((kind (or kind (assq (car (read-multiple-choice
+                                     "Show"
+                                     (append (mapcar (lambda (k) (list (car k) (cadr k))) deltachat--media-kinds)
+                                             '((?c "cancel")))))
+                              deltachat--media-kinds)
+                   (user-error "Cancelled")))
+         (types (cddr kind))
+         (account deltachat--account)
+         (chat deltachat--chat)
+         (ids (deltachat-call-sync "get_chat_media" account chat (car types)
+                                   (or (nth 1 types) :null) (or (nth 2 types) :null)))
+         (msgs (and ids (deltachat-call-sync "get_messages" account (vconcat ids))))
+         (buf (get-buffer-create (format "*dc %s: %s*" (cadr kind) (alist-get 'name deltachat--info)))))
+    (unless ids (user-error "No %s in this chat" (cadr kind)))
+    (with-current-buffer buf
+      (deltachat-media-mode)
+      (setq deltachat--account account deltachat--chat chat)
+      (let ((inhibit-read-only t)
+            (msgs (delq nil (mapcar (lambda (id) (deltachat--lookup msgs id)) ids))))
+        (erase-buffer)
+        (pcase (car kind)
+          (?i (deltachat--insert-thumbnails msgs))
+          (?x (dolist (msg msgs) (insert (deltachat--media-item msg (deltachat--media-app-card account msg)) "\n")))
+          (_ (dolist (msg msgs) (insert (deltachat--media-item msg (deltachat--media-file-line msg)) "\n"))))
+        (goto-char (point-min))))
+    (pop-to-buffer buf)
+    buf))
+
+(defun deltachat--media-props (msg)
+  "Return the text properties that make the commands on files work on MSG."
+  `(deltachat-msg ,(alist-get 'id msg) deltachat-file ,(alist-get 'file msg)
+                  deltachat-file-name ,(alist-get 'fileName msg)
+                  deltachat-external ,(deltachat--external-p msg)
+                  deltachat-app ,(equal (alist-get 'viewType msg) "Webxdc")))
+
+(defun deltachat--external-p (msg)
+  "Whether the file of MSG opens in its application: video and audio do,
+which Emacs cannot play."
+  (and (member (alist-get 'viewType msg) '("Video" "Audio" "Voice")) t))
+
+(defun deltachat--media-item (msg text)
+  "Return the line of MSG in a media list: its time, then TEXT."
+  (let ((line (concat (propertize (deltachat--time (alist-get 'timestamp msg)) 'face 'deltachat-time) "  " text)))
+    (add-text-properties 0 (length line) (deltachat--media-props msg) line)
+    line))
+
+(defun deltachat--media-file-line (msg)
+  (format "%-40s %s" (or (alist-get 'fileName msg) "file")
+          (file-size-human-readable (or (alist-get 'fileBytes msg) 0))))
+
+(defun deltachat--media-app-card (account msg)
+  "Return the card of the app MSG of ACCOUNT, as the chat shows it."
+  (let* ((id (alist-get 'id msg))
+         (info (ignore-errors (deltachat-call-sync "get_webxdc_info" account id)))
+         (name (or (alist-get 'name info) (alist-get 'fileName msg) "?"))
+         (summary (let ((s (alist-get 'summary info))) (if (and s (not (string-empty-p s))) s "App")))
+         (icon (and info (alist-get 'icon info) deltachat-show-images (display-images-p)
+                    (ignore-errors (deltachat--base64-bytes
+                                    (deltachat-call-sync "get_webxdc_blob" account id (alist-get 'icon info))))))
+         (image (and deltachat-show-images (display-images-p) (image-type-available-p 'svg)
+                     (ignore-errors (deltachat--card-image icon name summary)))))
+    (if image (propertize (concat name " " summary) 'display image)
+      (concat (propertize name 'face 'bold) " " (propertize summary 'face 'deltachat-app-summary)))))
+
+(defun deltachat--insert-thumbnails (msgs)
+  "Insert the images MSGS as square thumbnails, as many on a line as fit."
+  (let* ((side deltachat-thumbnail-size)
+         (images (and deltachat-show-images (display-images-p) (image-type-available-p 'svg)))
+         (per-line (max 1 (/ (window-body-width nil t) (+ side 8))))
+         (n 0))
+    (if (not images)
+        (dolist (msg msgs) (insert (deltachat--media-item msg (deltachat--media-file-line msg)) "\n"))
+      (require 'svg)
+      (dolist (msg msgs)
+        (let ((svg (svg-create side side))
+              (file (alist-get 'file msg)))
+          ;; the middle of the image, cut to a square; the image is referred
+          ;; to, not copied into the SVG, which stays small however big it is
+          (dom-append-child svg (dom-node 'image `((xlink:href . ,(file-name-nondirectory file))
+                                                   (x . 0) (y . 0) (width . ,side) (height . ,side)
+                                                   (preserveAspectRatio . "xMidYMid slice"))))
+          (insert (apply #'propertize "#"
+                         'display (svg-image svg :ascent 'center :scale 1 :base-uri file)
+                         'help-echo (format "%s, %s" (or (alist-get 'fileName msg) "image")
+                                            (deltachat--time (alist-get 'timestamp msg)))
+                         (deltachat--media-props msg))
+                  (if (zerop (% (cl-incf n) per-line)) "\n" " "))))
+      (unless (bolp) (insert "\n")))))
+
+(defun deltachat-media-open ()
+  "Open the file at point, a video or audio in its application, or run the app."
+  (interactive)
+  (cond ((get-text-property (point) 'deltachat-app) (deltachat-open-app))
+        ((get-text-property (point) 'deltachat-external) (deltachat-open-attachment-externally))
+        ((get-text-property (point) 'deltachat-file)
+         (funcall deltachat-open-file-function (get-text-property (point) 'deltachat-file)))
+        (t (user-error "Nothing here"))))
+
+(defun deltachat-media-goto-message ()
+  "Go to the message of the file at point in its chat."
+  (interactive)
+  (let ((id (or (get-text-property (point) 'deltachat-msg) (user-error "Nothing here")))
+        (account deltachat--account) (chat deltachat--chat))
+    (with-current-buffer (deltachat-open-chat account chat)
+      (deltachat--goto-message id))))
+
+(defun deltachat-media-next ()
+  "Go to the next file."
+  (interactive)
+  (let ((match (text-property-search-forward 'deltachat-msg nil
+                                             (lambda (_ v) (and v (not (eql v (get-text-property (point) 'deltachat-msg))))))))
+    (when match (goto-char (prop-match-beginning match)))))
+
+(defun deltachat-media-previous ()
+  "Go to the previous file."
+  (interactive)
+  (let ((match (text-property-search-backward 'deltachat-msg)))
+    (when match (goto-char (prop-match-beginning match)))))
 
 ;;;; Who reacted
 

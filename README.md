@@ -150,6 +150,7 @@ In a chat:
 | C-c M-e    | who reacted to the message at point, with what; RET opens the chat with one |
 | C-c M-s    | who read my message at point, and when, the first reader first |
 | C-c M-n    | a new group or channel like this one (as N in the chat list); a channel's subscribers come by its invite link |
+| C-c M-m    | the media of this chat: images, videos, audio, apps or files, asked with one key |
 | C-c C-w    | edit my message at point                              |
 | C-c C-k    | delete the message at point; with C-u for everyone; in the input, clear the text, reply and file being written |
 | C-c C-o    | open the file of the message at point (RET on it too) |
@@ -214,6 +215,12 @@ set to nil leaves that to RET on the call message, which answers a ringing call.
 The window ends the call when it is closed, and closes when the other side hangs up
 or the call is answered on another device. The camera and the microphone are the
 only permissions the call window gets.
+The media of a chat (`C-c M-m`) are, for images, square thumbnails as many on a
+line as fit (`deltachat-thumbnail-size`, 120 pixels), for apps their cards, and for
+videos, audio and files the time, name and size of each. RET opens one, a video or
+audio in its application (in the chat too), or runs an app; `C-c C-x` opens it in its application, `j` goes to its message in the chat,
+`n` and `p` to the next and previous.
+
 A shared contact (vCard) shows with its picture, or its first letter on its color,
 its name, and a `[Start Chat]` button that adds the contact and opens the chat.
 
