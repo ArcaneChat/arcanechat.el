@@ -65,7 +65,7 @@ To put one there:
 - `M-x deltachat-import-backup`: a backup file exported on another device
   (Settings, Chats, Export Backup). Emacs becomes a second device of that profile,
   and messages show on both.
-- `M-x deltachat-add-second-device`: the text of the QR code that
+- `M-x deltachat-add-as-second-device`: the text of the QR code that
   "Add Second Device" on another device shows; the profile comes over the network.
 - `+` in the chat list, or `M-x deltachat-add-profile`: a new profile.
   It asks for an invite link or a relay code like `dcaccount:nine.testrun.org`
@@ -90,6 +90,7 @@ In the chat list:
 | M         | mute the profile on the line, so that it shows no notifications, or unmute it |
 | E         | change the image, name or bio of the profile on the line; an empty image or bio takes it away |
 | S         | save a backup of the profile on the line into a directory, to import on another device |
+| T         | add a second device: a QR code to scan with "Add as Second Device" on the other one, which then gets the profile; q stops |
 | G         | the media of all chats of the profile on the line: images, videos, audio, apps or files, as `C-c M-m` in a chat |
 | P         | the proxies of the profile on the line; there RET uses one, or on the one in use turns proxies off, `a` adds one and uses it, `d` removes |
 | D         | delete the profile on the line with all its chats, after asking |

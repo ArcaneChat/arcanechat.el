@@ -3891,5 +3891,60 @@ Timers are not started; BODY calls `deltachat--flush' itself."
                 (delete-process deltachat--recording))
             (let ((deltachat--process nil)) (kill-buffer buf))))))))
 
+(ert-deftest deltachat-test-add-a-second-device ()
+  (let (provided failed (deltachat--backup nil))
+    (deltachat-test--with-server
+        (lambda (method _params)
+          (pcase method
+            ("get_all_account_ids" '(1))
+            ("get_account_info" '((kind . "Configured") (displayName . "Work")))
+            ("get_backup_qr" "DCBACKUP9:not-a-real-code")
+            ("create_qr_svg" "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"10\" height=\"10\"/>")))
+      ;; providing answers only once the other device took the profile
+      (cl-letf (((symbol-function 'deltachat-call)
+                 (let ((orig (symbol-function 'deltachat-call)))
+                   (lambda (method params &optional callback errback)
+                     (if (equal method "provide_backup")
+                         (progn (push (cons method params) calls) (setq provided callback failed errback))
+                       (funcall orig method params callback errback))))))
+        (should (eq (lookup-key deltachat-list-mode-map "T") #'deltachat-list-add-second-device))
+        (should (fboundp 'deltachat-add-as-second-device))
+        (let ((buf (deltachat-add-second-device 1)))
+          (with-current-buffer buf
+            (should (equal (cdr (assoc "provide_backup" calls)) '(1)))
+            (should (string-match-p "Add as Second Device" (buffer-string)))
+            ;; w copies the text of the code
+            (deltachat-second-device-copy)
+            (should (equal (car kill-ring) "DCBACKUP9:not-a-real-code")))
+          ;; one at a time
+          (should-error (deltachat-add-second-device 1) :type 'user-error)
+          ;; the other device took it: the code goes, and nothing is stopped
+          (setq calls nil)
+          (funcall provided nil)
+          (should-not (buffer-live-p buf))
+          (should-not (assoc "stop_ongoing_process" calls))
+          (should-not deltachat--backup))
+        ;; q there stops offering the profile, at once
+        (let ((buf (deltachat-add-second-device 1)))
+          (should (eq (lookup-key deltachat-second-device-mode-map "q") #'deltachat-second-device-stop))
+          (setq calls nil)
+          (with-current-buffer buf (deltachat-second-device-stop))
+          (should-not (buffer-live-p buf))
+          (should (equal (cdr (assoc "stop_ongoing_process" calls)) '(1)))
+          (should-not deltachat--backup)
+          ;; so it can be offered again right away; core's late answer leaves that one alone
+          (let* ((stopped failed) (stopped-ok provided)
+                 (again (deltachat-add-second-device 1)))
+            (funcall stopped '((message . "canceled")))
+            (should deltachat--backup)
+            ;; core may answer the stopped one as done, which also leaves the new one alone
+            (funcall stopped-ok nil)
+            (should deltachat--backup)
+            (should (buffer-live-p again))
+            ;; and T again shows its code, instead of offering twice
+            (should-error (deltachat-add-second-device 1) :type 'user-error)
+            (should (eq (window-buffer) again))
+            (kill-buffer again)))))))
+
 (provide 'deltachat-test)
 ;;; deltachat-test.el ends here

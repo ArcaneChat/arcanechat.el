@@ -13,7 +13,7 @@
 ;;
 ;; The profile is usually set up beforehand, for example by
 ;; `deltachat-import-backup' with a backup exported from another device,
-;; `deltachat-add-second-device' with the QR code text of a phone,
+;; `deltachat-add-as-second-device' with the QR code text of a phone,
 ;; or `deltachat-create-profile' for a fresh profile on a chatmail relay.
 ;;
 ;; deltachat-rpc-server is taken from the `exec-path', and the accounts
@@ -735,9 +735,9 @@ This becomes a second device of that profile."
      (deltachat-call-sync "import_backup" account (expand-file-name file)
                           (or passphrase :null)))))
 
-(defun deltachat-add-second-device (qr)
-  "Receive the profile that another device offers with the QR code text QR.
-On the other device choose \"Add Second Device\" and copy the QR code text."
+(defun deltachat-add-as-second-device (qr)
+  "Make this device a second device of a profile another device offers with QR.
+QR is the text of the QR code that \"Add Second Device\" there shows."
   (interactive "sQR code text from \"Add Second Device\": ")
   (deltachat--new-account
    (lambda (account) (deltachat-call-sync "get_backup" account (string-trim qr)))))
@@ -2689,6 +2689,7 @@ a name already taken."
   (define-key map (kbd "M") #'deltachat-list-mute-profile)
   (define-key map (kbd "E") #'deltachat-list-edit-profile)
   (define-key map (kbd "S") #'deltachat-list-backup)
+  (define-key map (kbd "T") #'deltachat-list-add-second-device)
   (define-key map (kbd "P") #'deltachat-list-proxies)
   (define-key map (kbd "G") #'deltachat-list-media)
   (define-key map (kbd "p") #'deltachat-list-pin)
@@ -3357,19 +3358,20 @@ It cannot be undone. " name))
       (deltachat-list-refresh))))
 
 (defvar deltachat--backup nil
-  "The backup being made, (ACCOUNT NAME FILE): FILE once core wrote it.")
+  "The backup being made or sent, (ACCOUNT NAME FILE DOING): FILE once core
+wrote it, DOING what the progress says, like \"Backing up\".")
 
 (defun deltachat-list-backup ()
   "Save a backup of the profile on this line into a directory asked for.
 It can be imported on another device; it takes a while, its progress
 shows in the echo area."
   (interactive)
-  (when deltachat--backup (user-error "A backup of %s is being made" (cadr deltachat--backup)))
+  (when deltachat--backup (user-error "%s %s already" (nth 3 deltachat--backup) (cadr deltachat--backup)))
   (let* ((account (deltachat--list-profile-at-point))
          (name (or (alist-get account (deltachat--accounts)) (format "profile %d" account)))
          (dir (file-name-as-directory (expand-file-name (read-directory-name (format "Save a backup of %s in: " name)
                                                                              nil nil t)))))
-    (setq deltachat--backup (list account name nil))
+    (setq deltachat--backup (list account name nil "Backing up"))
     (message "Backing up %s..." name)
     (deltachat-call "export_backup" (list account dir :null)
                     (lambda (_)
@@ -3378,6 +3380,100 @@ shows in the echo area."
                     (lambda (failure)
                       (message "The backup of %s failed: %s" name (alist-get 'message failure))
                       (setq deltachat--backup nil)))))
+
+(defvar deltachat-second-device-mode-map (make-sparse-keymap) "Keymap of `deltachat-second-device-mode'.")
+
+(let ((map deltachat-second-device-mode-map))
+  (define-key map (kbd "w") #'deltachat-second-device-copy)
+  (define-key map (kbd "q") #'deltachat-second-device-stop))
+
+(define-derived-mode deltachat-second-device-mode special-mode "Delta Chat second device"
+  "The QR code another device scans to become a second device of a profile.
+w copies its text; q or killing the buffer stops offering the profile.
+\\{deltachat-second-device-mode-map}"
+  (add-hook 'kill-buffer-hook #'deltachat--second-device-gone nil t))
+
+(defvar-local deltachat--second-device-qr nil "The text of the QR code shown.")
+
+(defun deltachat-list-add-second-device ()
+  "Offer the profile on this line to a second device.
+See `deltachat-add-second-device'."
+  (interactive)
+  (deltachat-add-second-device (deltachat--list-profile-at-point)))
+
+(defun deltachat-add-second-device (account)
+  "Offer the profile ACCOUNT to another device, which becomes its second device.
+A QR code shows; on the other device choose \"Add as Second Device\" and scan
+it, or paste its text there.  The profile goes over the network, directly."
+  (interactive (list (deltachat--read-account)))
+  (let* ((name (or (alist-get account (deltachat--accounts)) (format "profile %d" account)))
+         (buf (get-buffer-create (format "*dc second device: %s*" name))))
+    ;; offered already: its QR code again
+    (when (and (eql (car deltachat--backup) account) (equal (nth 3 deltachat--backup) "Sending"))
+      (pop-to-buffer buf)
+      (user-error "Offering %s already; q there stops" name))
+    (when deltachat--backup (user-error "%s %s already" (nth 3 deltachat--backup) (cadr deltachat--backup)))
+    (setq deltachat--backup (list account name nil "Sending"))
+    (with-current-buffer buf
+      (deltachat-second-device-mode)
+      (setq deltachat--account account)
+      (let ((inhibit-read-only t))
+        (erase-buffer)
+        (insert "Getting the QR code ready…\n")))
+    (pop-to-buffer buf)
+    ;; it answers once the other device has the profile, or it was stopped
+    (deltachat-call "provide_backup" (list account)
+                    (lambda (_)
+                      ;; a stopped offer answers too, after its buffer went
+                      (when (buffer-live-p buf)
+                        (setq deltachat--backup nil)
+                        (let ((kill-buffer-hook nil)) (kill-buffer buf))
+                        (message "%s is on the second device now" name)))
+                    (lambda (failure)
+                      ;; stopped by closing its buffer, the stop said so already
+                      (when (buffer-live-p buf)
+                        (setq deltachat--backup nil)
+                        (let ((kill-buffer-hook nil)) (kill-buffer buf))
+                        (message "No second device: %s" (alist-get 'message failure)))))
+    (deltachat--call-k
+     "get_backup_qr" (list account)
+     (lambda (qr)
+       (deltachat--call-k
+        "create_qr_svg" (list qr)
+        (lambda (svg)
+          (deltachat--in buf
+            (setq deltachat--second-device-qr qr)
+            (let ((inhibit-read-only t))
+              (erase-buffer)
+              (insert (format "To make another device a second device of %s, choose there\n" name)
+                      "\"Add as Second Device\" and scan this QR code:\n\n")
+              (if (and (display-images-p) (image-type-available-p 'svg))
+                  (insert-image (create-image svg 'svg t :scale 1))
+                (insert "(the QR code shows in a graphical Emacs)"))
+              (insert "\n\nOr paste its text there: w copies it.  q stops offering the profile.\n")
+              (goto-char (point-min))))))))
+    buf))
+
+(defun deltachat-second-device-stop ()
+  "Stop offering the profile, and close its QR code."
+  (interactive)
+  (quit-window t))
+
+(defun deltachat-second-device-copy ()
+  "Copy the text of the QR code, to paste on the other device."
+  (interactive)
+  (unless deltachat--second-device-qr (user-error "The QR code is not ready yet"))
+  (kill-new deltachat--second-device-qr)
+  (message "Copied the code; paste it in \"Add as Second Device\" on the other device"))
+
+(defun deltachat--second-device-gone ()
+  "Stop offering the profile when its QR code goes before the other device took it."
+  (when (eql (car deltachat--backup) deltachat--account)
+    ;; another can start at once; core's answer to the stopped one says no more
+    (setq deltachat--backup nil)
+    (ignore-errors (deltachat-call "stop_ongoing_process" (list deltachat--account)))
+    (message "Stopped offering %s to a second device"
+             (or (alist-get deltachat--account deltachat--accounts) "the profile"))))
 
 (defun deltachat--backup-event (account event)
   "Show the progress of the backup of ACCOUNT, and note the file EVENT names."
@@ -3388,7 +3484,8 @@ shows in the echo area."
          (when (< 0 progress 1000)
            ;; in the echo area only, not a hundred lines in *Messages*
            (let ((message-log-max nil))
-             (message "Backing up %s: %d%%" (cadr deltachat--backup) (/ progress 10))))))
+             (message "%s %s: %d%%" (or (nth 3 deltachat--backup) "Backing up")
+                      (cadr deltachat--backup) (/ progress 10))))))
       ("ImexFileWritten" (setf (nth 2 deltachat--backup) (alist-get 'path event))))))
 
 (defun deltachat-list-edit-profile ()
@@ -3713,7 +3810,7 @@ as after waking up, so that it reconnects right away."
     (pop-to-buffer-same-window buf)
     (deltachat-list-refresh)
     (unless (deltachat--accounts)
-      (message "No profile in %s: M-x deltachat-import-backup, deltachat-add-second-device or deltachat-create-profile"
+      (message "No profile in %s: M-x deltachat-import-backup, deltachat-add-as-second-device or deltachat-create-profile"
                deltachat-accounts-dir))
     buf))
 

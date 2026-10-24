@@ -1180,6 +1180,40 @@ it needs DELTACHAT_TEST_WEBXDC_PYTHON, a Python with PySide6."
           (should (string-suffix-p ".m4a" (alist-get 'fileName msg)))
           (should (> (alist-get 'fileBytes msg) 1000)))))))
 
+(ert-deftest deltachat-e2e-add-a-second-device ()
+  "Fay's profile goes over the network to another profile of the same
+server, which stands in for the second device."
+  (deltachat-e2e--with-dir
+    (deltachat-start)
+    (let* ((fay (deltachat-create-profile deltachat-e2e-relay "Fay"))
+           (buf (progn (deltachat-call-sync "misc_send_text_message" fay
+                                            (deltachat-call-sync "create_chat_by_contact_id" fay 1) "take me along")
+                       (deltachat-add-second-device fay)))
+           qr second)
+      (deltachat-e2e--wait "the QR code" (lambda () (setq qr (buffer-local-value 'deltachat--second-device-qr buf))) 60)
+      (should (deltachat-e2e--has buf "Add as Second Device"))
+      ;; q stops offering it, and it can be offered again
+      (with-current-buffer buf (deltachat-second-device-stop))
+      (should-not deltachat--backup)
+      (accept-process-output nil 1)
+      (setq buf (deltachat-add-second-device fay) qr nil)
+      (accept-process-output nil 1)
+      ;; the answer for the stopped offer left this one alone
+      (should deltachat--backup)
+      (should (buffer-live-p buf))
+      (deltachat-e2e--wait "the new QR code"
+                           (lambda () (setq qr (buffer-local-value 'deltachat--second-device-qr buf))) 60)
+      ;; the second device scans it
+      (let ((deltachat-timeout 120))
+        (setq second (deltachat-add-as-second-device qr)))
+      (should-not (eql second fay))
+      (should (equal (deltachat-call-sync "get_config" second "displayname") "Fay"))
+      (should (equal (deltachat-call-sync "get_config" second "configured_addr")
+                     (deltachat-call-sync "get_config" fay "configured_addr")))
+      ;; and the first device stops offering it, its code gone
+      (deltachat-e2e--wait "the offer over" (lambda () (not deltachat--backup)) 60)
+      (should-not (buffer-live-p buf)))))
+
 (ert-deftest deltachat-e2e-two-profiles-chat ()
   (deltachat-e2e--with-dir
     (deltachat-start)
