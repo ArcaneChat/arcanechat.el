@@ -1258,6 +1258,13 @@ server, which stands in for the second device."
           (with-current-buffer (deltachat-list-info)
             (should (string-match-p "^deltachat_core_version +v[0-9]" (buffer-string)))
             (should (string-match-p "^number_of_chats +[0-9]+$" (buffer-string)))
+            ;; the storage report comes after, under an empty line
+            (let ((buf (current-buffer)))
+              (deltachat-e2e--wait "the storage report"
+                                   (lambda () (not (string-match-p "Measuring the storage" (with-current-buffer buf (buffer-string)))))
+                                   60))
+            (should (string-match-p "\n\n[^ \n]" (buffer-string)))
+            (should-not (string-match-p "No storage report" (buffer-string)))
             ;; whatever secrets core lists, none is on screen
             (dolist (entry (deltachat-call-sync "get_info" fay))
               (when (and (deltachat--config-secret-p (symbol-name (car entry)))
@@ -1277,7 +1284,23 @@ server, which stands in for the second device."
           (should (string-search (cadr (split-string bob-addr "@")) (buffer-string)))
           (should-not (string-search bob-addr (buffer-string)))
           (should-not (string-search (car (split-string bob-addr "@")) (buffer-string)))
-          (kill-buffer))))))
+          (kill-buffer))
+        ;; in a group: its members', and E in its member list
+        (let* ((bob-contact (car (deltachat-call-sync "get_chat_contacts" alice alice-chat)))
+               (group (deltachat-call-sync "create_group_chat" alice "Keys" :false)))
+          (deltachat-call-sync "add_contact_to_chat" alice group bob-contact)
+          (let ((chat (deltachat-open-chat alice group)))
+            (with-current-buffer (with-current-buffer chat (deltachat-encryption-info))
+              (should (string-match-p "Bob" (buffer-string)))
+              (should-not (string-search bob-addr (buffer-string)))
+              (kill-buffer))
+            (with-current-buffer (with-current-buffer chat (deltachat-members))
+              (goto-char (point-min))
+              (while (not (eql (tabulated-list-get-id) bob-contact)) (forward-line 1))
+              (with-current-buffer (deltachat-contacts-encryption-info)
+                (should (string-match-p "^Bob (" (buffer-string)))
+                (should-not (string-search bob-addr (buffer-string)))
+                (kill-buffer)))))))))
 
 (ert-deftest deltachat-e2e-two-profiles-chat ()
   (deltachat-e2e--with-dir

@@ -3600,6 +3600,27 @@ database, settings.  A value that looks like a password stays hidden."
       (special-mode)
       (goto-char (point-min)))
     (pop-to-buffer buf)
+    ;; the storage report can take a while: it comes under the rest when ready
+    (with-current-buffer buf
+      (let ((inhibit-read-only t))
+        (save-excursion (goto-char (point-max)) (insert "\n" (propertize "Measuring the storage…\n" 'face 'shadow)))))
+    (deltachat-call "get_storage_usage_report_string" (list account)
+                    (lambda (report)
+                      (deltachat--in buf
+                        (let ((inhibit-read-only t))
+                          (save-excursion
+                            (goto-char (point-max))
+                            (forward-line -1)
+                            (delete-region (point) (point-max))
+                            (insert (or report "") (if (string-suffix-p "\n" (or report "")) "" "\n"))))))
+                    (lambda (failure)
+                      (deltachat--in buf
+                        (let ((inhibit-read-only t))
+                          (save-excursion
+                            (goto-char (point-max))
+                            (forward-line -1)
+                            (delete-region (point) (point-max))
+                            (insert (format "No storage report: %s\n" (alist-get 'message failure))))))))
     buf))
 
 (defun deltachat-list-mute-profile ()
@@ -4969,11 +4990,14 @@ received, its state, its ids and the relays it passed."
   "Return TEXT with each address cut to its relay; no address is shown."
   (replace-regexp-in-string "[^][ \t\n()<>@,;:\"]+@\\([^][ \t\n()<>@,;:\"]+\\)" "\\1" text))
 
-(defun deltachat--show-encryption-info (account contact)
-  "Show how messages with CONTACT of ACCOUNT are encrypted.
-That is the fingerprints and the relays."
-  (let* ((info (deltachat-call-sync "get_contact_encryption_info" account contact))
-         (name (or (alist-get 'displayName (deltachat-call-sync "get_contact" account contact)) "?"))
+(defun deltachat--show-encryption-info (account contact &optional chat)
+  "Show how messages with CONTACT of ACCOUNT, or in CHAT, are encrypted.
+That is the fingerprints and the relays, or for a chat its members'."
+  (let* ((info (if chat (deltachat-call-sync "get_chat_encryption_info" account chat)
+                 (deltachat-call-sync "get_contact_encryption_info" account contact)))
+         (name (or (if chat (alist-get 'name (deltachat-call-sync "get_basic_chat_info" account chat))
+                     (alist-get 'displayName (deltachat-call-sync "get_contact" account contact)))
+                   "?"))
          (buf (get-buffer-create (format "*dc encryption: %s*" name))))
     (with-current-buffer buf
       (let ((inhibit-read-only t))
@@ -4986,19 +5010,25 @@ That is the fingerprints and the relays."
     buf))
 
 (defun deltachat-encryption-info ()
-  "Show how the messages of this one-to-one chat are encrypted."
+  "Show how the messages of this chat are encrypted: in a one-to-one chat
+the contact's fingerprints, in others those of all members."
   (interactive)
-  (unless (equal (alist-get 'chatType deltachat--info) "Single")
-    (user-error "Only a one-to-one chat; the members list has the others"))
-  (let ((contact (car (remq 1 (alist-get 'contactIds deltachat--info)))))
-    (unless contact (user-error "Messages to myself have no other key"))
-    (deltachat--show-encryption-info deltachat--account contact)))
+  (let ((contact (and (equal (alist-get 'chatType deltachat--info) "Single")
+                      (car (remq 1 (alist-get 'contactIds deltachat--info))))))
+    (if contact
+        (deltachat--show-encryption-info deltachat--account contact)
+      (deltachat--show-encryption-info deltachat--account nil deltachat--chat))))
 
 (defun deltachat-contacts-encryption-info ()
-  "Show how the messages with the contact on this line are encrypted."
+  "Show how the messages with the contact on this line are encrypted.
+That works in every list of contacts: the contacts, the members of a
+chat, those to add, who reacted or read."
   (interactive)
-  (pcase-let ((`(,account . ,contact) (deltachat--contact-at-point)))
-    (deltachat--show-encryption-info account contact)))
+  (let ((id (or (tabulated-list-get-id) (user-error "No contact here"))))
+    (when (keywordp (car-safe id)) (user-error "That is a profile, not a contact"))
+    (if (consp id)
+        (deltachat--show-encryption-info (car id) (cdr id))
+      (deltachat--show-encryption-info deltachat--account id))))
 
 ;;;; Voice messages
 
@@ -5046,6 +5076,7 @@ tone instead of the microphone, for tests."
 
 (let ((map deltachat-contact-pick-mode-map))
   (set-keymap-parent map tabulated-list-mode-map)
+  (define-key map (kbd "E") #'deltachat-contacts-encryption-info)
   (define-key map (kbd "RET") #'deltachat-contact-pick))
 
 (define-derived-mode deltachat-contact-pick-mode tabulated-list-mode "Delta Chat share contact"
@@ -5262,6 +5293,7 @@ On a profile header, hide or show its contacts."
 
 (let ((map deltachat-members-mode-map))
   (set-keymap-parent map tabulated-list-mode-map)
+  (define-key map (kbd "E") #'deltachat-contacts-encryption-info)
   (define-key map (kbd "RET") #'deltachat-members-open)
   (define-key map (kbd "d") #'deltachat-members-remove)
   (define-key map (kbd "a") #'deltachat-members-add)
@@ -5527,6 +5559,7 @@ which Emacs cannot play."
 
 (let ((map deltachat-reactions-mode-map))
   (set-keymap-parent map tabulated-list-mode-map)
+  (define-key map (kbd "E") #'deltachat-contacts-encryption-info)
   (define-key map (kbd "RET") #'deltachat-reactions-open))
 
 (define-derived-mode deltachat-reactions-mode tabulated-list-mode "Delta Chat reactions"
@@ -5609,6 +5642,7 @@ Core keeps no time for a reaction, so the list does not say when."
 
 (let ((map deltachat-picker-mode-map))
   (set-keymap-parent map tabulated-list-mode-map)
+  (define-key map (kbd "E") #'deltachat-contacts-encryption-info)
   (define-key map (kbd "m") #'deltachat-picker-mark)
   (define-key map (kbd "u") #'deltachat-picker-unmark)
   (define-key map (kbd "RET") #'deltachat-picker-add)

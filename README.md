@@ -91,7 +91,7 @@ In the chat list:
 | E         | change the image, name, bio or calls of the profile on the line; an empty image or bio takes it away; Calls is "Show calls screen for accepted contacts", yes or no |
 | S         | save a backup of the profile on the line into a directory, to import on another device |
 | T         | add a second device: a QR code to scan with "Add as Second Device" on the other one, which then gets the profile; q stops |
-| V         | what core says about the profile on the line (get_info): versions, connection, database, settings |
+| V         | what core says about the profile on the line (get_info): versions, connection, database, settings; the storage report follows when ready |
 | G         | the media of all chats of the profile on the line: images, videos, audio, apps or files, as `C-c M-m` in a chat |
 | P         | the proxies of the profile on the line; there RET uses one, or on the one in use turns proxies off, `a` adds one and uses it, `d` removes |
 | D         | delete the profile on the line with all its chats, after asking |
@@ -141,7 +141,8 @@ for without echo; an empty value unsets a key, after asking.
 The contact list is laid out the same way: with several profiles, a header for each
 with its image, name and "N contacts", over its contacts, each with its image or
 letter and a bar in the profile's color; RET on a header or TAB hides or shows them.
-In the contact list, `E` shows how messages with the contact on the line are encrypted
+In the contact list, and in every other list of contacts (members, those to add,
+who reacted or read), `E` shows how messages with the contact on the line are encrypted
 (fingerprints and relays; addresses show as their relay only), `b` blocks the contact on the line after asking, or unblocks it,
 and `B` shows only the blocked contacts, or the others again.
 | /         | only chats matching a search, empty for all    |
@@ -170,7 +171,7 @@ In a chat:
 | C-c M-e    | who reacted to the message at point, with what; RET opens the chat with one |
 | C-c M-s    | who read my message at point, and when, the first reader first |
 | C-c M-i    | what core knows of the message at point: sent, received, state, ids, the relays it passed |
-| C-c M-k    | in a one-to-one chat, how its messages are encrypted: the fingerprints, the relays (`E` in the contact list) |
+| C-c M-k    | how the messages of this chat are encrypted: the contact's fingerprints and relays, in a group or channel its members' (`E` in any list of contacts) |
 | C-c M-n    | a new group or channel like this one (as N in the chat list); a channel's subscribers come by its invite link |
 | C-c M-m    | the media of this chat: images, videos, audio, apps or files, asked with one key |
 | C-c C-w    | edit my message at point                              |

@@ -4001,25 +4001,37 @@ Timers are not started; BODY calls `deltachat--flush' itself."
           (let ((deltachat--process nil)) (kill-buffer buf)))))))
 
 (ert-deftest deltachat-test-profile-info ()
-  (deltachat-test--with-server
+  (let (report)
+    (deltachat-test--with-server
       (lambda (method _params)
         (pcase method
           ("get_all_account_ids" '(1))
           ("get_account_info" '((kind . "Configured") (displayName . "Work")))
           ("get_info" '((deltachat_core_version . "v2.62.0") (number_of_chats . "12")
                         (some_pw . "not-to-show") (sqlite_version . "3.45")))))
-    (cl-letf (((symbol-function 'deltachat--list-profile-at-point) (lambda () 1)))
+    ;; the storage report answers later, when the info shows already
+    (cl-letf (((symbol-function 'deltachat--list-profile-at-point) (lambda () 1))
+              ((symbol-function 'deltachat-call)
+               (let ((orig (symbol-function 'deltachat-call)))
+                 (lambda (method params &optional callback errback)
+                   (if (equal method "get_storage_usage_report_string")
+                       (progn (push (cons method params) calls) (setq report callback))
+                     (funcall orig method params callback errback))))))
       (should (eq (lookup-key deltachat-list-mode-map "V") #'deltachat-list-info))
       (with-current-buffer (deltachat-list-info)
         (unwind-protect
             (progn
+              (should (string-match-p "^sqlite_version +3.45\n\nMeasuring the storage…\n\\'" (buffer-string)))
+              (should (equal (cdr (assoc "get_storage_usage_report_string" calls)) '(1)))
+              (funcall report "Database: 12 MiB\nBlobs: 3 MiB")
+              (should (string-match-p "^sqlite_version +3.45\n\nDatabase: 12 MiB\nBlobs: 3 MiB\n\\'" (buffer-string)))
               (should (equal (buffer-name) "*dc info: Work*"))
               (should (string-match-p "^deltachat_core_version +v2.62.0$" (buffer-string)))
               (should (string-match-p "^number_of_chats +12$" (buffer-string)))
               (should (string-match-p "^some_pw +\\*+$" (buffer-string)))
               (should-not (string-match-p "not-to-show" (buffer-string)))
               (should buffer-read-only))
-          (kill-buffer))))))
+          (kill-buffer)))))))
 
 (ert-deftest deltachat-test-encryption-info ()
   (defvar deltachat-test--msgs)
@@ -4034,6 +4046,9 @@ Timers are not started; BODY calls `deltachat--flush' itself."
               ("get_contact_encryption_info"
                (and (equal params '(1 11))
                     "Messages are end-to-end encrypted.\nFingerprints:\n\nBob (bob123@relay.example):\nAAAA BBBB\n\nRelays:\nbob123@relay.example"))
+              ("get_chat_encryption_info"
+               (and (equal params '(1 10))
+                    "End-to-end encryption available.\n\nBob (bob123@relay.example):\nAAAA BBBB\nCarol (carol9@other.example):\nCCCC DDDD"))
               (_ (funcall answers method params)))))
       (let ((buf (deltachat--chat-buffer 1 10 t)))
         (unwind-protect
@@ -4048,10 +4063,26 @@ Timers are not started; BODY calls `deltachat--flush' itself."
                 (should (string-match-p "^Relays:\nrelay.example$" (buffer-string)))
                 (should-not (string-match-p "bob123" (buffer-string)))
                 (kill-buffer))
-              ;; only for a one-to-one chat
+              ;; in a group, its members', addresses cut to their relays
               (setq type "Group")
               (deltachat--load-info)
-              (should-error (deltachat-encryption-info) :type 'user-error))
+              (with-current-buffer (deltachat-encryption-info)
+                (should (string-match-p "^Carol (other.example):\nCCCC DDDD" (buffer-string)))
+                (should-not (string-match-p "carol9\\|bob123" (buffer-string)))
+                (kill-buffer))
+              ;; E in every list of contacts: the members here
+              (dolist (map (list deltachat-members-mode-map deltachat-picker-mode-map
+                                 deltachat-contact-pick-mode-map deltachat-reactions-mode-map))
+                (should (eq (lookup-key map "E") #'deltachat-contacts-encryption-info)))
+              (with-temp-buffer
+                (deltachat-members-mode)
+                (setq deltachat--account 1)
+                (setq tabulated-list-format [("Member" 10 nil)] tabulated-list-entries '((11 ["Bob"])))
+                (tabulated-list-init-header) (tabulated-list-print)
+                (goto-char (point-min))
+                (with-current-buffer (deltachat-contacts-encryption-info)
+                  (should (string-match-p "AAAA BBBB" (buffer-string)))
+                  (kill-buffer))))
           (let ((deltachat--process nil)) (kill-buffer buf)))))))
 
 (provide 'deltachat-test)
