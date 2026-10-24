@@ -3510,9 +3510,10 @@ Timers are not started; BODY calls `deltachat--flush' itself."
                   (let ((thumbs (seq-filter (lambda (pos) (eq (car-safe (get-text-property pos 'display)) 'image))
                                             (number-sequence (point-min) (1- (point-max))))))
                     (should (= (length thumbs) 2))
-                    (should (string-match-p "a.jpg" (plist-get (cdr (get-text-property (car thumbs) 'display)) :data)))
-                    (should (string-match-p "preserveAspectRatio=\"xMidYMid slice\"" (plist-get (cdr (get-text-property (car thumbs) 'display)) :data)))
-                    (goto-char (cadr thumbs))
+                    (should (string-match-p "a.jpg" (plist-get (cdr (get-text-property (cadr thumbs) 'display)) :data)))
+                    (should (string-match-p "preserveAspectRatio=\"xMidYMid slice\"" (plist-get (cdr (get-text-property (cadr thumbs) 'display)) :data)))
+                    ;; the newest first: the gif, then the photo
+                    (goto-char (car thumbs))
                     (deltachat-media-open)
                     (should (equal opened "/blobs/d.gif")))
                   (kill-buffer))
@@ -3828,12 +3829,13 @@ Timers are not started; BODY calls `deltachat--flush' itself."
                 ;; null for the chat: the files of all chats of Home
                 (should (equal (cdr (assoc "get_chat_media" calls)) '(2 :null "File" :null :null)))
                 (should (equal (buffer-name) "*dc files: Home*"))
-                (should (string-match-p "doc7.pdf.*\n.*doc8.pdf" (buffer-string)))
+                ;; the newest first
+                (should (string-match-p "doc8.pdf.*\n.*doc7.pdf" (buffer-string)))
                 ;; j goes to the message in its own chat
                 (goto-char (point-min))
                 (forward-line 1)
                 (deltachat-media-goto-message)
-                (should (equal gone '(2 21 8))))
+                (should (equal gone '(2 20 7))))
             (kill-buffer)))))))
 
 (provide 'deltachat-test)

@@ -233,7 +233,7 @@ names, looped, or else, and when that file cannot be played, with a tone
 declining or the window going stops it. The window ends the call when it is closed, and closes when the other side hangs up
 or the call is answered on another device. The camera and the microphone are the
 only permissions the call window gets.
-The media of a chat (`C-c M-m`) are, for images, square thumbnails as many on a
+The media of a chat (`C-c M-m`), the newest first, are, for images, square thumbnails as many on a
 line as fit (`deltachat-thumbnail-size`, 120 pixels), for apps their cards, and for
 videos, audio and files the time, name and size of each. RET opens one, a video or
 audio in its application (in the chat too), or runs an app; `C-c C-x` opens it in its application, `j` goes to its message in the chat,

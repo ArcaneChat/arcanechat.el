@@ -1059,10 +1059,12 @@ it needs DELTACHAT_TEST_WEBXDC_PYTHON, a Python with PySide6."
             (deltachat-media-goto-message))
           (should (eq (window-buffer) buf))
           (should (eql (get-text-property (point) 'deltachat-msg) file-msg))
-          ;; the files of all of Fay's chats, from the chat list
+          ;; the files of all of Fay's chats, from the chat list, the newest first
+          (deltachat-call-sync "send_msg" fay (deltachat-call-sync "create_group_chat" fay "Later" :false)
+                               `((file . ,notes) (filename . "later.txt")))
           (with-current-buffer (deltachat--media fay nil "Fay" '(?f "files" "File"))
             (should (equal (buffer-name) "*dc files: Fay*"))
-            (should (string-match-p "notes.txt +11$" (buffer-string))))
+            (should (string-match-p "\\`.*later.txt +11\n.*notes.txt +11\n\\'" (buffer-string))))
           ;; in a terminal the images are a list too
           (with-current-buffer (deltachat-media '(?i "images" "Image" "Gif" "Sticker"))
             ;; core names a sent image by its time

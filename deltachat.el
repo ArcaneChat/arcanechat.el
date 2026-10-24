@@ -4962,7 +4962,8 @@ TITLE names the buffer."
       (deltachat-media-mode)
       (setq deltachat--account account deltachat--chat chat)
       (let ((inhibit-read-only t)
-            (msgs (delq nil (mapcar (lambda (id) (deltachat--lookup msgs id)) ids))))
+            ;; core gives them oldest first; the newest comes first here
+            (msgs (delq nil (mapcar (lambda (id) (deltachat--lookup msgs id)) (reverse ids)))))
         (erase-buffer)
         (pcase (car kind)
           (?i (deltachat--insert-thumbnails msgs))
