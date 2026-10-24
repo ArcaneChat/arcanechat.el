@@ -1159,6 +1159,27 @@ it needs DELTACHAT_TEST_WEBXDC_PYTHON, a Python with PySide6."
         (should-not (string-match-p "^\\*" (buffer-string)))
         (kill-buffer)))))
 
+(ert-deftest deltachat-e2e-record-a-voice-message ()
+  "A voice message recorded, from a tone instead of a microphone, and sent;
+it needs DELTACHAT_TEST_WEBXDC_PYTHON, a Python with PySide6."
+  (skip-unless (not (member (getenv "DELTACHAT_TEST_WEBXDC_PYTHON") '(nil ""))))
+  (deltachat-e2e--with-dir
+    (deltachat-start)
+    (deltachat-e2e--headless-windows
+      (let* ((fay (deltachat-create-profile deltachat-e2e-relay "Fay"))
+             (self (deltachat-call-sync "create_chat_by_contact_id" fay 1))
+             (buf (deltachat-open-chat fay self))
+             (voice (lambda ()
+                      (seq-find (lambda (m) (equal (alist-get 'viewType (cdr m)) "Voice"))
+                                (deltachat-call-sync "get_messages" fay
+                                                     (vconcat (deltachat-call-sync "get_message_ids" fay self
+                                                                                   :false :false)))))))
+        (with-current-buffer buf (deltachat-record-voice 2))
+        (deltachat-e2e--wait "the voice message" voice 120)
+        (let ((msg (cdr (funcall voice))))
+          (should (string-suffix-p ".m4a" (alist-get 'fileName msg)))
+          (should (> (alist-get 'fileBytes msg) 1000)))))))
+
 (ert-deftest deltachat-e2e-two-profiles-chat ()
   (deltachat-e2e--with-dir
     (deltachat-start)

@@ -3838,5 +3838,42 @@ Timers are not started; BODY calls `deltachat--flush' itself."
                 (should (equal gone '(2 20 7))))
             (kill-buffer)))))))
 
+(ert-deftest deltachat-test-record-a-voice-message ()
+  (defvar deltachat-test--msgs)
+  (let ((deltachat-test--msgs (list (deltachat-test--msg 1 'text "say something")))
+        started)
+    (deltachat-test--with-server (deltachat-test--answers 'deltachat-test--msgs)
+      (cl-letf (((symbol-function 'deltachat--start-window)
+                 (lambda (name file config on-line _on-exit)
+                   (setq started (list name file config on-line))
+                   (make-pipe-process :name "fake-voice" :noquery t))))
+        (let ((buf (deltachat--chat-buffer 1 10 t)))
+          (unwind-protect
+              (with-current-buffer buf
+                (should (eq (lookup-key deltachat-chat-mode-map (kbd "C-c M-v")) #'deltachat-record-voice))
+                ;; a reply waits: the voice message answers it
+                (goto-char (point-min)) (search-forward "say something") (deltachat-reply)
+                (deltachat-record-voice)
+                (pcase-let ((`(,_ ,file ,config ,on-line) started))
+                  (should (string-match-p "voice-message_.*\\.m4a\\'" file))
+                  (should (equal (alist-get 'mode config) "record"))
+                  (should (equal (alist-get 'title config) "Voice message to Alice"))
+                  ;; one recording at a time
+                  (should-error (deltachat-record-voice) :type 'user-error)
+                  ;; Send in the window: a voice message, answering
+                  (funcall on-line nil (format "{\"op\":\"recorded\",\"file\":\"%s\",\"duration\":3200}" file))
+                  (let ((data (nth 3 (assoc "send_msg" calls))))
+                    (should (equal (alist-get 'viewtype data) "Voice"))
+                    (should (equal (alist-get 'file data) file))
+                    (should (eql (alist-get 'quotedMessageId data) 1)))
+                  (should-not deltachat--quote)
+                  ;; cancelled or failed, nothing is sent
+                  (setq calls nil)
+                  (funcall on-line nil "{\"op\":\"cancelled\"}")
+                  (funcall on-line nil "{\"op\":\"error\",\"text\":\"No microphone found\"}")
+                  (should-not (assoc "send_msg" calls)))
+                (delete-process deltachat--recording))
+            (let ((deltachat--process nil)) (kill-buffer buf))))))))
+
 (provide 'deltachat-test)
 ;;; deltachat-test.el ends here

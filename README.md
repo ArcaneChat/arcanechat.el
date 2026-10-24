@@ -160,6 +160,7 @@ In a chat:
 | C-c C-u    | cancel the reply                                      |
 | C-c C-a    | attach a file; RET sends it with the input text       |
 | C-c M-a    | attach a contact: pick one, its vCard waits above the prompt as the contact |
+| C-c M-v    | record a voice message in a small window; Send there sends it, Cancel does not |
 | C-c M-y    | attach the image on the clipboard, a screenshot or an image copied from a web page |
 | C-c C-e    | react to the message at point; empty takes it back    |
 | C-c M-e    | who reacted to the message at point, with what; RET opens the chat with one |
@@ -221,6 +222,11 @@ The webxdc API (`sendUpdate`, `setUpdateListener`, `sendToChat`, `importFiles`,
 reach the chat and come back from the others; `sendToChat` offers the chats as sharing
 does, and puts what the app sends into the draft of the one chosen.
 What the app logs goes to `*deltachat-log*`.
+
+A voice message (`C-c M-v`) is recorded by the same Python with PySide6, from the
+default microphone, as AAC in an .m4a file, which every Delta Chat plays; the small
+window shows how long it runs, Send sends it (answering the message being replied
+to, if any), Cancel or closing the window throws it away.
 
 `C-c M-c` in a chat calls its contact, with the camera or audio only, in a window of
 the same kind, running the calls web app of Delta Chat (embedded, v0.12.1), the

@@ -832,6 +832,7 @@ It shows above the prompt.")
   (define-key map (kbd "C-c M-s") #'deltachat-read-receipts)
   (define-key map (kbd "C-c M-n") #'deltachat-clone-chat)
   (define-key map (kbd "C-c M-m") #'deltachat-media)
+  (define-key map (kbd "C-c M-v") #'deltachat-record-voice)
   (define-key map [remap yank] #'deltachat-yank)
   (define-key map (kbd "C-c C-m") #'deltachat-mark-message)
   (define-key map (kbd "C-c C-/") #'deltachat-search-messages)
@@ -3828,7 +3829,9 @@ Sharing puts the message into the draft there instead."
 #
 # Started by Emacs as: python deltachat-webxdc.py FILE CONFIG-JSON
 # FILE is the app, a .xdc, or with mode call in CONFIG the calls web app,
-# one .html file, which gets WebRTC, the camera and the microphone.
+# one .html file, which gets WebRTC, the camera and the microphone; with
+# mode record, FILE is where a voice message is recorded to, as AAC in .m4a,
+# which every Delta Chat plays.
 # It shows the app in a sandboxed Qt WebEngine view: the files come from
 # the zip under the webxdc: scheme, every other request is blocked, and
 # WebRTC has no way out.  The webxdc API is a script in the page that
@@ -3845,7 +3848,7 @@ NL = chr(10)
 CHROMIUM = ['--webrtc-ip-handling-policy=disable_non_proxied_udp', '--force-webrtc-ip-handling-policy',
             '--proxy-server=socks5://127.0.0.1:9', '--proxy-bypass-list=<-loopback>']
 
-from PySide6.QtCore import QByteArray, QBuffer, QFile, QIODevice, QObject, QUrl, Signal, Slot
+from PySide6.QtCore import QByteArray, QBuffer, QFile, QIODevice, QObject, Qt, QUrl, Signal, Slot
 from PySide6.QtNetwork import QNetworkProxy
 from PySide6.QtWebChannel import QWebChannel
 from PySide6.QtWebEngineCore import (QWebEnginePage, QWebEnginePermission, QWebEngineProfile,
@@ -4200,8 +4203,143 @@ def read_emacs(bridge):
     bridge.from_emacs.emit(json.dumps({'op': 'close'}))
 
 
+def main_record(path, config):
+    # a small window, recording from the microphone until Send or Cancel
+    from PySide6.QtCore import QTimer
+    from PySide6.QtMultimedia import (QAudioBuffer, QAudioBufferInput, QAudioFormat, QAudioInput,
+                                      QMediaCaptureSession, QMediaDevices, QMediaFormat, QMediaRecorder)
+    from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
+    app = QApplication(sys.argv[:1])
+    # tests have no microphone: a tone of so many seconds stands in for it
+    tone = config.get('test_tone')
+    if not tone and not QMediaDevices.audioInputs():
+        emit({'op': 'error', 'text': 'No microphone found'})
+        return 1
+    session = QMediaCaptureSession()
+    if tone:
+        feed = QAudioBufferInput()
+        session.setAudioBufferInput(feed)
+    else:
+        microphone = QAudioInput(QMediaDevices.defaultAudioInput())
+        session.setAudioInput(microphone)
+    recorder = QMediaRecorder()
+    session.setRecorder(recorder)
+    media = QMediaFormat(QMediaFormat.FileFormat.Mpeg4Audio)
+    media.setAudioCodec(QMediaFormat.AudioCodec.AAC)
+    recorder.setMediaFormat(media)
+    recorder.setQuality(QMediaRecorder.Quality.NormalQuality)
+    recorder.setOutputLocation(QUrl.fromLocalFile(path))
+    state = {'send': False, 'done': False}
+
+    def finish(send):
+        if not state['done']:
+            state['send'] = send
+            recorder.stop()
+
+    def stopped(rstate):
+        if rstate != QMediaRecorder.RecorderState.StoppedState or state['done']:
+            return
+        state['done'] = True
+        written = recorder.actualLocation().toLocalFile() or path
+        if state['send'] and os.path.exists(written) and os.path.getsize(written) > 0:
+            emit({'op': 'recorded', 'file': written, 'duration': recorder.duration()})
+        else:
+            if os.path.exists(written):
+                os.remove(written)
+            emit({'op': 'cancelled'})
+        app.quit()
+
+    def failed(error, text):
+        emit({'op': 'error', 'text': text})
+        state['done'] = True
+        app.quit()
+
+    recorder.recorderStateChanged.connect(stopped)
+    recorder.errorOccurred.connect(failed)
+
+    class Recording(QWidget):
+        def closeEvent(self, event):
+            finish(False)
+            super().closeEvent(event)
+
+    window = Recording()
+    window.setWindowTitle(config['title'])
+    label = QLabel('Recording 0:00')
+    send = QPushButton('Send')
+    cancel = QPushButton('Cancel')
+    send.clicked.connect(lambda: finish(True))
+    cancel.clicked.connect(lambda: finish(False))
+    buttons = QHBoxLayout()
+    buttons.addWidget(cancel)
+    buttons.addWidget(send)
+    layout = QVBoxLayout(window)
+    layout.addWidget(label)
+    layout.addLayout(buttons)
+    send.setDefault(True)
+    clock = QTimer(window)
+    clock.timeout.connect(lambda: label.setText(
+        'Recording %d:%02d' % divmod(recorder.duration() // 1000, 60)))
+    clock.start(250)
+
+    if tone:
+        rate = 16000
+        audio = QAudioFormat()
+        audio.setSampleRate(rate)
+        audio.setChannelCount(1)
+        audio.setSampleFormat(QAudioFormat.SampleFormat.Int16)
+        sent = {'samples': 0}
+        total = int(tone * rate)
+
+        def more():
+            import math
+            while sent['samples'] < total:
+                n = min(1600, total - sent['samples'])
+                start = sent['samples']
+                data = b''.join(int(8000 * math.sin(2 * math.pi * 440 * (start + i) / rate)).to_bytes(
+                    2, 'little', signed=True) for i in range(n))
+                buffer = QAudioBuffer(QByteArray(data), audio, start * 1000000 // rate)
+                if not feed.sendAudioBuffer(buffer):
+                    return
+                sent['samples'] += n
+            QTimer.singleShot(200, lambda: finish(True))
+
+        feed.readyToSendAudioBuffer.connect(more)
+
+    def start():
+        recorder.record()
+        window.show()
+
+    # macOS and the like ask the user once for the microphone
+    try:
+        from PySide6.QtCore import QMicrophonePermission
+        permission = QMicrophonePermission()
+        if not tone and app.checkPermission(permission) != Qt.PermissionStatus.Granted:
+            def answered(result):
+                if app.checkPermission(permission) == Qt.PermissionStatus.Granted:
+                    start()
+                else:
+                    emit({'op': 'error', 'text': 'No access to the microphone'})
+                    app.quit()
+            app.requestPermission(permission, answered)
+        else:
+            start()
+    except ImportError:
+        start()
+    threading.Thread(target=read_emacs_record, args=(finish,), daemon=True).start()
+    return app.exec()
+
+
+def read_emacs_record(finish):
+    for line in sys.stdin:
+        pass
+    # Emacs went away: nothing is sent
+    finish(False)
+
+
 def main():
     path, config = sys.argv[1], json.loads(sys.argv[2])
+    if config.get('mode') == 'record':
+        sys.exit(main_record(path, config))
     calling = config.get('mode') == 'call'
     scheme = QWebEngineUrlScheme(b'webxdc')
     scheme.setSyntax(QWebEngineUrlScheme.Syntax.Host)
@@ -4287,7 +4425,7 @@ def main():
 
 main()
 "
-  "The Python program that runs one app or call; see its first lines.")
+  "The Python program that runs one app or call, or records a voice message.")
 
 (defvar deltachat--apps (make-hash-table :test #'equal)
   "The running apps, (ACCOUNT . MSG) to their process.")
@@ -4587,6 +4725,46 @@ Asked interactively with one key."
         (deltachat--call-window account deltachat--chat msg
                                 (concat "#offerIncomingCall=" (deltachat--call-payload (alist-get 'sdpOffer info)))
                                 (alist-get 'hasVideo info))))))
+
+;;;; Voice messages
+
+(defvar-local deltachat--recording nil "The recording of a voice message for this chat, its process.")
+
+(defun deltachat-record-voice (&optional test-tone)
+  "Record a voice message for this chat in a small window; Send there sends it.
+It is recorded as AAC in .m4a, which every Delta Chat plays, and answers
+the message being replied to, if any.  TEST-TONE, seconds, records a
+tone instead of the microphone, for tests."
+  (interactive)
+  (when (and (processp deltachat--recording) (process-live-p deltachat--recording)) (user-error "Recording already; the window has Send and Cancel"))
+  (let* ((buf (current-buffer))
+         (file (expand-file-name (format-time-string "voice-message_%Y-%m-%d_%H-%M-%S.m4a")
+                                 (make-temp-file "deltachat-voice-" t))))
+    (setq deltachat--recording
+          (deltachat--start-window
+           "dc-voice" file
+           `((mode . "record") (title . ,(format "Voice message to %s" (alist-get 'name deltachat--info)))
+             ,@(when test-tone `((test_tone . ,test-tone))))
+           (lambda (_proc line) (deltachat--in buf (deltachat--voice-message line)))
+           #'ignore))))
+
+(defun deltachat--voice-message (line)
+  "Act on LINE from the recording window: send what was recorded, or say why not."
+  (let ((m (condition-case nil (json-parse-string line :object-type 'alist) (error nil))))
+    (pcase (alist-get 'op m)
+      ("recorded"
+       (let* ((file (alist-get 'file m))
+              (data `((viewtype . "Voice") (file . ,file) (filename . ,(file-name-nondirectory file))
+                      ,@(when deltachat--quote `((quotedMessageId . ,deltachat--quote)))))
+              (id (deltachat-call-sync "send_msg" deltachat--account deltachat--chat data)))
+         (setq deltachat--quote nil deltachat--quote-info nil)
+         (deltachat--draw-prompt)
+         (deltachat--put-message id (deltachat--fetch deltachat--account id))
+         (message "Sent the voice message, %d seconds" (round (/ (or (alist-get 'duration m) 0) 1000.0)))))
+      ("cancelled" (message "No voice message sent"))
+      ("error" (message "No voice message: %s" (alist-get 'text m)))
+      ((or "loaded" "console" "closed") nil)
+      (_ (deltachat--log "voice: %s" line)))))
 
 ;;;; Sharing a contact
 
