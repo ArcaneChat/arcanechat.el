@@ -3979,5 +3979,26 @@ Timers are not started; BODY calls `deltachat--flush' itself."
             (should (eq (window-buffer) again))
             (kill-buffer again)))))))
 
+(ert-deftest deltachat-test-message-info ()
+  (defvar deltachat-test--msgs)
+  (let ((deltachat-test--msgs (list (deltachat-test--msg 1 'text "first") (deltachat-test--msg 2 'text "second"))))
+    (deltachat-test--with-server
+        (let ((answers (deltachat-test--answers 'deltachat-test--msgs)))
+          (lambda (method params)
+            (pcase method
+              ("get_message_info" (format "Sent: 2026.10.24 16:45:01 by Bob\nDatabase ID: Msg#%d" (nth 1 params)))
+              (_ (funcall answers method params)))))
+      (let ((buf (deltachat--chat-buffer 1 10 t)))
+        (unwind-protect
+            (with-current-buffer buf
+              (should (eq (lookup-key deltachat-chat-mode-map (kbd "C-c M-i")) #'deltachat-message-info))
+              (goto-char (point-min)) (search-forward "second")
+              (with-current-buffer (deltachat-message-info)
+                (should (equal (cdr (assoc "get_message_info" calls)) '(1 2)))
+                (should (string-match-p "Database ID: Msg#2\n\\'" (buffer-string)))
+                (should buffer-read-only)
+                (kill-buffer)))
+          (let ((deltachat--process nil)) (kill-buffer buf)))))))
+
 (provide 'deltachat-test)
 ;;; deltachat-test.el ends here

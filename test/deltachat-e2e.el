@@ -892,6 +892,13 @@
           (deltachat-e2e--wait "the message at Bob"
                                (lambda () (deltachat-e2e--has (deltachat-open-chat bob bob-group) "count me"))))
         (deltachat-e2e--wait "one reader at Alice" (lambda () (deltachat-e2e--has alice-buf "count me ✓✓ 1$")) 60)
+        ;; what core knows of it
+        (with-current-buffer alice-buf
+          (deltachat-e2e--goto alice-buf "count me")
+          (with-current-buffer (deltachat-message-info)
+            (should (string-match-p "^Sent: " (buffer-string)))
+            (should (string-match-p "^Message-ID: " (buffer-string)))
+            (kill-buffer)))
         ;; and who it is, with when
         (with-current-buffer alice-buf
           (deltachat-e2e--goto alice-buf "count me")

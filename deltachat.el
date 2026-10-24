@@ -833,6 +833,7 @@ It shows above the prompt.")
   (define-key map (kbd "C-c M-n") #'deltachat-clone-chat)
   (define-key map (kbd "C-c M-m") #'deltachat-media)
   (define-key map (kbd "C-c M-v") #'deltachat-record-voice)
+  (define-key map (kbd "C-c M-i") #'deltachat-message-info)
   (define-key map [remap yank] #'deltachat-yank)
   (define-key map (kbd "C-c C-m") #'deltachat-mark-message)
   (define-key map (kbd "C-c C-/") #'deltachat-search-messages)
@@ -4916,6 +4917,25 @@ Asked interactively with one key."
         (deltachat--call-window account deltachat--chat msg
                                 (concat "#offerIncomingCall=" (deltachat--call-payload (alist-get 'sdpOffer info)))
                                 (alist-get 'hasVideo info))))))
+
+;;;; Message info
+
+(defun deltachat-message-info ()
+  "Show what core knows of the message at point: when it was sent and
+received, its state, its ids and the relays it passed."
+  (interactive)
+  (let* ((id (deltachat--msg-at-point))
+         (info (deltachat-call-sync "get_message_info" deltachat--account id))
+         (buf (get-buffer-create "*dc message info*")))
+    (with-current-buffer buf
+      (let ((inhibit-read-only t))
+        (erase-buffer)
+        (insert info)
+        (unless (bolp) (insert "\n")))
+      (special-mode)
+      (goto-char (point-min)))
+    (pop-to-buffer buf)
+    buf))
 
 ;;;; Voice messages
 

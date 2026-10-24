@@ -167,6 +167,7 @@ In a chat:
 | C-c C-e    | react to the message at point; empty takes it back    |
 | C-c M-e    | who reacted to the message at point, with what; RET opens the chat with one |
 | C-c M-s    | who read my message at point, and when, the first reader first |
+| C-c M-i    | what core knows of the message at point: sent, received, state, ids, the relays it passed |
 | C-c M-n    | a new group or channel like this one (as N in the chat list); a channel's subscribers come by its invite link |
 | C-c M-m    | the media of this chat: images, videos, audio, apps or files, asked with one key |
 | C-c C-w    | edit my message at point                              |
