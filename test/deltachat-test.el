@@ -3608,6 +3608,13 @@ Timers are not started; BODY calls `deltachat--flush' itself."
                   (goto-char (point-min)) (search-forward name) (deltachat-return))
                 (should (equal external '("/blobs/b.opus" "/blobs/a.mp4")))
                 (should (equal viewed '("/blobs/c.txt")))
+                ;; the same with RET on the [file ...] button itself
+                (setq external nil viewed nil)
+                (dolist (name '("trip.mp4" "voice.opus" "notes.txt"))
+                  (goto-char (point-min)) (search-forward name)
+                  (push-button (1- (point))))
+                (should (equal external '("/blobs/b.opus" "/blobs/a.mp4")))
+                (should (equal viewed '("/blobs/c.txt")))
                 ;; in the media list the same
                 (setq external nil)
                 (with-current-buffer (deltachat-media)

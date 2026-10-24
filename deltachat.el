@@ -1955,7 +1955,11 @@ draw anew those that changed."
                               (if (equal (alist-get 'viewType msg) "Webxdc") "app" "file")
                               (or (alist-get 'fileName msg) "file")
                               (file-size-human-readable (or (alist-get 'fileBytes msg) 0)))
-                      nil 'action (lambda (_) (funcall deltachat-open-file-function file)))))
+                      nil 'action (if (deltachat--external-p msg)
+                                      ;; Emacs cannot play them: their application does
+                                      (lambda (button) (save-excursion (goto-char button)
+                                                                       (deltachat-open-attachment-externally)))
+                                    (lambda (_) (funcall deltachat-open-file-function file))))))
 
 (defun deltachat--file-line (msg)
   "Return the line describing the file of MSG, nil if it has none."
