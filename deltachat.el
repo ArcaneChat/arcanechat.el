@@ -4571,10 +4571,25 @@ def main_record(path, config):
     label = QLabel('Recording 0:00')
     send = QPushButton('Send')
     cancel = QPushButton('Cancel')
+    pause = QPushButton('Pause')
     send.clicked.connect(lambda: finish(True))
     cancel.clicked.connect(lambda: finish(False))
+
+    def toggle():
+        # a pause leaves out what comes meanwhile; Resume goes on in the same file
+        if recorder.recorderState() == QMediaRecorder.RecorderState.RecordingState:
+            recorder.pause()
+            pause.setText('Resume')
+            emit({'op': 'paused'})
+        elif recorder.recorderState() == QMediaRecorder.RecorderState.PausedState:
+            recorder.record()
+            pause.setText('Pause')
+            emit({'op': 'resumed'})
+
+    pause.clicked.connect(toggle)
     buttons = QHBoxLayout()
     buttons.addWidget(cancel)
+    buttons.addWidget(pause)
     buttons.addWidget(send)
     layout = QVBoxLayout(window)
     layout.addWidget(label)
@@ -4582,7 +4597,8 @@ def main_record(path, config):
     send.setDefault(True)
     clock = QTimer(window)
     clock.timeout.connect(lambda: label.setText(
-        'Recording %d:%02d' % divmod(recorder.duration() // 1000, 60)))
+        ('Paused' if recorder.recorderState() == QMediaRecorder.RecorderState.PausedState else 'Recording')
+        + ' %d:%02d' % divmod(recorder.duration() // 1000, 60)))
     clock.start(250)
 
     if tone:
@@ -4591,23 +4607,34 @@ def main_record(path, config):
         audio.setSampleRate(rate)
         audio.setChannelCount(1)
         audio.setSampleFormat(QAudioFormat.SampleFormat.Int16)
-        sent = {'samples': 0}
+        sent = {'samples': 0, 'recorded': 0}
         total = int(tone * rate)
 
+        # a tenth of a second every tenth of a second, as a microphone gives it
         def more():
             import math
-            while sent['samples'] < total:
-                n = min(1600, total - sent['samples'])
-                start = sent['samples']
+            if sent['samples'] >= total:
+                tick.stop()
+                QTimer.singleShot(200, lambda: finish(True))
+                return
+            n = min(rate // 10, total - sent['samples'])
+            start = sent['samples']
+            sent['samples'] += n
+            # while paused it goes on, as a microphone does, and is left out
+            if recorder.recorderState() == QMediaRecorder.RecorderState.RecordingState:
                 data = b''.join(int(8000 * math.sin(2 * math.pi * 440 * (start + i) / rate)).to_bytes(
                     2, 'little', signed=True) for i in range(n))
-                buffer = QAudioBuffer(QByteArray(data), audio, start * 1000000 // rate)
-                if not feed.sendAudioBuffer(buffer):
-                    return
-                sent['samples'] += n
-            QTimer.singleShot(200, lambda: finish(True))
+                feed.sendAudioBuffer(QAudioBuffer(QByteArray(data), audio, sent['recorded'] * 1000000 // rate))
+                sent['recorded'] += n
 
-        feed.readyToSendAudioBuffer.connect(more)
+        tick = QTimer(window)
+        tick.timeout.connect(more)
+        tick.start(100)
+        # tests pause the tone for a while, and resume it
+        if config.get('test_pause'):
+            at, length = config['test_pause']
+            QTimer.singleShot(int(at * 1000), toggle)
+            QTimer.singleShot(int((at + length) * 1000), toggle)
 
     def start():
         recorder.record()
@@ -5302,11 +5329,12 @@ chat, those to add, who reacted or read."
 
 (defvar-local deltachat--recording nil "The recording of a voice message for this chat, its process.")
 
-(defun deltachat-record-voice (&optional test-tone)
+(defun deltachat-record-voice (&optional test-tone test-pause)
   "Record a voice message for this chat in a small window; Send there sends it.
-It is recorded as AAC in .m4a, which every Delta Chat plays, and answers
-the message being replied to, if any.  TEST-TONE, seconds, records a
-tone instead of the microphone, for tests."
+Pause there leaves out what comes until Resume.  It is recorded as AAC in
+.m4a, which every Delta Chat plays, and answers the message being replied
+to, if any.  TEST-TONE, seconds, records a tone instead of the microphone,
+and TEST-PAUSE, (AT LENGTH) in seconds, pauses it, for tests."
   (interactive)
   (when (and (processp deltachat--recording) (process-live-p deltachat--recording)) (user-error "Recording already; the window has Send and Cancel"))
   (let* ((buf (current-buffer))
@@ -5316,13 +5344,16 @@ tone instead of the microphone, for tests."
           (deltachat--start-window
            "dc-voice" file
            `((mode . "record") (title . ,(format "Voice message to %s" (alist-get 'name deltachat--info)))
-             ,@(when test-tone `((test_tone . ,test-tone))))
+             ,@(when test-tone `((test_tone . ,test-tone)))
+             ,@(when test-pause `((test_pause . ,(vconcat test-pause)))))
            (lambda (_proc line) (deltachat--in buf (deltachat--voice-message line)))
            #'ignore))))
 
 (defun deltachat--voice-message (line)
   "Act on LINE from the recording window: send what was recorded, or say why not."
   (let ((m (condition-case nil (json-parse-string line :object-type 'alist) (error nil))))
+    ;; done, whatever the window still does while it goes
+    (when (member (alist-get 'op m) '("recorded" "cancelled" "error")) (setq deltachat--recording nil))
     (pcase (alist-get 'op m)
       ("recorded"
        (let* ((file (alist-get 'file m))
@@ -5334,6 +5365,8 @@ tone instead of the microphone, for tests."
          (deltachat--put-message id (deltachat--fetch deltachat--account id))
          (message "Sent the voice message, %d seconds" (round (/ (or (alist-get 'duration m) 0) 1000.0)))))
       ("cancelled" (message "No voice message sent"))
+      ("paused" (message "Recording paused; Resume goes on"))
+      ("resumed" (message "Recording again"))
       ("error" (message "No voice message: %s" (alist-get 'text m)))
       ((or "loaded" "console" "closed") nil)
       (_ (deltachat--log "voice: %s" line)))))

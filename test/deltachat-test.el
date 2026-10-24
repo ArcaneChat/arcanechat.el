@@ -3936,10 +3936,13 @@ Timers are not started; BODY calls `deltachat--flush' itself."
                   (should-not deltachat--quote)
                   ;; cancelled or failed, nothing is sent
                   (setq calls nil)
+                  (funcall on-line nil "{\"op\":\"paused\"}")
+                  (funcall on-line nil "{\"op\":\"resumed\"}")
                   (funcall on-line nil "{\"op\":\"cancelled\"}")
                   (funcall on-line nil "{\"op\":\"error\",\"text\":\"No microphone found\"}")
                   (should-not (assoc "send_msg" calls)))
-                (delete-process deltachat--recording))
+                ;; done: another can start
+                (should-not deltachat--recording))
             (let ((deltachat--process nil)) (kill-buffer buf))))))))
 
 (ert-deftest deltachat-test-add-a-second-device ()

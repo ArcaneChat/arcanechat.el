@@ -165,7 +165,7 @@ In a chat:
 | C-c C-u    | cancel the reply                                      |
 | C-c C-a    | attach a file; RET sends it with the input text       |
 | C-c M-a    | attach a contact: pick one, its vCard waits above the prompt as the contact |
-| C-c M-v    | record a voice message in a small window; Send there sends it, Cancel does not |
+| C-c M-v    | record a voice message in a small window; Pause and Resume there, Send sends it, Cancel does not |
 | C-c M-y    | attach the image on the clipboard, a screenshot or an image copied from a web page |
 | C-c C-e    | react to the message at point; empty takes it back    |
 | C-c M-e    | who reacted to the message at point, with what; RET opens the chat with one |
@@ -240,7 +240,7 @@ date, size and source, `/` searches, `g` loads the index again.
 
 A voice message (`C-c M-v`) is recorded by the same Python with PySide6, from the
 default microphone, as AAC in an .m4a file, which every Delta Chat plays; the small
-window shows how long it runs, Send sends it (answering the message being replied
+window shows how long it runs, Pause leaves out what comes until Resume, Send sends it (answering the message being replied
 to, if any), Cancel or closing the window throws it away.
 
 `C-c M-c` in a chat calls its contact, with the camera or audio only, in a window of

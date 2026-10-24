@@ -1202,7 +1202,15 @@ it needs DELTACHAT_TEST_WEBXDC_PYTHON, a Python with PySide6."
         (deltachat-e2e--wait "the voice message" voice 120)
         (let ((msg (cdr (funcall voice))))
           (should (string-suffix-p ".m4a" (alist-get 'fileName msg)))
-          (should (> (alist-get 'fileBytes msg) 1000)))))))
+          (should (> (alist-get 'fileBytes msg) 1000)))
+        ;; paused for one of the two seconds, it is one second long
+        (let (said)
+          (cl-letf (((symbol-function 'message)
+                     (lambda (fmt &rest args) (when fmt (push (apply #'format fmt args) said)))))
+            (with-current-buffer buf (deltachat-record-voice 2 '(0.5 1.0)))
+            (deltachat-e2e--wait "the paused one" (lambda () (member "Sent the voice message, 1 seconds" said)) 120))
+          (should (member "Recording paused; Resume goes on" said))
+          (should (member "Recording again" said)))))))
 
 (ert-deftest deltachat-e2e-add-a-second-device ()
   "Fay's profile goes over the network to another profile of the same
