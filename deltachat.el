@@ -2693,6 +2693,7 @@ a name already taken."
   (define-key map (kbd "T") #'deltachat-list-add-second-device)
   (define-key map (kbd "P") #'deltachat-list-proxies)
   (define-key map (kbd "G") #'deltachat-list-media)
+  (define-key map (kbd "V") #'deltachat-list-info)
   (define-key map (kbd "p") #'deltachat-list-pin)
   (define-key map (kbd "r") #'deltachat-list-toggle-read)
   (define-key map (kbd "*") #'deltachat-list-mark)
@@ -3575,6 +3576,30 @@ whether accepted contacts can call, showing the calls screen, or nobody."
       (setq deltachat--accounts nil)
       (remhash account deltachat--account-infos)
       (deltachat-list-refresh))))
+
+(defun deltachat-list-info ()
+  "Show what core says about the profile on this line: versions, connection,
+database, settings.  A value that looks like a password stays hidden."
+  (interactive)
+  (let* ((account (deltachat--list-profile-at-point))
+         (name (or (alist-get account (deltachat--accounts)) (format "profile %d" account)))
+         (info (deltachat-call-sync "get_info" account))
+         (width (apply #'max 0 (mapcar (lambda (e) (length (symbol-name (car e)))) info)))
+         (buf (get-buffer-create (format "*dc info: %s*" name))))
+    (with-current-buffer buf
+      (let ((inhibit-read-only t))
+        (erase-buffer)
+        (dolist (entry info)
+          (let ((key (symbol-name (car entry))) (value (format "%s" (or (cdr entry) ""))))
+            (insert (propertize (format (format "%%-%ds" width) key) 'face 'bold) "  "
+                    (if (and (deltachat--config-secret-p key) (not (string-empty-p value)))
+                        (propertize "********" 'face 'shadow)
+                      (replace-regexp-in-string "\n" (concat "\n" (make-string (+ width 2) ?\s)) value))
+                    "\n"))))
+      (special-mode)
+      (goto-char (point-min)))
+    (pop-to-buffer buf)
+    buf))
 
 (defun deltachat-list-mute-profile ()
   "Mute the profile on this line, so that it shows no notifications, or unmute it."

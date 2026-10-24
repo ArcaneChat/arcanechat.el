@@ -1249,6 +1249,22 @@ server, which stands in for the second device."
       (should-not (equal (buffer-local-value 'deltachat--qr-text mine) (buffer-local-value 'deltachat--qr-text theirs)))
       (kill-buffer mine) (kill-buffer theirs))))
 
+(ert-deftest deltachat-e2e-profile-info ()
+  (deltachat-e2e--with-dir
+    (deltachat-start)
+    (let ((fay (deltachat-create-profile deltachat-e2e-relay "Fay")))
+      (with-current-buffer (deltachat-list)
+        (cl-letf (((symbol-function 'deltachat--list-profile-at-point) (lambda () fay)))
+          (with-current-buffer (deltachat-list-info)
+            (should (string-match-p "^deltachat_core_version +v[0-9]" (buffer-string)))
+            (should (string-match-p "^number_of_chats +[0-9]+$" (buffer-string)))
+            ;; whatever secrets core lists, none is on screen
+            (dolist (entry (deltachat-call-sync "get_info" fay))
+              (when (and (deltachat--config-secret-p (symbol-name (car entry)))
+                         (stringp (cdr entry)) (> (length (cdr entry)) 3))
+                (should-not (string-search (cdr entry) (buffer-string)))))
+            (kill-buffer)))))))
+
 (ert-deftest deltachat-e2e-two-profiles-chat ()
   (deltachat-e2e--with-dir
     (deltachat-start)

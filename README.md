@@ -91,6 +91,7 @@ In the chat list:
 | E         | change the image, name, bio or calls of the profile on the line; an empty image or bio takes it away; Calls is "Show calls screen for accepted contacts", yes or no |
 | S         | save a backup of the profile on the line into a directory, to import on another device |
 | T         | add a second device: a QR code to scan with "Add as Second Device" on the other one, which then gets the profile; q stops |
+| V         | what core says about the profile on the line (get_info): versions, connection, database, settings |
 | G         | the media of all chats of the profile on the line: images, videos, audio, apps or files, as `C-c M-m` in a chat |
 | P         | the proxies of the profile on the line; there RET uses one, or on the one in use turns proxies off, `a` adds one and uses it, `d` removes |
 | D         | delete the profile on the line with all its chats, after asking |

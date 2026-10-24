@@ -4000,5 +4000,26 @@ Timers are not started; BODY calls `deltachat--flush' itself."
                 (kill-buffer)))
           (let ((deltachat--process nil)) (kill-buffer buf)))))))
 
+(ert-deftest deltachat-test-profile-info ()
+  (deltachat-test--with-server
+      (lambda (method _params)
+        (pcase method
+          ("get_all_account_ids" '(1))
+          ("get_account_info" '((kind . "Configured") (displayName . "Work")))
+          ("get_info" '((deltachat_core_version . "v2.62.0") (number_of_chats . "12")
+                        (some_pw . "not-to-show") (sqlite_version . "3.45")))))
+    (cl-letf (((symbol-function 'deltachat--list-profile-at-point) (lambda () 1)))
+      (should (eq (lookup-key deltachat-list-mode-map "V") #'deltachat-list-info))
+      (with-current-buffer (deltachat-list-info)
+        (unwind-protect
+            (progn
+              (should (equal (buffer-name) "*dc info: Work*"))
+              (should (string-match-p "^deltachat_core_version +v2.62.0$" (buffer-string)))
+              (should (string-match-p "^number_of_chats +12$" (buffer-string)))
+              (should (string-match-p "^some_pw +\\*+$" (buffer-string)))
+              (should-not (string-match-p "not-to-show" (buffer-string)))
+              (should buffer-read-only))
+          (kill-buffer))))))
+
 (provide 'deltachat-test)
 ;;; deltachat-test.el ends here
