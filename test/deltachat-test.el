@@ -1880,7 +1880,18 @@ Timers are not started; BODY calls `deltachat--flush' itself."
             (search-forward "chat 11")
             (deltachat-list-toggle-profile)
             (should (string-match-p "\\`▸ Work" (buffer-string)))
-            (should (equal (tabulated-list-get-id) '(:profile 1))))
+            (should (equal (tabulated-list-get-id) '(:profile 1)))
+            ;; S-TAB: one shown, so all hidden; then all shown again
+            (should (eq (lookup-key deltachat-list-mode-map (kbd "<backtab>")) #'deltachat-list-toggle-all-profiles))
+            (goto-char (point-min))
+            (search-forward "chat 20")
+            (deltachat-list-toggle-all-profiles)
+            (should (string-match-p "\\`▸ Work +2 chats, 2 new\n▸ Home +1 chat\n\\'" (buffer-string)))
+            (should (equal (tabulated-list-get-id) '(:profile 2)))
+            (deltachat-list-toggle-all-profiles)
+            (should (string-match-p "\\`▾ Work.*\n.*chat 10.*\n.*chat 11.*\n▾ Home.*\n.*chat 20" (buffer-string)))
+            ;; the same in the contact list
+            (should (eq (lookup-key deltachat-contacts-mode-map (kbd "<backtab>")) #'deltachat-list-toggle-all-profiles)))
         (kill-buffer buf)))))
 
 (ert-deftest deltachat-test-profile-relays-and-deletion ()
@@ -3794,7 +3805,12 @@ Timers are not started; BODY calls `deltachat--flush' itself."
               ;; core says it changed: only that header is drawn anew
               (setcdr (assq 2 connectivity) 4000)
               (setq calls nil)
+              ;; the cursor on that header stays on it
+              (goto-char (point-min))
+              (re-search-forward "^▾ Home")
               (deltachat--handle-event 2 '((kind . "ConnectivityChanged")))
+              (should (equal (tabulated-list-get-id) '(:profile 2)))
+              (should (= (current-column) 6))
               (should (string-match-p "^▾ Home +1 chat\n.*chat 20" (buffer-string)))
               (should-not (assoc "get_chatlist_entries" calls))
               (should-not (string-match-p "Connect" (aref (cadr (assoc '(:profile 2) tabulated-list-entries)) 0)))

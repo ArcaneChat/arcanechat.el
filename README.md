@@ -83,6 +83,7 @@ In the chat list:
 |-----------|----------------------------------------|
 | RET       | open the chat; on a profile header, hide or show its chats |
 | TAB       | hide or show the chats of the profile on the line |
+| S-TAB     | hide the chats of all profiles, or show them all when all are hidden (in the contact list too) |
 | R         | the relays of the profile on the line; there `a` adds one, `d` removes one |
 | +         | add a profile: an invite link or relay code (optional), a name, an image (optional) |
 | C         | the configuration of the profile on the line; there RET changes a value, `v` shows a hidden one |

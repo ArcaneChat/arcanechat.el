@@ -2670,6 +2670,7 @@ a name already taken."
   (set-keymap-parent map tabulated-list-mode-map)
   (define-key map (kbd "RET") #'deltachat-list-open-or-toggle)
   (define-key map (kbd "TAB") #'deltachat-list-toggle-profile)
+  (define-key map (kbd "<backtab>") #'deltachat-list-toggle-all-profiles)
   (define-key map (kbd "R") #'deltachat-list-relays)
   (define-key map (kbd "D") #'deltachat-list-delete-profile)
   (define-key map (kbd "+") #'deltachat-add-profile)
@@ -2986,6 +2987,24 @@ That is its header line, and unless collapsed the lines under it.")
     ;; the cursor on the header of that profile
     (goto-char (point-min))
     (while (and (not (equal (tabulated-list-get-id) (list :profile account))) (zerop (forward-line 1))))
+    (dolist (w (get-buffer-window-list (current-buffer) nil t)) (set-window-point w (point)))))
+
+(defun deltachat-list-toggle-all-profiles ()
+  "Hide the chats of all profiles, or show them all when all are hidden."
+  (interactive)
+  (let* ((accounts (delq nil (mapcar (lambda (e) (and (keywordp (car-safe (car e))) (cadr (car e))))
+                                     tabulated-list-entries)))
+         (here (let ((id (tabulated-list-get-id))) (if (keywordp (car-safe id)) (cadr id) (car-safe id))))
+         (hide (seq-some (lambda (a) (not (memql a deltachat--list-collapsed))) accounts)))
+    (unless (and accounts deltachat--list-section) (user-error "Only one profile, nothing to hide"))
+    (dolist (account accounts)
+      (unless (eq (and (memql account deltachat--list-collapsed) t) hide)
+        (setq deltachat--list-collapsed (if hide (cons account deltachat--list-collapsed)
+                                          (delq account deltachat--list-collapsed)))
+        (deltachat--redraw-section account)))
+    ;; the cursor on the header of the profile it was in
+    (goto-char (point-min))
+    (while (and here (not (equal (tabulated-list-get-id) (list :profile here))) (zerop (forward-line 1))))
     (dolist (w (get-buffer-window-list (current-buffer) nil t)) (set-window-point w (point)))))
 
 (defun deltachat--redraw-section (account)
@@ -3460,14 +3479,27 @@ With IMAGES, its avatar shows; COLLAPSED says its chats are hidden."
 (defun deltachat--redraw-header (account)
   "Draw the header line of the profile ACCOUNT in this list anew, and only it."
   (when deltachat--list-section
-    (let ((entry (car (funcall deltachat--list-section account (memql account deltachat--list-collapsed) t)))
-          (inhibit-read-only t))
+    (let* ((entry (car (funcall deltachat--list-section account (memql account deltachat--list-collapsed) t)))
+           (inhibit-read-only t)
+           ;; point, and the window points, on that header stay on it
+           (windows (get-buffer-window-list (current-buffer) nil t))
+           (on-it (lambda (pos) (save-excursion (goto-char pos)
+                                                (and (equal (tabulated-list-get-id) (list :profile account))
+                                                     (- pos (line-beginning-position))))))
+           (here (funcall on-it (point)))
+           (there (mapcar (lambda (w) (cons w (funcall on-it (window-point w)))) windows))
+           start)
       (save-excursion
         (goto-char (point-min))
         (while (and (not (equal (tabulated-list-get-id) (list :profile account))) (zerop (forward-line 1))))
         (when (equal (tabulated-list-get-id) (list :profile account))
-          (delete-region (line-beginning-position) (min (point-max) (1+ (line-end-position))))
+          (setq start (line-beginning-position))
+          (delete-region start (min (point-max) (1+ (line-end-position))))
           (funcall tabulated-list-printer (car entry) (cadr entry))))
+      (when start
+        (let ((back (lambda (off) (min (+ start off) (save-excursion (goto-char start) (line-end-position))))))
+          (when here (goto-char (funcall back here)))
+          (dolist (w there) (when (cdr w) (set-window-point (car w) (funcall back (cdr w)))))))
       (setq tabulated-list-entries
             (mapcar (lambda (e) (if (equal (car e) (car entry)) entry e)) tabulated-list-entries))
       (set-buffer-modified-p nil))))
@@ -4830,6 +4862,7 @@ tone instead of the microphone, for tests."
   (set-keymap-parent map tabulated-list-mode-map)
   (define-key map (kbd "RET") #'deltachat-contacts-open)
   (define-key map (kbd "TAB") #'deltachat-list-toggle-profile)
+  (define-key map (kbd "<backtab>") #'deltachat-list-toggle-all-profiles)
   (define-key map (kbd "g") #'deltachat-contacts-refresh)
   (define-key map (kbd "/") #'deltachat-contacts-search)
   (define-key map (kbd "B") #'deltachat-contacts-toggle-blocked)
