@@ -109,6 +109,11 @@ It needs PySide6, the Qt for Python with its web engine:
 else `uv run --with PySide6 python', which fetches PySide6 the first time."
   :type '(choice (const :tag "Find one" nil) (repeat string)))
 
+(defcustom deltachat-webxdc-store "https://apps.testrun.org/xdcget-lock.json"
+  "The index of the store of apps (webxdc) that `deltachat-app-store' lists.
+Its icons and apps are named relative to it."
+  :type 'string)
+
 (defcustom deltachat-image-max-height 250
   "The largest height of an inline image, in pixels."
   :type 'natnum)
@@ -785,6 +790,8 @@ It shows above the prompt.")
 (defvar-local deltachat--webxdc nil
   "For each app message by id, (INFO . ICON): its webxdc info and icon bytes.")
 (defvar-local deltachat--webxdc-wanted nil "The app messages whose info to ask for.")
+(defvar-local deltachat--attachment-viewtype nil
+  "The view type of the file to send, like \"Webxdc\", when core should not guess it.")
 (defvar-local deltachat--attachment-vcard nil
   "When the file to send is a contact's vCard, that contact as core parsed it.")
 (defvar-local deltachat--quote nil "The message id the next message replies to.")
@@ -835,6 +842,7 @@ It shows above the prompt.")
   (define-key map (kbd "C-c M-v") #'deltachat-record-voice)
   (define-key map (kbd "C-c M-i") #'deltachat-message-info)
   (define-key map (kbd "C-c M-k") #'deltachat-encryption-info)
+  (define-key map (kbd "C-c M-x") #'deltachat-app-store)
   (define-key map [remap yank] #'deltachat-yank)
   (define-key map (kbd "C-c C-m") #'deltachat-mark-message)
   (define-key map (kbd "C-c C-/") #'deltachat-search-messages)
@@ -1660,11 +1668,12 @@ where the message is; without INFO, the message is fetched for them."
             (make-text-button "[Discard]" nil 'action (lambda (_) (deltachat-discard-attachment)))
             "\n")))
 
-(defun deltachat--set-attachment (attachment &optional vcard)
+(defun deltachat--set-attachment (attachment &optional vcard viewtype)
   "Make ATTACHMENT, (FILE . NAME), the file to send; VCARD is its contact
-when it is a vCard to show as one."
+when it is a vCard to show as one, VIEWTYPE its view type if not guessed."
   (setq deltachat--attachment attachment
-        deltachat--attachment-vcard (and attachment vcard))
+        deltachat--attachment-vcard (and attachment vcard)
+        deltachat--attachment-viewtype (and attachment (if vcard "Vcard" viewtype)))
   (deltachat--draw-prompt))
 
 (defun deltachat-paste-image ()
@@ -1814,6 +1823,12 @@ stands in for it."
             (propertize (concat name " " summary) 'display image)
           (concat (propertize name 'face 'bold) "\n" (propertize summary 'face 'deltachat-app-summary)))))))
 
+(defun deltachat--card-width (icon title subtitle)
+  "Return how wide in pixels `deltachat--card-image' draws ICON, TITLE, SUBTITLE."
+  (let* ((char (frame-char-width))
+         (left (if icon (+ (- (* 2 (frame-char-height)) 4) 8) 0)))
+    (+ left 4 (* char (max (string-width title) (ceiling (* 0.85 (string-width subtitle))))))))
+
 (defun deltachat--card-image (icon title subtitle)
   "Return an image two lines high: ICON, image bytes or nil, then TITLE in bold
 and SUBTITLE smaller and gray under it, in the colors of the text."
@@ -1824,7 +1839,7 @@ and SUBTITLE smaller and gray under it, in the colors of the text."
          (side (- height 4))
          (left (if icon (+ side 8) 0))
          (small 0.85)
-         (width (+ left 4 (* char (max (string-width title) (ceiling (* small (string-width subtitle)))))))
+         (width (deltachat--card-width icon title subtitle))
          (family (deltachat--color 'default :family))
          (size (min (or (and (fboundp 'font-info)
                              (ignore-errors (aref (funcall #'font-info (face-font 'default)) 2)))
@@ -2302,7 +2317,7 @@ The quote and the waiting file go with it, and the draft is gone."
          (data (if deltachat--attachment
                    (append `((file . ,(car deltachat--attachment))
                              (filename . ,(cdr deltachat--attachment)))
-                           (when deltachat--attachment-vcard '((viewtype . "Vcard")))
+                           (when deltachat--attachment-viewtype `((viewtype . ,deltachat--attachment-viewtype)))
                            data)
                  data))
          (id (deltachat-call-sync "send_msg" deltachat--account deltachat--chat data)))
@@ -2489,7 +2504,7 @@ Without any of them, the chat has no draft."
                                  (or (car deltachat--attachment) :null)
                                  (or (cdr deltachat--attachment) :null)
                                  (or deltachat--quote :null)
-                                 (if deltachat--attachment-vcard "Vcard" :null))))))))
+                                 (or deltachat--attachment-viewtype :null))))))))
 
 (defun deltachat--load-draft ()
   "Put the chat's draft from core into the input.
@@ -2506,7 +2521,8 @@ Its quote and file become the reply and the waiting file."
       (deltachat--set-attachment (and file (cons file (or (alist-get 'fileName draft)
                                                           (file-name-nondirectory file))))
                                  (and (equal (alist-get 'viewType draft) "Vcard")
-                                      (alist-get 'vcardContact draft))))
+                                      (alist-get 'vcardContact draft))
+                                 (and (equal (alist-get 'viewType draft) "Webxdc") "Webxdc")))
     (let ((inhibit-read-only t))
       (delete-region deltachat--input-marker (point-max))
       (save-excursion (goto-char (point-max)) (insert (or (alist-get 'text draft) ""))))
@@ -4964,6 +4980,209 @@ Asked interactively with one key."
         (deltachat--call-window account deltachat--chat msg
                                 (concat "#offerIncomingCall=" (deltachat--call-payload (alist-get 'sdpOffer info)))
                                 (alist-get 'hasVideo info))))))
+
+;;;; The app store
+
+(defvar deltachat-app-store-mode-map (make-sparse-keymap) "Keymap of `deltachat-app-store-mode'.")
+
+(let ((map deltachat-app-store-mode-map))
+  (set-keymap-parent map tabulated-list-mode-map)
+  (define-key map (kbd "RET") #'deltachat-app-store-attach)
+  (define-key map (kbd "i") #'deltachat-app-store-info)
+  (define-key map (kbd "/") #'deltachat-app-store-search)
+  (define-key map (kbd "g") #'deltachat-app-store-refresh))
+
+(define-derived-mode deltachat-app-store-mode tabulated-list-mode "Delta Chat apps"
+  "The apps of the store; RET puts the one on the line into the chat's draft,
+i shows all about it, / searches.
+\\{deltachat-app-store-mode-map}"
+  (setq tabulated-list-padding 1))
+
+(defvar-local deltachat--store-apps nil "The apps of the store, as its index lists them.")
+(defvar-local deltachat--store-icons nil "The icons of the apps fetched, by app id.")
+(defvar-local deltachat--store-query nil "What the list is narrowed to.")
+(defvar-local deltachat--store-chat nil "The chat buffer the store was opened from.")
+(defvar-local deltachat--store-timer nil)
+
+(defun deltachat--store-url (relname)
+  "Return the address of RELNAME next to the store's index."
+  (concat (file-name-directory deltachat-webxdc-store) relname))
+
+(defun deltachat--http-bytes (account url k &optional errback)
+  "Fetch URL through core for ACCOUNT, which caches, and call K with its bytes."
+  (deltachat-call "get_http_response" (list account url)
+                  (lambda (response) (funcall k (deltachat--base64-bytes (alist-get 'blob response))))
+                  (or errback (lambda (failure) (deltachat--log "store: %s: %s" url (alist-get 'message failure))))))
+
+(defun deltachat-app-store ()
+  "List the apps of the store, `deltachat-webxdc-store'; RET there puts one
+into the draft of this chat."
+  (interactive)
+  (let ((chat (current-buffer))
+        (account deltachat--account)
+        (buf (get-buffer-create "*dc apps*")))
+    (with-current-buffer buf
+      (deltachat-app-store-mode)
+      (setq deltachat--account account deltachat--store-chat chat)
+      (let ((inhibit-read-only t)) (erase-buffer) (insert (propertize "Loading the apps…\n" 'face 'shadow))))
+    (pop-to-buffer buf)
+    (with-current-buffer buf (deltachat-app-store-refresh))
+    buf))
+
+(defun deltachat-app-store-refresh ()
+  "Load the store's index again."
+  (interactive)
+  (let ((buf (current-buffer)))
+    (deltachat--http-bytes
+     deltachat--account deltachat-webxdc-store
+     (lambda (bytes)
+       (deltachat--in buf
+         (setq deltachat--store-apps
+               (json-parse-string (decode-coding-string bytes 'utf-8) :object-type 'alist :array-type 'list
+                                  :null-object nil :false-object nil))
+         (unless deltachat--store-icons (setq deltachat--store-icons (make-hash-table :test #'equal)))
+         (deltachat--store-print)
+         (deltachat--store-fetch-icons)))
+     (lambda (failure)
+       (deltachat--in buf
+         (let ((inhibit-read-only t))
+           (erase-buffer)
+           (insert (format "Could not load %s: %s\n" deltachat-webxdc-store (alist-get 'message failure)))))))))
+
+(defun deltachat--store-author (app)
+  "Return who made APP: the owner in its source address, else the start of its id."
+  (let ((source (or (alist-get 'source_code_url app) "")))
+    (if (string-match "\\`https?://[^/]+/\\([^/]+\\)" source) (match-string 1 source)
+      (car (split-string (or (alist-get 'app_id app) "?") "-")))))
+
+(defun deltachat--store-cell (app images)
+  "Return the cell showing APP: its icon, name and the first line of its
+description, as the chat shows apps; with IMAGES drawn as one card."
+  (let* ((name (or (alist-get 'name app) (alist-get 'app_id app) "?"))
+         (line (truncate-string-to-width (car (split-string (or (alist-get 'description app) "") "\n")) 48 nil nil "…"))
+         (icon (gethash (alist-get 'app_id app) deltachat--store-icons))
+         (image (and images (ignore-errors (deltachat--card-image icon name line)))))
+    (if (not image)
+        (concat (propertize name 'face 'bold) "  " (propertize line 'face 'deltachat-app-summary))
+      ;; as wide in columns as the card, so that the next column lines up
+      (let ((columns (ceiling (/ (float (deltachat--card-width icon name line)) (frame-char-width)))))
+        (concat (propertize " " 'display image 'help-echo (concat name ": " line))
+                (propertize (make-string (max 0 (1- columns)) ?\s) 'display ""))))))
+
+(defun deltachat--store-print ()
+  "Show the apps, narrowed to the search, the newest first."
+  (let* ((images (and deltachat-show-images (display-images-p) (image-type-available-p 'svg)))
+         (apps (seq-filter (lambda (app)
+                             (or (null deltachat--store-query)
+                                 (cl-some (lambda (field)
+                                            (string-match-p (regexp-quote deltachat--store-query)
+                                                            (or (alist-get field app) "")))
+                                          '(name description category app_id))))
+                           ;; dates in ISO 8601 sort as strings
+                           (sort (copy-sequence deltachat--store-apps)
+                                 (lambda (a b) (string> (or (alist-get 'date a) "") (or (alist-get 'date b) ""))))))
+         (rows (mapcar (lambda (app) (list (alist-get 'app_id app)
+                                           (vector (deltachat--store-cell app images)
+                                                   (deltachat--store-author app)
+                                                   (or (alist-get 'category app) ""))))
+                       apps))
+         (width (apply #'max 20 (mapcar (lambda (r) (string-width (aref (cadr r) 0))) rows))))
+    (setq tabulated-list-format (vector (list "App" (min width 70) nil) '("Author" 20 nil) '("Category" 0 nil))
+          tabulated-list-entries rows
+          mode-name (format "Delta Chat apps[%d%s]" (length rows)
+                            (if deltachat--store-query (concat " " deltachat--store-query) "")))
+    (tabulated-list-init-header)
+    (deltachat--print-keeping-place)))
+
+(defun deltachat--store-fetch-icons ()
+  "Fetch the icons not fetched yet; the list is drawn anew as they come."
+  (let ((buf (current-buffer)))
+    (when (and (display-images-p) deltachat-show-images)
+      (dolist (app deltachat--store-apps)
+        (let ((id (alist-get 'app_id app)) (rel (alist-get 'icon_relname app)))
+          (when (and rel (not (gethash id deltachat--store-icons)))
+            (deltachat--http-bytes deltachat--account (deltachat--store-url rel)
+                                   (lambda (bytes)
+                                     (deltachat--in buf
+                                       (puthash id bytes deltachat--store-icons)
+                                       ;; once for a burst of icons
+                                       (unless deltachat--store-timer
+                                         (setq deltachat--store-timer
+                                               (run-at-time 0.3 nil (lambda ()
+                                                                      (deltachat--in buf
+                                                                        (setq deltachat--store-timer nil)
+                                                                        (deltachat--store-print)))))))))))))))
+
+(defun deltachat--store-app-at-point ()
+  (let ((id (or (tabulated-list-get-id) (user-error "No app here"))))
+    (seq-find (lambda (app) (equal (alist-get 'app_id app) id)) deltachat--store-apps)))
+
+(defun deltachat-app-store-search (query)
+  "Show only the apps whose name, description or category has QUERY; empty for all."
+  (interactive (list (read-string "Search apps (empty shows all): ")))
+  (setq deltachat--store-query (unless (string-empty-p (string-trim query)) (string-trim query)))
+  (deltachat--store-print))
+
+(defun deltachat-app-store-info ()
+  "Show all about the app on this line."
+  (interactive)
+  (let* ((app (deltachat--store-app-at-point))
+         (bytes (and deltachat--store-icons (gethash (alist-get 'app_id app) deltachat--store-icons)))
+         (buf (get-buffer-create (format "*dc app: %s*" (alist-get 'name app)))))
+    (with-current-buffer buf
+      (let ((inhibit-read-only t)
+            (icon (and bytes deltachat-show-images (display-images-p)
+                       (ignore-errors (create-image bytes nil t :height (- (* 2 (frame-char-height)) 4)
+                                                    :ascent 'center)))))
+        (erase-buffer)
+        ;; the icon as big as in the list, in front of the name
+        (when icon (insert-image icon) (insert " "))
+        (insert (propertize (or (alist-get 'name app) "?") 'face 'bold) "\n\n"
+                (or (alist-get 'description app) "") "\n\n")
+        (dolist (field `(("Version" . ,(alist-get 'tag_name app))
+                         ("Date" . ,(let ((date (alist-get 'date app)))
+                                      (if (and date (string-match "\\`\\([0-9-]+\\)T\\([0-9:]+\\)" date))
+                                          (concat (match-string 1 date) " " (match-string 2 date)) date)))
+                         ("Size" . ,(and (alist-get 'size app) (file-size-human-readable (alist-get 'size app))))
+                         ("Category" . ,(alist-get 'category app))
+                         ("Author" . ,(deltachat--store-author app))
+                         ("Source code" . ,(alist-get 'source_code_url app))))
+          (when (cdr field)
+            (insert (propertize (format "%-12s" (car field)) 'face 'shadow) (cdr field) "\n"))))
+      (special-mode)
+      (goto-char (point-min)))
+    (pop-to-buffer buf)
+    buf))
+
+(defun deltachat-app-store-attach ()
+  "Download the app on this line and put it into the draft of the chat."
+  (interactive)
+  (let* ((app (deltachat--store-app-at-point))
+         (chat deltachat--store-chat)
+         (name (or (alist-get 'name app) "app"))
+         (file (expand-file-name (file-name-nondirectory (or (alist-get 'url app) (alist-get 'cache_relname app)))
+                                 (make-temp-file "deltachat-app-" t)))
+         (store (current-buffer))
+         (done (lambda (bytes)
+                 (let ((coding-system-for-write 'no-conversion)) (write-region bytes nil file nil 'silent))
+                 (if (not (buffer-live-p chat))
+                     (message "The chat is closed; %s is in %s" name file)
+                   (with-current-buffer chat
+                     (deltachat--set-attachment (cons file (file-name-nondirectory file)) nil "Webxdc"))
+                   (deltachat--in store (quit-window))
+                   (pop-to-buffer chat)
+                   ;; at the end of the input, as after attaching a file
+                   (goto-char (point-max))
+                   (message "%s waits above the prompt; RET sends it" name)))))
+    (unless (buffer-live-p chat) (user-error "The chat is closed"))
+    (message "Downloading %s…" name)
+    ;; the store's own copy first, else where the app is released
+    (deltachat--http-bytes deltachat--account (deltachat--store-url (alist-get 'cache_relname app)) done
+                           (lambda (_)
+                             (deltachat--http-bytes deltachat--account (alist-get 'url app) done
+                                                    (lambda (failure)
+                                                      (message "Could not download %s: %s" name
+                                                               (alist-get 'message failure))))))))
 
 ;;;; Message info
 

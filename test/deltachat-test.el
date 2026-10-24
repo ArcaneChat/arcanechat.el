@@ -4085,5 +4085,103 @@ Timers are not started; BODY calls `deltachat--flush' itself."
                   (kill-buffer))))
           (let ((deltachat--process nil)) (kill-buffer buf)))))))
 
+(defconst deltachat-test--store-index
+  "[{\"app_id\": \"nelson9608-calculator-xdc\", \"tag_name\": \"V1.0.0\",
+     \"url\": \"https://github.com/nelson9608/Calculator-xdc/releases/download/V1.0.0/Calculator-2.xdc\",
+     \"date\": \"2023-08-26T05:20:39Z\",
+     \"description\": \"Simple Calculator\\nUse this simple calculator app without needing to install extra apps.\",
+     \"source_code_url\": \"https://github.com/nelson9608/Calculator-xdc\", \"name\": \"Calculator\",
+     \"category\": \"tool\", \"cache_relname\": \"nelson9608-calculator-xdc-V1.0.0.xdc\", \"size\": 66332,
+     \"icon_relname\": \"nelson9608-calculator-xdc-icon.png\"},
+    {\"app_id\": \"webratte-event-countdown\", \"tag_name\": \"v1.1.1\",
+     \"url\": \"https://github.com/webratte/Event-Countdown/releases/download/v1.1.1/Event-Countdown.xdc\",
+     \"date\": \"2023-10-29T15:05:54Z\",
+     \"description\": \"Event-Countdown\\nWith Event Countdown you count down the days \\ud83d\\ude1c\",
+     \"source_code_url\": \"https://github.com/webratte/Event-Countdown\", \"name\": \"Event Countdown\",
+     \"category\": \"tool\", \"cache_relname\": \"webratte-event-countdown-v1.1.1.xdc\", \"size\": 10097,
+     \"icon_relname\": \"webratte-event-countdown-icon.png\"}]"
+  "Two apps as the store's index lists them.")
+
+(ert-deftest deltachat-test-app-store ()
+  (defvar deltachat-test--msgs)
+  (let ((deltachat-test--msgs nil) (deltachat-webxdc-store "https://store.example/apps/index.json")
+        fetched (images nil))
+    (deltachat-test--with-server
+        (let ((answers (deltachat-test--answers 'deltachat-test--msgs)))
+          (lambda (method params)
+            (pcase method
+              ("get_http_response"
+               (push (nth 1 params) fetched)
+               (let ((body (pcase (nth 1 params)
+                             ("https://store.example/apps/index.json" (encode-coding-string deltachat-test--store-index 'utf-8))
+                             ((pred (string-suffix-p "-icon.png")) "PNGICON")
+                             ("https://store.example/apps/nelson9608-calculator-xdc-V1.0.0.xdc" "PK-THE-APP"))))
+                 `((blob . ,(replace-regexp-in-string "=+\\'" "" (base64-encode-string body t))) (mimetype . "x"))))
+              (_ (funcall answers method params)))))
+      (cl-letf (((symbol-function 'display-images-p) (lambda (&rest _) images))
+                ((symbol-function 'image-type-available-p) (lambda (&rest _) images))
+                ((symbol-function 'create-image) (lambda (data &rest _) `(image :type svg :data ,data)))
+                ;; at once, as if each timer already ran
+                ((symbol-function 'run-at-time) (lambda (_time _repeat fn &rest args) (apply fn args) nil)))
+        (let ((chat (deltachat--chat-buffer 1 10 t)))
+          (unwind-protect
+              (progn
+                (should (eq (lookup-key deltachat-chat-mode-map (kbd "C-c M-x")) #'deltachat-app-store))
+                (with-current-buffer (with-current-buffer chat (deltachat-app-store))
+                  (should (equal (buffer-name) "*dc apps*"))
+                  (should (member "https://store.example/apps/index.json" fetched))
+                  ;; name and the first line of the description, author, category; the newest first
+                  (should (string-match-p "Event Countdown  Event-Countdown +webratte +tool\n.*Calculator  Simple Calculator +nelson9608 +tool"
+                                          (buffer-string)))
+                  ;; / searches
+                  (deltachat-app-store-search "countdown")
+                  (should (equal (mapcar #'car tabulated-list-entries) '("webratte-event-countdown")))
+                  (deltachat-app-store-search "")
+                  ;; i: all about it
+                  (goto-char (point-min))
+                  (search-forward "Calculator")
+                  (with-current-buffer (deltachat-app-store-info)
+                    (should (string-match-p "Use this simple calculator" (buffer-string)))
+                    (should (string-match-p "^Version +V1.0.0$" (buffer-string)))
+                    (should (string-match-p "^Date +2023-08-26 05:20:39$" (buffer-string)))
+                    (should (string-match-p "^Size +6[45][.0-9]*k$" (buffer-string)))
+                    (should (string-match-p "^Source code +https://github.com/nelson9608/Calculator-xdc$" (buffer-string)))
+                    (kill-buffer))
+                  ;; with images, the icons come too, through core, and each app is a card
+                  (setq images t)
+                  (deltachat-app-store-refresh)
+                  (should (member "https://store.example/apps/nelson9608-calculator-xdc-icon.png" fetched))
+                  (let ((card (get-text-property (next-single-property-change (point-min) 'display) 'display)))
+                    (should (string-match-p (regexp-quote (base64-encode-string "PNGICON"))
+                                            (plist-get (cdr card) :data))))
+                  ;; and the info page has the icon in front of the name
+                  (goto-char (point-min))
+                  (with-current-buffer (deltachat-app-store-info)
+                    (goto-char (point-min))
+                    (should (equal (plist-get (cdr (get-text-property (point) 'display)) :data) "PNGICON"))
+                    (should (looking-at-p ". Event Countdown"))
+                    (kill-buffer))
+                  (setq images nil)
+                  (deltachat-app-store-refresh)
+                  ;; RET: the store's copy goes into the chat's draft as an app
+                  (goto-char (point-min))
+                  (search-forward "Calculator")
+                  (deltachat-app-store-attach))
+                ;; and the cursor at the end of the input
+                (should (eq (window-buffer) chat))
+                (should (= (window-point) (with-current-buffer chat (point-max))))
+                (with-current-buffer chat
+                  (should (equal (cdr deltachat--attachment) "Calculator-2.xdc"))
+                  (let ((file (car deltachat--attachment)))
+                    (should (equal (with-temp-buffer (set-buffer-multibyte nil)
+                                                     (insert-file-contents-literally file)
+                                                     (buffer-string))
+                                   "PK-THE-APP")))
+                  (setq calls nil)
+                  (deltachat-send-input)
+                  (should (equal (alist-get 'viewtype (nth 3 (assoc "send_msg" calls))) "Webxdc"))))
+            (when (get-buffer "*dc apps*") (kill-buffer "*dc apps*"))
+            (let ((deltachat--process nil)) (kill-buffer chat))))))))
+
 (provide 'deltachat-test)
 ;;; deltachat-test.el ends here

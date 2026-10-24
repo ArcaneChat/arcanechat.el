@@ -690,8 +690,12 @@
         (goto-char (point-min))
         (re-search-forward "^▾ .*Fay  ")
         (deltachat-list-mark)
-        (should (= (length deltachat--list-marks)
-                   (length (deltachat-call-sync "get_chatlist_entries" fay :null :null :null))))
+        ;; all of Fay's chats the list shows: a chat core adds meanwhile is not shown yet
+        (should (equal (sort (mapcar #'cdr deltachat--list-marks) #'<)
+                       (sort (mapcar #'cdr (seq-filter (lambda (id) (eql (car id) fay))
+                                                       (deltachat--list-chats-in (point-min) (point-max))))
+                             #'<)))
+        (should (cl-subsetp groups (mapcar #'cdr deltachat--list-marks)))
         (should-not (seq-find (lambda (m) (eql (car m) gus)) deltachat--list-marks))
         (deltachat-list-archive)
         (dolist (group groups)
@@ -1301,6 +1305,38 @@ server, which stands in for the second device."
                 (should (string-match-p "^Bob (" (buffer-string)))
                 (should-not (string-search bob-addr (buffer-string)))
                 (kill-buffer)))))))))
+
+(ert-deftest deltachat-e2e-app-store ()
+  "The apps of the real store, `deltachat-webxdc-store', on the internet;
+skipped without it."
+  (deltachat-e2e--with-dir
+    (deltachat-start)
+    (let* ((fay (deltachat-create-profile deltachat-e2e-relay "Fay"))
+           (self (deltachat-call-sync "create_chat_by_contact_id" fay 1))
+           (chat (deltachat-open-chat fay self)))
+      (unless (ignore-errors (let ((deltachat-timeout 60))
+                               (deltachat-call-sync "get_http_response" fay deltachat-webxdc-store)))
+        (ert-skip "the store cannot be reached"))
+      (let ((store (with-current-buffer chat (deltachat-app-store))))
+        (deltachat-e2e--wait "the apps" (lambda () (> (length (buffer-local-value 'tabulated-list-entries store)) 10)) 60)
+        (with-current-buffer store
+          (goto-char (point-min))
+          (let ((app (deltachat--store-app-at-point)))
+            (with-current-buffer (deltachat-app-store-info)
+              (should (string-search (alist-get 'tag_name app) (buffer-string)))
+              (kill-buffer))
+            (set-buffer store)
+            (deltachat-app-store-attach)
+            (deltachat-e2e--wait "the app in the draft" (lambda () (buffer-local-value 'deltachat--attachment chat)) 120)
+            (with-current-buffer chat
+              (should (string-suffix-p ".xdc" (cdr deltachat--attachment)))
+              (deltachat-send-input))
+            (deltachat-e2e--wait "the app sent"
+                                 (lambda ()
+                                   (seq-find (lambda (m) (equal (alist-get 'viewType (cdr m)) "Webxdc"))
+                                             (deltachat-call-sync "get_messages" fay
+                                                                  (vconcat (deltachat-call-sync "get_message_ids" fay self
+                                                                                                :false :false))))))))))))
 
 (ert-deftest deltachat-e2e-two-profiles-chat ()
   (deltachat-e2e--with-dir

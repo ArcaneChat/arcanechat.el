@@ -171,6 +171,7 @@ In a chat:
 | C-c M-e    | who reacted to the message at point, with what; RET opens the chat with one |
 | C-c M-s    | who read my message at point, and when, the first reader first |
 | C-c M-i    | what core knows of the message at point: sent, received, state, ids, the relays it passed |
+| C-c M-x    | the app store, `deltachat-webxdc-store`: RET puts an app into this chat's draft, `i` shows all about it, `/` searches |
 | C-c M-k    | how the messages of this chat are encrypted: the contact's fingerprints and relays, in a group or channel its members' (`E` in any list of contacts) |
 | C-c M-n    | a new group or channel like this one (as N in the chat list); a channel's subscribers come by its invite link |
 | C-c M-m    | the media of this chat: images, videos, audio, apps or files, asked with one key |
@@ -229,6 +230,13 @@ The webxdc API (`sendUpdate`, `setUpdateListener`, `sendToChat`, `importFiles`,
 reach the chat and come back from the others; `sendToChat` offers the chats as sharing
 does, and puts what the app sends into the draft of the one chosen.
 What the app logs goes to `*deltachat-log*`.
+
+The app store (`C-c M-x`) lists the apps of `deltachat-webxdc-store`
+(https://apps.testrun.org/xdcget-lock.json): each with its icon, name and the first
+line of its description drawn as in a chat, then its author and category. Its index,
+icons and apps come through core, which caches them. RET downloads the app on the
+line and puts it into the draft of the chat, `i` shows its description, version,
+date, size and source, `/` searches, `g` loads the index again.
 
 A voice message (`C-c M-v`) is recorded by the same Python with PySide6, from the
 default microphone, as AAC in an .m4a file, which every Delta Chat plays; the small
