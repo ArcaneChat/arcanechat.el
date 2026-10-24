@@ -185,6 +185,7 @@ It has the color of the chat's name, so that it reads in a terminal too.")
 (defvar deltachat--next-id 0)
 (defvar deltachat--pending (make-hash-table))
 (defvar deltachat--partial nil "Chunks of an unfinished line, newest first.")
+(defvar deltachat--lines nil "Whole lines from the server not handled yet, oldest first.")
 (defvar deltachat--events nil)
 (defvar deltachat--draining nil)
 (defvar deltachat--core-version nil)
@@ -203,24 +204,49 @@ It has the color of the chat's name, so that it reads in a terminal too.")
     (insert (format-time-string "%T ") (apply #'format format args) "\n")))
 
 (defun deltachat--parse (line)
-  (json-parse-string line :object-type 'alist :array-type 'list
-                     :null-object nil :false-object nil))
+  (condition-case nil
+      (json-parse-string line :object-type 'alist :array-type 'list
+                         :null-object nil :false-object nil)
+    ;; half an emoji, a lone surrogate, as cut text can have, which Emacs
+    ;; refuses (Emacs 30 with an error of its own): read as the replacement
+    ;; character, the rest stays
+    (error
+     (json-parse-string (deltachat--mend-surrogates line) :object-type 'alist :array-type 'list
+                        :null-object nil :false-object nil))))
+
+(defun deltachat--mend-surrogates (json)
+  "Return JSON with each lone UTF-16 surrogate escape replaced by U+FFFD."
+  (let ((case-fold-search t))
+    (replace-regexp-in-string
+     "\\\\u\\(d[89ab][0-9a-f][0-9a-f]\\)\\(\\\\u\\(d[c-f][0-9a-f][0-9a-f]\\)\\)?\\|\\\\u\\(d[c-f][0-9a-f][0-9a-f]\\)"
+     (lambda (m) (if (match-beginning 2) m "\\ufffd"))
+     json t t)))
 
 (defun deltachat--filter (_proc string)
-  "Split the server's output STRING into lines and handle each."
+  "Split the server's output STRING into lines and handle each.
+A callback that waits for an answer runs this inside itself, so the
+lines and the unfinished rest are stored before any is handled, and
+handled in the order they came, by whichever run is first free."
   ;; a long answer comes in many chunks; only a chunk with a newline is joined
   (if (not (string-search "\n" string))
       (push string deltachat--partial)
-    (let ((data (apply #'concat (nreverse (cons string deltachat--partial)))) (start 0) end)
+    (let ((data (apply #'concat (nreverse (cons string deltachat--partial)))) (start 0) end lines)
       (while (setq end (string-search "\n" data start))
-        (when (> end start)
-          (deltachat--handle-line (substring data start end)))
+        (when (> end start) (push (substring data start end) lines))
         (setq start (1+ end)))
-      (setq deltachat--partial (and (< start (length data)) (list (substring data start)))))))
+      (setq deltachat--partial (and (< start (length data)) (list (substring data start)))
+            deltachat--lines (nconc deltachat--lines (nreverse lines)))))
+  (while deltachat--lines
+    (deltachat--handle-line (pop deltachat--lines))))
 
 (defun deltachat--handle-line (line)
-  (let* ((reply (condition-case nil (deltachat--parse line)
-                  (error (deltachat--log "unparsable: %s" line) nil)))
+  (let* ((reply (condition-case err (deltachat--parse line)
+                  (error
+                   (deltachat--log "unparsable (%S): %s" err (truncate-string-to-width line 300))
+                   ;; its caller hears of it, the events above all, which ask again
+                   (when (string-match "\\`{\"jsonrpc\":\"2.0\",\"id\":\\([0-9]+\\)" line)
+                     `((id . ,(string-to-number (match-string 1 line)))
+                       (error . ((message . "unparsable reply"))))))))
          (id (alist-get 'id reply))
          (callbacks (and id (gethash id deltachat--pending))))
     (when callbacks
@@ -323,15 +349,21 @@ Once all continued, call DONE with their values in order."
 
 ;;;; Events
 
+(defvar deltachat--poll-id nil "The id of the get_next_event_batch request waiting.")
+
 (defun deltachat--poll-events ()
-  "Keep one get_next_event_batch request waiting for events."
+  "Keep one get_next_event_batch request waiting for events.
+A failed one is asked again a second later, so that events never stop."
   (when (process-live-p deltachat--process)
-    (deltachat-call "get_next_event_batch" nil
-                    (lambda (events)
-                      (setq deltachat--events (append deltachat--events events))
-                      (run-at-time 0 nil #'deltachat--drain-events)
-                      (deltachat--poll-events))
-                    (lambda (failure) (deltachat--log "events: %S" failure)))))
+    (setq deltachat--poll-id
+          (deltachat-call "get_next_event_batch" nil
+                          (lambda (events)
+                            (setq deltachat--events (append deltachat--events events))
+                            (run-at-time 0 nil #'deltachat--drain-events)
+                            (deltachat--poll-events))
+                          (lambda (failure)
+                            (deltachat--log "events: %S, asking again" failure)
+                            (run-at-time 1 nil #'deltachat--poll-events))))))
 
 (defun deltachat--drain-events ()
   ;; waiting for an answer runs timers, so a second drain could start inside the first
@@ -355,6 +387,18 @@ Maps (ACCOUNT . CHAT) to message ids, or to t for all of them.")
   "Fetch what the events made stale soon, once for a burst of events."
   (unless deltachat--flush-timer
     (setq deltachat--flush-timer (run-at-time 0.05 nil #'deltachat--flush))))
+
+(defun deltachat--watch-events ()
+  "Start the events again if nothing waits for them, and a flush lost on its way.
+Both would leave the buffers as they are until `revert-buffer'."
+  (when (process-live-p deltachat--process)
+    (unless (and deltachat--poll-id (gethash deltachat--poll-id deltachat--pending))
+      (deltachat--log "events: none waited for, asking again")
+      (deltachat--poll-events))
+    (when (and deltachat--flush-timer (not (memq deltachat--flush-timer timer-list)))
+      (deltachat--log "flush: its timer was gone")
+      (setq deltachat--flush-timer nil)
+      (deltachat--schedule))))
 
 (defun deltachat--dirty-message (account chat id)
   "Note that message ID of CHAT changed; ID or CHAT 0 stands for all."
@@ -456,7 +500,8 @@ NOW is the time to take as the present."
   (let ((now (or now (float-time))))
     (when (and deltachat--last-tick (> (- now deltachat--last-tick) 90))
       (deltachat--maybe-network))
-    (setq deltachat--last-tick now)))
+    (setq deltachat--last-tick now)
+    (deltachat--watch-events)))
 
 (defun deltachat--server-program ()
   (let* ((program (or deltachat-rpc-server "deltachat-rpc-server"))
@@ -487,7 +532,7 @@ NOW is the time to take as the present."
                  process-environment))
           (stderr (get-buffer-create " *deltachat-stderr*")))
       (with-current-buffer stderr (erase-buffer))
-      (setq deltachat--partial nil deltachat--events nil deltachat--accounts nil)
+      (setq deltachat--partial nil deltachat--lines nil deltachat--events nil deltachat--accounts nil)
       (clrhash deltachat--pending)
       (setq deltachat--process
             ;; the chat list holds the connection, so killing it or Emacs asks first

@@ -42,7 +42,9 @@ Timers are not started; BODY calls `deltachat--flush' itself."
                ((symbol-function 'deltachat-call)
                 (lambda (method params &optional callback _errback)
                   (push (cons method params) calls)
-                  (when callback (funcall callback (funcall ,answers method params)))))
+                  ;; events wait for the server, which has none here
+                  (when (and callback (not (equal method "get_next_event_batch")))
+                    (funcall callback (funcall ,answers method params)))))
                ((symbol-function 'process-live-p) #'always)
                ((symbol-function 'run-at-time) (lambda (&rest _) 'timer)))
        (ignore waits)
@@ -83,6 +85,26 @@ Timers are not started; BODY calls `deltachat--flush' itself."
     (should (equal got '((1 2) ((text . "grüß 👋")))))
     (should-not deltachat--partial)
     (should (zerop (hash-table-count deltachat--pending)))))
+
+(ert-deftest deltachat-test-a-callback-waiting-for-the-server-keeps-the-lines-whole ()
+  ;; a callback that waits for an answer makes the filter run inside itself;
+  ;; the line cut in two at the end of the outer chunk must stay whole
+  (let ((deltachat--pending (make-hash-table)) (deltachat--partial nil) (deltachat--lines nil)
+        got failures)
+    (puthash 1 (cons (lambda (r)
+                       (push (cons 1 r) got)
+                       ;; as accept-process-output in deltachat-call-sync does
+                       (deltachat--filter nil "4,\"result\":\"four\"}\n{\"id\":5,\"result\":\"five\"}\n"))
+                     (lambda (e) (push e failures)))
+             deltachat--pending)
+    (dolist (id '(2 3 4 5))
+      (puthash id (cons (lambda (r) (push (cons id r) got)) (lambda (e) (push e failures))) deltachat--pending))
+    (deltachat--filter nil "{\"id\":1,\"result\":\"one\"}\n{\"id\":2,\"result\":\"two\"}\n{\"id\":3,\"result\":\"three\"}\n{\"id\":")
+    (should-not failures)
+    ;; every answer whole, and in the order they came
+    (should (equal (reverse got) '((1 . "one") (2 . "two") (3 . "three") (4 . "four") (5 . "five"))))
+    (should-not deltachat--partial)
+    (should-not deltachat--lines)))
 
 (ert-deftest deltachat-test-error-goes-to-errback ()
   (let ((deltachat--pending (make-hash-table)) (deltachat--partial nil) failure)
@@ -3482,6 +3504,39 @@ Timers are not started; BODY calls `deltachat--flush' itself."
                   (should (equal external '("/blobs/a.mp4")))
                   (kill-buffer)))
             (let ((deltachat--process nil)) (kill-buffer buf))))))))
+
+(ert-deftest deltachat-test-events-never-stop ()
+  (let ((deltachat--pending (make-hash-table)) (deltachat--partial nil) (deltachat--poll-id nil)
+        (deltachat--flush-timer nil) (next 0) polls timers)
+    (cl-letf (((symbol-function 'process-live-p) #'always)
+              ((symbol-function 'deltachat-call)
+               (lambda (method _params &optional callback errback)
+                 (when (equal method "get_next_event_batch") (push (cl-incf next) polls))
+                 (puthash next (cons callback errback) deltachat--pending)
+                 next))
+              ((symbol-function 'run-at-time)
+               (lambda (time _repeat fn &rest _) (push (cons time fn) timers) 'timer)))
+      ;; nothing waits for events: the 30 second tick asks again
+      (deltachat--watch-events)
+      (should (equal polls '(1)))
+      ;; one waits: nothing to do
+      (deltachat--watch-events)
+      (should (equal polls '(1)))
+      ;; half an emoji, which Emacs cannot read, is mended and the rest kept
+      (let (got)
+        (puthash 99 (cons (lambda (r) (setq got r)) #'ignore) deltachat--pending)
+        (deltachat--handle-line "{\"jsonrpc\":\"2.0\",\"id\":99,\"result\":[\"cut \\ud83d\", \"whole \\ud83d\\ude00\"]}")
+        (should (equal got '("cut \ufffd" "whole 😀"))))
+      ;; an answer that cannot be read at all still reaches the events, which ask again soon
+      (deltachat--handle-line "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":[\"broken\"")
+      (should-not (gethash 1 deltachat--pending))
+      (should (assoc 1 timers))
+      (should (eq (cdr (assoc 1 timers)) #'deltachat--poll-events))
+      ;; a flush whose timer went away is scheduled anew
+      (setq deltachat--flush-timer (timer-create))
+      (deltachat--watch-events)
+      (should (eq deltachat--flush-timer 'timer))
+      (should (eq (cdr (assoc 0.05 timers)) #'deltachat--flush)))))
 
 (provide 'deltachat-test)
 ;;; deltachat-test.el ends here
