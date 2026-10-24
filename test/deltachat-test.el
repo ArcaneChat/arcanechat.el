@@ -3766,5 +3766,41 @@ Timers are not started; BODY calls `deltachat--flush' itself."
                   (should (equal (cdr (assoc "proxy_enabled" config)) "0"))))
             (kill-buffer buf)))))))
 
+(ert-deftest deltachat-test-connectivity-in-the-profile-headers ()
+  (let ((connectivity (list (cons 1 4000) (cons 2 2000)))
+        (deltachat--connectivity (make-hash-table)))
+    (deltachat-test--with-server
+        (lambda (method params)
+          (pcase method
+            ("get_all_account_ids" '(1 2))
+            ("get_account_info" (if (eql (car params) 1) '((kind . "Configured") (displayName . "Work"))
+                                  '((kind . "Configured") (displayName . "Home"))))
+            ("get_connectivity" (alist-get (car params) connectivity))
+            ("get_chatlist_entries" (if (eql (car params) 1) '(10) '(20)))
+            ("get_chatlist_items_by_entries"
+             (cl-loop for id across (nth 1 params)
+                      collect (cons (intern (number-to-string id))
+                                    `((kind . "ChatListItem") (id . ,id) (name . ,(format "chat %d" id))))))))
+      (let ((buf (get-buffer-create "*deltachat*")))
+        (unwind-protect
+            (with-current-buffer buf
+              (deltachat-list-mode)
+              (set-window-buffer (selected-window) buf)
+              (deltachat-list-refresh)
+              ;; connected says nothing, the rest says how it is
+              (should (string-match-p "^▾ Work +1 chat\n.*chat 10.*\n▾ Home +1 chat  Connecting…\n.*chat 20"
+                                      (buffer-string)))
+              ;; core says it changed: only that header is drawn anew
+              (setcdr (assq 2 connectivity) 4000)
+              (setq calls nil)
+              (deltachat--handle-event 2 '((kind . "ConnectivityChanged")))
+              (should (string-match-p "^▾ Home +1 chat\n.*chat 20" (buffer-string)))
+              (should-not (assoc "get_chatlist_entries" calls))
+              (should-not (string-match-p "Connect" (aref (cadr (assoc '(:profile 2) tabulated-list-entries)) 0)))
+              (setcdr (assq 1 connectivity) 1000)
+              (deltachat--handle-event 1 '((kind . "ConnectivityChanged")))
+              (should (string-match-p "^▾ Work +1 chat  Not connected\n" (buffer-string))))
+          (kill-buffer buf))))))
+
 (provide 'deltachat-test)
 ;;; deltachat-test.el ends here

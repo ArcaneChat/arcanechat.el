@@ -616,11 +616,20 @@
 (ert-deftest deltachat-e2e-mute-a-profile ()
   (deltachat-e2e--with-dir
     (deltachat-start)
-    (let ((fay (deltachat-create-profile deltachat-e2e-relay "Fay"))
-          (list (progn (deltachat-create-profile deltachat-e2e-relay "Gus") (deltachat))))
+    (let* ((fay (deltachat-create-profile deltachat-e2e-relay "Fay"))
+           (gus (deltachat-create-profile deltachat-e2e-relay "Gus"))
+           (list (deltachat)))
       (with-current-buffer list
         (deltachat-list-refresh)
         (deltachat-e2e--wait "the list" (lambda () (string-match-p "^▾ .*Gus  " (buffer-string))))
+        ;; connected, the headers say nothing about it
+        (deltachat-e2e--wait "the profiles connected"
+                             (lambda ()
+                               (deltachat-list-refresh)
+                               (accept-process-output nil 0.2)
+                               (and (eql (gethash gus deltachat--connectivity) 4000)
+                                    (string-match-p "^▾ .*Gus  [0-9]+ chats?$" (buffer-string))))
+                             60)
         ;; M on Fay's header mutes her in core, and the header says so
         (goto-char (point-min))
         (re-search-forward "^▾ .*Fay  ")

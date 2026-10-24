@@ -458,6 +458,7 @@ Both would leave the buffers as they are until `revert-buffer'."
        (deltachat--schedule))
       ("ConnectivityChanged"
        (force-mode-line-update t)
+       (deltachat--connectivity-changed account)
        (deltachat--proxies-changed account))
       ((or "Error" "ErrorSelfNotInGroup")
        (deltachat--log "error: %s" (alist-get 'msg event))
@@ -631,6 +632,8 @@ and kept for next time if wanted."
 
 (defvar deltachat--account-infos (make-hash-table)
   "The account info of each profile, for its color and image.")
+
+(defvar deltachat--connectivity (make-hash-table) "The connectivity of each profile, as core last said.")
 
 (defvar deltachat--muted-profiles (make-hash-table)
   "The profiles whose \"is_muted\" config was last seen set.")
@@ -3438,7 +3441,34 @@ With IMAGES, its avatar shows; COLLAPSED says its chats are hidden."
                                   ids))))
     (deltachat--profile-header account images collapsed
                                (concat (deltachat--count-of chats "%d chat" "%d chats")
-                                       (when (> fresh 0) (format ", %d new" fresh))))))
+                                       (when (> fresh 0) (format ", %d new" fresh))
+                                       ;; nothing while all is well
+                                       (when-let* ((connectivity (gethash (car account) deltachat--connectivity))
+                                                   ((< connectivity 4000)))
+                                         (concat "  " (deltachat--connectivity-name connectivity)))))))
+
+(defun deltachat--connectivity-changed (account)
+  "Ask for the connectivity of ACCOUNT, and show it in its header in the chat list."
+  (deltachat--call-k "get_connectivity" (list account)
+                     (lambda (connectivity)
+                       (unless (eql connectivity (gethash account deltachat--connectivity))
+                         (puthash account connectivity deltachat--connectivity)
+                         (deltachat--in (get-buffer "*deltachat*") (deltachat--redraw-header account))))))
+
+(defun deltachat--redraw-header (account)
+  "Draw the header line of the profile ACCOUNT in this list anew, and only it."
+  (when deltachat--list-section
+    (let ((entry (car (funcall deltachat--list-section account (memql account deltachat--list-collapsed) t)))
+          (inhibit-read-only t))
+      (save-excursion
+        (goto-char (point-min))
+        (while (and (not (equal (tabulated-list-get-id) (list :profile account))) (zerop (forward-line 1))))
+        (when (equal (tabulated-list-get-id) (list :profile account))
+          (delete-region (line-beginning-position) (min (point-max) (1+ (line-end-position))))
+          (funcall tabulated-list-printer (car entry) (cadr entry))))
+      (setq tabulated-list-entries
+            (mapcar (lambda (e) (if (equal (car e) (car entry)) entry e)) tabulated-list-entries))
+      (set-buffer-modified-p nil))))
 
 (defun deltachat--profile-header (account images collapsed counts)
   "Return the header line of the profile ACCOUNT, saying COUNTS in gray.
@@ -3476,6 +3506,8 @@ With BUF, a list to forward to, load that one."
                        (lambda (muted)
                          (if (equal muted "1") (puthash (car account) t deltachat--muted-profiles)
                            (remhash (car account) deltachat--muted-profiles))
+                         (deltachat--call-k "get_connectivity" (list (car account))
+                                            (lambda (c) (puthash (car account) c deltachat--connectivity)))
                          (deltachat--call-k
                           "get_chatlist_entries" (list (car account) flags query :null)
                           (lambda (ids)
@@ -3519,12 +3551,12 @@ by default."
       ;; with several profiles, each gets a header over its chats
       (setq deltachat--list-section
             (and several
-                 (lambda (account collapsed)
+                 (lambda (account collapsed &optional header-only)
                    (pcase-let ((`(,acc ,ids ,items) (seq-find (lambda (l) (eql (caar l) account)) lists)))
                      (cons (list (list :profile account)
                                  (vconcat (list (deltachat--list-header acc ids items images collapsed))
                                           (make-list (1- (length format)) "")))
-                           (unless collapsed
+                           (unless (or collapsed header-only)
                              (deltachat--chatlist-entries nil (list (list acc ids items)) images)))))))
       (setq tabulated-list-entries
             (if (not several)

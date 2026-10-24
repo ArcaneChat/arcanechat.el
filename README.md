@@ -109,6 +109,8 @@ With several profiles, the chat list has a header for each, with its image, name
 and counts, over its chats, and each chat row starts with a bar in the profile's
 color; RET on a header, or TAB anywhere in its section, hides or shows its chats.
 A muted profile shows its name in gray with "(muted)" after it.
+When a profile is not connected, its header ends with how it is, as core says:
+Updating…, Connecting… or Not connected; connected, it says nothing.
 When `n`, `i` or `j` ask for the profile, RET on the empty answer takes the one on the line.
 
 `m`, `e`, `p`, `r` and `l` act on all marked chats, or without marks on the chats
