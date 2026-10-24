@@ -1338,6 +1338,46 @@ skipped without it."
                                                                   (vconcat (deltachat-call-sync "get_message_ids" fay self
                                                                                                 :false :false))))))))))))
 
+(ert-deftest deltachat-e2e-staged-as-core-drafts-them ()
+  "A reply and a file wait above the prompt as the chat's draft in core says."
+  (deltachat-e2e--with-dir
+    (deltachat-start)
+    (let* ((fay (deltachat-create-profile deltachat-e2e-relay "Fay"))
+           (self (deltachat-call-sync "create_chat_by_contact_id" fay 1))
+           (image (expand-file-name "sea.png" dir))
+           (xdc (expand-file-name "test-app.xdc" (file-name-directory (locate-library "deltachat-e2e"))))
+           buf)
+      (with-temp-file image
+        (set-buffer-multibyte nil)
+        (insert (base64-decode-string "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEUlEQVR4nGM4YWODFTEMLQkAZZlQAVIPr1MAAAAASUVORK5CYII=")))
+      (deltachat-call-sync "send_msg" fay self `((file . ,image) (filename . "sea.png") (viewtype . "Image")))
+      (setq buf (deltachat-open-chat fay self))
+      (deltachat-e2e--wait "the image" (lambda () (deltachat-e2e--has buf "image_")))
+      (with-current-buffer buf
+        (deltachat-e2e--goto buf "image_")
+        (deltachat-reply)
+        ;; the quote as core sums the message up
+        (let* ((draft (deltachat-call-sync "get_draft" fay self))
+               (summary (alist-get 'text (alist-get 'quote draft))))
+          (should draft)
+          (should (string-search summary (buffer-substring-no-properties deltachat--prompt-marker (point-max)))))
+        ;; an app as an app, from core's copy of it
+        (deltachat-attach xdc)
+        (let ((draft (deltachat-call-sync "get_draft" fay self)))
+          (should (equal (alist-get 'viewType draft) "Webxdc"))
+          (should (equal (car deltachat--attachment) (alist-get 'file draft))))
+        (should (string-match-p "app to send: Test App App \\[Discard\\]"
+                                (buffer-substring-no-properties deltachat--prompt-marker (point-max))))
+        ;; sent, it is an app answering the image, and the draft is gone
+        (goto-char (point-max))
+        (deltachat-send-input)
+        (should-not (deltachat-call-sync "get_draft" fay self))
+        (let ((last (cdr (car (last (deltachat-call-sync "get_messages" fay
+                                                         (vconcat (deltachat-call-sync "get_message_ids" fay self
+                                                                                       :false :false))))))))
+          (should (equal (alist-get 'viewType last) "Webxdc"))
+          (should (alist-get 'quote last)))))))
+
 (ert-deftest deltachat-e2e-two-profiles-chat ()
   (deltachat-e2e--with-dir
     (deltachat-start)

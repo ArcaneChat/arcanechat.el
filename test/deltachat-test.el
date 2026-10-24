@@ -1127,9 +1127,22 @@ Timers are not started; BODY calls `deltachat--flush' itself."
          (file (make-temp-file "plan" nil ".txt" "x"))
          draft)
     (deltachat-test--with-server
+        ;; as core keeps a draft: the file in its blobs, the quote with core's summary
         (lambda (method params)
           (pcase method
             ("get_draft" draft)
+            ("misc_set_draft"
+             (setq draft `((id . 99) (text . ,(and (stringp (nth 2 params)) (nth 2 params)))
+                           (file . ,(and (stringp (nth 3 params)) "/blobs/plan-copy.txt"))
+                           (fileName . ,(and (stringp (nth 4 params)) (nth 4 params)))
+                           (viewType . "File")
+                           (quote . ,(if (integerp (nth 5 params))
+                                         `((kind . "WithMessage") (messageId . ,(nth 5 params))
+                                           (authorDisplayName . "Alice") (authorDisplayColor . "#aa3300")
+                                           (text . "core's summary") (chatId . 10))
+                                       '((kind . "NoQuote"))))))
+             nil)
+            ("remove_draft" (setq draft nil) nil)
             (_ (funcall answers method params))))
       (unwind-protect
           (progn
@@ -1138,18 +1151,23 @@ Timers are not started; BODY calls `deltachat--flush' itself."
               (goto-char (point-max))
               (insert "half written")
               (search-backward "message 1")
+              ;; the reply goes into the draft at once, and shows as core has it
+              (setq calls nil)
               (deltachat-reply)
+              (should (equal (cdr (assoc "misc_set_draft" calls)) '(1 10 "half written" :null :null 1 :null)))
+              (should (string-match-p "> Alice: core's summary \\[Discard\\]" (buffer-string)))
+              ;; so does the file: from core's copy of it
               (deltachat-attach file)
+              (should (equal (cdr (assoc "misc_set_draft" calls))
+                             (list 1 10 "half written" file (file-name-nondirectory file) 1 :null)))
+              (should (equal deltachat--attachment (cons "/blobs/plan-copy.txt" (file-name-nondirectory file))))
               (kill-buffer))
-            (should (equal (cdr (assoc "misc_set_draft" calls))
-                           (list 1 10 "half written" file (file-name-nondirectory file) 1 :null)))
             ;; opening it brings them back
-            (setq draft `((text . "half written") (file . ,file) (fileName . "plan.txt")
-                          (quote . ((kind . "WithMessage") (messageId . 1)))))
+            (setf (alist-get 'fileName draft) "plan.txt")
             (with-current-buffer (deltachat--chat-buffer 1 10 t)
               (should (equal (buffer-substring deltachat--input-marker (point-max)) "half written"))
               (should (eql (point) (point-max)))
-              (should (equal deltachat--attachment (cons file "plan.txt")))
+              (should (equal deltachat--attachment (cons "/blobs/plan-copy.txt" "plan.txt")))
               (should (eql deltachat--quote 1))
               (should (string-match-p "to send: \\[file plan.txt" (buffer-string)))
               ;; an empty chat leaves no draft

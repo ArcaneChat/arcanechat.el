@@ -283,6 +283,9 @@ and a contact request above the prompt stand on a background of their own
 (the faces `deltachat-separator` and `deltachat-draft`).
 An attached file waits above the prompt, an image with a small preview,
 until RET sends it with the text; its `[Discard]` button takes it back.
+A reply or a file goes into the chat's draft in core at once, with what is typed,
+and shows above the prompt as core has it: the quote as core sums the message up,
+the file as core's copy, an app as an app.
 Closing a chat keeps what was typed, the file and the reply as the chat's draft in core,
 as other Delta Chat clients do, and opening the chat brings them back;
 stopping Delta Chat or Emacs keeps the drafts of the open chats too.

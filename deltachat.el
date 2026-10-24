@@ -790,6 +790,9 @@ It shows above the prompt.")
 (defvar-local deltachat--webxdc nil
   "For each app message by id, (INFO . ICON): its webxdc info and icon bytes.")
 (defvar-local deltachat--webxdc-wanted nil "The app messages whose info to ask for.")
+(defvar-local deltachat--draft-app nil
+  "The app waiting to be sent, as its draft in core says: (NAME SUMMARY ICON).")
+
 (defvar-local deltachat--attachment-viewtype nil
   "The view type of the file to send, like \"Webxdc\", when core should not guess it.")
 (defvar-local deltachat--attachment-vcard nil
@@ -1520,9 +1523,11 @@ goes to the end of the input."
                (concat (when (alist-get 'isContactRequest deltachat--info) (deltachat--request-line))
                        (when deltachat--quote (apply #'deltachat--reply-line deltachat--quote-info))
                        (when deltachat--attachment
-                         (if deltachat--attachment-vcard
-                             (deltachat--vcard-attachment-line deltachat--attachment-vcard)
-                           (deltachat--attachment-line (car deltachat--attachment) (cdr deltachat--attachment)))))))
+                         (cond (deltachat--attachment-vcard
+                                (deltachat--vcard-attachment-line deltachat--attachment-vcard))
+                               (deltachat--draft-app (deltachat--app-attachment-line deltachat--draft-app))
+                               (t (deltachat--attachment-line (car deltachat--attachment)
+                                                              (cdr deltachat--attachment))))))))
       (insert (propertize deltachat-prompt 'face 'deltachat-prompt 'font-lock-face 'deltachat-prompt
                           'field 'prompt))
       (add-text-properties start (point) '(read-only t front-sticky (read-only) rear-nonsticky t))
@@ -1618,8 +1623,9 @@ AUTHOR, COLOR and TEXT describe it, CHAT is where it is if not here;
 
 (defun deltachat--set-quote (id &optional info)
   "Make the next message a reply to message ID, shown above the prompt.
-nil ID means no reply.  INFO is (AUTHOR COLOR TEXT CHAT), CHAT being
-where the message is; without INFO, the message is fetched for them."
+nil ID means no reply.  It goes into the chat's draft in core at once,
+which then says how the quote looks.  INFO, (AUTHOR COLOR TEXT CHAT),
+stands in when core has no draft to say it, and is fetched without it."
   (setq deltachat--quote id
         deltachat--quote-info
         (and id (or info
@@ -1632,7 +1638,57 @@ where the message is; without INFO, the message is fetched for them."
                             (if (and text (not (string-empty-p text))) text
                               (or (alist-get 'fileName msg) ""))
                             (alist-get 'chatId msg))))))
+  (deltachat--sync-draft))
+
+(defun deltachat--sync-draft ()
+  "Put what is being written into the chat's draft in core, and show the
+draft as core has it: the quote and the file as it will send them."
+  (deltachat--save-draft)
+  (let ((draft (and deltachat--chat deltachat--input-marker (process-live-p deltachat--process)
+                    (ignore-errors (let ((deltachat-timeout 5))
+                                     (deltachat-call-sync "get_draft" deltachat--account deltachat--chat))))))
+    (when draft (deltachat--take-draft draft)))
   (deltachat--draw-prompt))
+
+(defun deltachat--take-draft (draft)
+  "Take the quote and the file of DRAFT, core's draft message, as what waits."
+  (let ((quoted (alist-get 'quote draft))
+        (file (alist-get 'file draft))
+        (type (alist-get 'viewType draft)))
+    (if (not (equal (alist-get 'kind quoted) "WithMessage"))
+        (setq deltachat--quote nil deltachat--quote-info nil)
+      (setq deltachat--quote (alist-get 'messageId quoted)
+            deltachat--quote-info (list (alist-get 'authorDisplayName quoted)
+                                        (alist-get 'authorDisplayColor quoted)
+                                        (or (alist-get 'text quoted) "")
+                                        (alist-get 'chatId quoted))))
+    (setq deltachat--attachment (and file (cons file (or (alist-get 'fileName draft) (file-name-nondirectory file))))
+          deltachat--attachment-vcard (and file (equal type "Vcard") (alist-get 'vcardContact draft))
+          deltachat--attachment-viewtype (and file (member type '("Vcard" "Webxdc")) type)
+          deltachat--draft-app (and file (equal type "Webxdc") (deltachat--draft-app-info (alist-get 'id draft))))))
+
+(defun deltachat--draft-app-info (id)
+  "Return (NAME SUMMARY ICON) of the app in the draft message ID, from core."
+  (ignore-errors
+    (let* ((info (deltachat-call-sync "get_webxdc_info" deltachat--account id))
+           (icon (and (alist-get 'icon info) deltachat-show-images (display-images-p)
+                      (ignore-errors (deltachat--base64-bytes
+                                      (deltachat-call-sync "get_webxdc_blob" deltachat--account id
+                                                           (alist-get 'icon info))))))
+           (summary (alist-get 'summary info)))
+      (list (or (alist-get 'name info) "?") (if (and summary (not (string-empty-p summary))) summary "App") icon))))
+
+(defun deltachat--app-attachment-line (app)
+  "Return the line showing the app APP, (NAME SUMMARY ICON), as waiting to be sent."
+  (pcase-let* ((`(,name ,summary ,icon) app)
+               (image (and deltachat-show-images (display-images-p) (image-type-available-p 'svg)
+                           (ignore-errors (deltachat--card-image icon name summary)))))
+    (concat (propertize "app to send: " 'face 'deltachat-time)
+            (if image (propertize (concat name " " summary) 'display image)
+              (concat (propertize name 'face 'bold) " " (propertize summary 'face 'deltachat-app-summary)))
+            " "
+            (make-text-button "[Discard]" nil 'action (lambda (_) (deltachat-discard-attachment)))
+            "\n")))
 
 (defun deltachat--image-file-p (file)
   (member (downcase (or (file-name-extension file) "")) '("png" "jpg" "jpeg" "gif" "webp")))
@@ -1670,11 +1726,13 @@ where the message is; without INFO, the message is fetched for them."
 
 (defun deltachat--set-attachment (attachment &optional vcard viewtype)
   "Make ATTACHMENT, (FILE . NAME), the file to send; VCARD is its contact
-when it is a vCard to show as one, VIEWTYPE its view type if not guessed."
+when it is a vCard to show as one, VIEWTYPE its view type if not guessed.
+It goes into the chat's draft in core at once, which then says how it looks."
   (setq deltachat--attachment attachment
         deltachat--attachment-vcard (and attachment vcard)
-        deltachat--attachment-viewtype (and attachment (if vcard "Vcard" viewtype)))
-  (deltachat--draw-prompt))
+        deltachat--attachment-viewtype (and attachment (if vcard "Vcard" viewtype))
+        deltachat--draft-app nil)
+  (deltachat--sync-draft))
 
 (defun deltachat-paste-image ()
   "Attach the image on the clipboard, like a screenshot or an image
@@ -2321,8 +2379,9 @@ The quote and the waiting file go with it, and the draft is gone."
                            data)
                  data))
          (id (deltachat-call-sync "send_msg" deltachat--account deltachat--chat data)))
-    (setq deltachat--quote nil deltachat--quote-info nil)
-    (deltachat--set-attachment nil)
+    (setq deltachat--quote nil deltachat--quote-info nil deltachat--attachment nil
+          deltachat--attachment-vcard nil deltachat--attachment-viewtype nil deltachat--draft-app nil)
+    (deltachat--draw-prompt)
     (deltachat-call "remove_draft" (list deltachat--account deltachat--chat))
     (deltachat--put-message id (deltachat--fetch deltachat--account id))
     id))
@@ -2510,19 +2569,8 @@ Without any of them, the chat has no draft."
   "Put the chat's draft from core into the input.
 Its quote and file become the reply and the waiting file."
   (when-let* ((draft (deltachat-call-sync "get_draft" deltachat--account deltachat--chat)))
-    (let ((quoted (alist-get 'quote draft)))
-      (when (equal (alist-get 'kind quoted) "WithMessage")
-        (deltachat--set-quote (alist-get 'messageId quoted)
-                              (list (alist-get 'authorDisplayName quoted)
-                                    (alist-get 'authorDisplayColor quoted)
-                                    (or (alist-get 'text quoted) "")
-                                    (alist-get 'chatId quoted)))))
-    (let ((file (alist-get 'file draft)))
-      (deltachat--set-attachment (and file (cons file (or (alist-get 'fileName draft)
-                                                          (file-name-nondirectory file))))
-                                 (and (equal (alist-get 'viewType draft) "Vcard")
-                                      (alist-get 'vcardContact draft))
-                                 (and (equal (alist-get 'viewType draft) "Webxdc") "Webxdc")))
+    (deltachat--take-draft draft)
+    (deltachat--draw-prompt)
     (let ((inhibit-read-only t))
       (delete-region deltachat--input-marker (point-max))
       (save-excursion (goto-char (point-max)) (insert (or (alist-get 'text draft) ""))))
@@ -2585,6 +2633,7 @@ being written instead."
   (let ((inhibit-read-only t))
     (when (> (point-max) deltachat--input-marker) (kill-region deltachat--input-marker (point-max))))
   (setq deltachat--quote nil deltachat--quote-info nil)
+  ;; with the text gone, this takes the draft away in core too
   (deltachat--set-attachment nil)
   (goto-char (point-max))
   (message "Cleared; C-y brings the text back"))
