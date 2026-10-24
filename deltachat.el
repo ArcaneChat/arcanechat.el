@@ -748,6 +748,7 @@ It shows above the prompt.")
   (define-key map (kbd "C-c C-z") #'deltachat-open-app)
   (define-key map (kbd "C-c M-c") #'deltachat-start-call)
   (define-key map (kbd "C-c M-e") #'deltachat-reactions)
+  (define-key map (kbd "C-c M-s") #'deltachat-read-receipts)
   (define-key map [remap yank] #'deltachat-yank)
   (define-key map (kbd "C-c C-m") #'deltachat-mark-message)
   (define-key map (kbd "C-c C-/") #'deltachat-search-messages)
@@ -4524,8 +4525,37 @@ Core keeps no time for a reaction, so the list does not say when."
     (pop-to-buffer buf)
     buf))
 
+(defun deltachat-read-receipts ()
+  "Show who read my message at point, and when, the first reader first."
+  (interactive)
+  (let* ((account deltachat--account)
+         (receipts (or (deltachat-call-sync "get_message_read_receipts" account (deltachat--msg-at-point))
+                       (user-error "No one has read this message yet, or no one says so")))
+         (receipts (sort (copy-sequence receipts)
+                         (lambda (a b) (< (alist-get 'timestamp a) (alist-get 'timestamp b)))))
+         (contacts (deltachat-call-sync "get_contacts_by_ids" account
+                                        (vconcat (mapcar (lambda (r) (alist-get 'contactId r)) receipts))))
+         (images (deltachat--list-images-p))
+         (buf (get-buffer-create "*dc read by*")))
+    (with-current-buffer buf
+      ;; RET opens the chat with a reader, as with reactions
+      (deltachat-reactions-mode)
+      (setq deltachat--account account mode-name "Delta Chat read by")
+      (setq tabulated-list-format (vconcat (when images '(("" 2 nil))) '(("Contact" 30 nil) ("Read" 0 nil)))
+            tabulated-list-entries
+            (mapcar (lambda (r)
+                      (let ((id (alist-get 'contactId r)))
+                        (list id (vconcat (seq-take (deltachat--contact-cells (deltachat--lookup contacts id) images)
+                                                    (if images 2 1))
+                                          (list (format-time-string "%F %H:%M" (alist-get 'timestamp r)))))))
+                    receipts))
+      (tabulated-list-init-header)
+      (tabulated-list-print))
+    (pop-to-buffer buf)
+    buf))
+
 (defun deltachat-reactions-open ()
-  "Open the chat with the one who reacted on this line."
+  "Open the chat with the one who reacted, or read, on this line."
   (interactive)
   (let ((contact (or (tabulated-list-get-id) (user-error "No one here"))))
     (deltachat-open-chat deltachat--account (deltachat-call-sync "create_chat_by_contact_id" deltachat--account contact))))

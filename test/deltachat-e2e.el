@@ -878,7 +878,13 @@
         (let ((bob-group (deltachat-e2e--wait "the group at Bob" (lambda () (deltachat-e2e--chat-named bob "Readers")))))
           (deltachat-e2e--wait "the message at Bob"
                                (lambda () (deltachat-e2e--has (deltachat-open-chat bob bob-group) "count me"))))
-        (deltachat-e2e--wait "one reader at Alice" (lambda () (deltachat-e2e--has alice-buf "count me ✓✓ 1$")) 60)))))
+        (deltachat-e2e--wait "one reader at Alice" (lambda () (deltachat-e2e--has alice-buf "count me ✓✓ 1$")) 60)
+        ;; and who it is, with when
+        (with-current-buffer alice-buf
+          (deltachat-e2e--goto alice-buf "count me")
+          (with-current-buffer (deltachat-read-receipts)
+            (should (string-match-p "Bob +[0-9]\\{4\\}-[0-9-]+ [0-9:]+" (buffer-string)))
+            (kill-buffer)))))))
 
 (ert-deftest deltachat-e2e-an-app-in-a-chat ()
   (deltachat-e2e--with-dir

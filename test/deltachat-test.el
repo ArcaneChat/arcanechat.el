@@ -3280,5 +3280,40 @@ Timers are not started; BODY calls `deltachat--flush' itself."
                     (kill-buffer))))
             (let ((deltachat--process nil)) (kill-buffer buf))))))))
 
+(ert-deftest deltachat-test-who-read-it ()
+  (defvar deltachat-test--msgs)
+  (let ((deltachat-test--msgs (list (deltachat-test--msg 5 'fromId 1 'state 28 'text "the plan")))
+        (early (encode-time (list 0 30 9 1 3 2026 nil nil nil)))
+        (late (encode-time (list 0 15 10 1 3 2026 nil nil nil))))
+    (deltachat-test--with-server
+        (let ((answers (deltachat-test--answers 'deltachat-test--msgs)))
+          (lambda (method params)
+            (pcase method
+              ("get_message_read_receipts"
+               (and (equal params '(1 5))
+                    `(((contactId . 12) (timestamp . ,(time-convert late 'integer)))
+                      ((contactId . 11) (timestamp . ,(time-convert early 'integer))))))
+              ("get_contacts_by_ids"
+               (cl-loop for id across (nth 1 params)
+                        collect (cons (intern (number-to-string id))
+                                      (if (eql id 11) '((id . 11) (displayName . "Bob") (color . "#0033aa"))
+                                        '((id . 12) (displayName . "Alice") (color . "#aa3300"))))))
+              (_ (funcall answers method params)))))
+      (let ((buf (deltachat--chat-buffer 1 10 t)))
+        (unwind-protect
+            (progn
+              (should (eq (lookup-key deltachat-chat-mode-map (kbd "C-c M-s")) #'deltachat-read-receipts))
+              (let ((list (with-current-buffer buf
+                            (goto-char (point-min)) (search-forward "the plan")
+                            (deltachat-read-receipts))))
+                (with-current-buffer list
+                  (should (equal (buffer-name) "*dc read by*"))
+                  ;; who read it, the first first, with when
+                  (should (equal (mapcar #'car tabulated-list-entries) '(11 12)))
+                  (should (string-match-p "Bob +2026-03-01 09:30\n.*Alice +2026-03-01 10:15" (buffer-string)))
+                  (should (eq (lookup-key (current-local-map) (kbd "RET")) #'deltachat-reactions-open))
+                  (kill-buffer))))
+          (let ((deltachat--process nil)) (kill-buffer buf)))))))
+
 (provide 'deltachat-test)
 ;;; deltachat-test.el ends here
