@@ -749,6 +749,7 @@ It shows above the prompt.")
   (define-key map (kbd "C-c M-c") #'deltachat-start-call)
   (define-key map (kbd "C-c M-e") #'deltachat-reactions)
   (define-key map (kbd "C-c M-s") #'deltachat-read-receipts)
+  (define-key map (kbd "C-c M-n") #'deltachat-clone-chat)
   (define-key map [remap yank] #'deltachat-yank)
   (define-key map (kbd "C-c C-m") #'deltachat-mark-message)
   (define-key map (kbd "C-c C-/") #'deltachat-search-messages)
@@ -2603,6 +2604,7 @@ a name already taken."
   (define-key map (kbd "r") #'deltachat-list-toggle-read)
   (define-key map (kbd "*") #'deltachat-list-mark)
   (define-key map (kbd "s") #'deltachat-list-search-messages)
+  (define-key map (kbd "N") #'deltachat-clone-chat)
   (define-key map (kbd "U") #'deltachat-list-unmark-all)
   (define-key map (kbd "I") #'deltachat-list-chat-invite-link)
   (define-key map (kbd "/") #'deltachat-list-search)
@@ -2676,6 +2678,39 @@ A new group then offers the contacts to add."
               (condition-case nil
                   (with-current-buffer (deltachat-members) (deltachat-members-add))
                 (user-error (message "Group %s made; C-c C-n, then a, adds members" name))))))))))
+
+(defun deltachat-clone-chat ()
+  "Make a new group or channel like this one, or like the one on the line.
+It gets the same name, image and description, and a group the same members;
+the subscribers of a channel come only by its invite link."
+  (interactive)
+  (pcase-let* ((`(,account . ,chat) (if (derived-mode-p 'deltachat-list-mode) (deltachat--list-chat-at-point)
+                                       (cons deltachat--account deltachat--chat)))
+               (full (deltachat-call-sync "get_full_chat_by_id" account chat))
+               (type (alist-get 'chatType full))
+               (name (alist-get 'name full))
+               (others (remq 1 (alist-get 'contactIds full))))
+    (unless (member type '("Group" "OutBroadcast")) (user-error "Only a group or a channel can be cloned"))
+    (when (y-or-n-p (if (equal type "Group")
+                        (format "Make a new group %s with its %s? " name
+                                (deltachat--count-of (length others) "%d other member" "%d other members"))
+                      (format "Make a new channel %s, without subscribers until they join? " name)))
+      (let ((new (if (equal type "Group")
+                     (deltachat-call-sync "create_group_chat" account name :false)
+                   (deltachat-call-sync "create_broadcast" account name)))
+            (description (deltachat-call-sync "get_chat_description" account chat))
+            (image (alist-get 'profileImage full)))
+        (when (and description (not (string-empty-p description)))
+          (deltachat-call-sync "set_chat_description" account new description))
+        (when image (deltachat-call-sync "set_chat_profile_image" account new image))
+        (when (equal type "Group")
+          (dolist (contact others) (deltachat-call-sync "add_contact_to_chat" account new contact)))
+        (deltachat--chatlist-changed)
+        (deltachat-open-chat account new)
+        (message (if (equal type "Group") "Made the group %s; they see it with the first message"
+                   "Made the channel %s; I in the chat list copies its invite link")
+                 name)
+        new))))
 
 (defun deltachat-list-chat-invite-link ()
   "Copy the invite link of the group or channel on this line."

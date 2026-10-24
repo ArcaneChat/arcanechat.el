@@ -1000,6 +1000,30 @@ it needs DELTACHAT_TEST_WEBXDC_PYTHON, a Python with PySide6."
           (deltachat-e2e--wait "Bob's window closed" (lambda () (not (process-live-p incoming))) 60)
           (ignore bob-chat))))))
 
+(ert-deftest deltachat-e2e-clone-a-group ()
+  (deltachat-e2e--with-dir
+    (deltachat-start)
+    (pcase-let* ((`(,alice ,_bob ,alice-chat ,_) (deltachat-e2e--pair))
+                 (bob-contact (car (deltachat-call-sync "get_chat_contacts" alice alice-chat)))
+                 (group (deltachat-call-sync "create_group_chat" alice "Hikers" :false))
+                 (image (expand-file-name "hikers.png" dir)))
+      (with-temp-file image
+        (set-buffer-multibyte nil)
+        (insert (base64-decode-string "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEUlEQVR4nGM4YWODFTEMLQkAZZlQAVIPr1MAAAAASUVORK5CYII=")))
+      (deltachat-call-sync "add_contact_to_chat" alice group bob-contact)
+      (deltachat-call-sync "set_chat_description" alice group "up the hills on sundays")
+      (deltachat-call-sync "set_chat_profile_image" alice group image)
+      (let ((clone (cl-letf (((symbol-function 'y-or-n-p) #'always))
+                     (with-current-buffer (deltachat-open-chat alice group) (deltachat-clone-chat)))))
+        (should-not (eql clone group))
+        (let ((full (deltachat-call-sync "get_full_chat_by_id" alice clone)))
+          (should (equal (alist-get 'name full) "Hikers"))
+          (should (equal (alist-get 'chatType full) "Group"))
+          (should (alist-get 'profileImage full))
+          (should (equal (sort (copy-sequence (alist-get 'contactIds full)) #'<) (sort (list 1 bob-contact) #'<))))
+        (should (equal (deltachat-call-sync "get_chat_description" alice clone) "up the hills on sundays"))
+        (should (eq (window-buffer) (deltachat--chat-buffer alice clone)))))))
+
 (ert-deftest deltachat-e2e-two-profiles-chat ()
   (deltachat-e2e--with-dir
     (deltachat-start)

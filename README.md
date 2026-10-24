@@ -98,6 +98,7 @@ In the chat list:
 | A         | only the archived chats, again for the others    |
 | n         | a new group or channel; a group then offers contacts to add |
 | c         | the contacts, RET on one opens the chat with it; / searches |
+| N         | a new group or channel like the one on the line: name, image, description, a group's members |
 
 With several profiles, the chat list has a header for each, with its image, name
 and counts, over its chats, and each chat row starts with a bar in the profile's
@@ -148,6 +149,7 @@ In a chat:
 | C-c C-e    | react to the message at point; empty takes it back    |
 | C-c M-e    | who reacted to the message at point, with what; RET opens the chat with one |
 | C-c M-s    | who read my message at point, and when, the first reader first |
+| C-c M-n    | a new group or channel like this one (as N in the chat list); a channel's subscribers come by its invite link |
 | C-c C-w    | edit my message at point                              |
 | C-c C-k    | delete the message at point; with C-u for everyone; in the input, clear the text, reply and file being written |
 | C-c C-o    | open the file of the message at point (RET on it too) |

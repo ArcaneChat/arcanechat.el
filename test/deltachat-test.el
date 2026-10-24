@@ -3337,5 +3337,48 @@ Timers are not started; BODY calls `deltachat--flush' itself."
     (let ((plain (deltachat--state-mark (deltachat-test--msg 8 'fromId 1 'state 24))))
       (should (equal (substring-no-properties plain) " ✗")))))
 
+(ert-deftest deltachat-test-clone-a-chat ()
+  (defvar deltachat-test--msgs)
+  (let ((deltachat-test--msgs nil) (type "Group") opened)
+    (deltachat-test--with-server
+        (let ((answers (deltachat-test--answers 'deltachat-test--msgs)))
+          (lambda (method params)
+            (pcase method
+              ("get_full_chat_by_id"
+               (if (eql (nth 1 params) 10)
+                   `((name . "Trip") (id . 10) (chatType . ,type) (contactIds . (1 11 12))
+                     (profileImage . "/blobs/trip.png") (canSend . t) (selfInGroup . t))
+                 '((name . "Trip") (id . 20) (chatType . "Group") (contactIds . (1)) (canSend . t))))
+              ("get_chat_description" "plans for the summer")
+              ("create_group_chat" 20)
+              ("create_broadcast" 21)
+              (_ (funcall answers method params)))))
+      (cl-letf (((symbol-function 'y-or-n-p) #'always)
+                ((symbol-function 'deltachat-open-chat) (lambda (a c) (setq opened (list a c)))))
+        (let ((buf (deltachat--chat-buffer 1 10 t)))
+          (unwind-protect
+              (with-current-buffer buf
+                (should (eq (lookup-key deltachat-chat-mode-map (kbd "C-c M-n")) #'deltachat-clone-chat))
+                (should (eq (lookup-key deltachat-list-mode-map "N") #'deltachat-clone-chat))
+                (setq calls nil)
+                (deltachat-clone-chat)
+                (let ((made (reverse calls)))
+                  (cl-flet ((of (m) (mapcar #'cdr (seq-filter (lambda (c) (equal (car c) m)) made))))
+                    (should (equal (of "create_group_chat") '((1 "Trip" :false))))
+                    (should (equal (of "set_chat_description") '((1 20 "plans for the summer"))))
+                    (should (equal (of "set_chat_profile_image") '((1 20 "/blobs/trip.png"))))
+                    ;; the others, not me, who is in it anyway
+                    (should (equal (of "add_contact_to_chat") '((1 20 11) (1 20 12))))))
+                (should (equal opened '(1 20)))
+                ;; a channel: its subscribers come only by its invite link
+                (setq type "OutBroadcast" calls nil)
+                (deltachat-clone-chat)
+                (should (equal (cdr (assoc "create_broadcast" calls)) '(1 "Trip")))
+                (should-not (assoc "add_contact_to_chat" calls))
+                ;; a one-to-one chat has nothing to clone
+                (setq type "Single")
+                (should-error (deltachat-clone-chat) :type 'user-error))
+            (let ((deltachat--process nil)) (kill-buffer buf))))))))
+
 (provide 'deltachat-test)
 ;;; deltachat-test.el ends here
