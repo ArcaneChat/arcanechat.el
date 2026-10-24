@@ -456,7 +456,9 @@ Both would leave the buffers as they are until `revert-buffer'."
       ("AccountsChanged"
        (setq deltachat--accounts nil deltachat--list-stale t)
        (deltachat--schedule))
-      ("ConnectivityChanged" (force-mode-line-update t))
+      ("ConnectivityChanged"
+       (force-mode-line-update t)
+       (deltachat--proxies-changed account))
       ((or "Error" "ErrorSelfNotInGroup")
        (deltachat--log "error: %s" (alist-get 'msg event))
        (message "Delta Chat: %s" (alist-get 'msg event)))
@@ -2682,6 +2684,7 @@ a name already taken."
   (define-key map (kbd "M") #'deltachat-list-mute-profile)
   (define-key map (kbd "E") #'deltachat-list-edit-profile)
   (define-key map (kbd "S") #'deltachat-list-backup)
+  (define-key map (kbd "P") #'deltachat-list-proxies)
   (define-key map (kbd "p") #'deltachat-list-pin)
   (define-key map (kbd "r") #'deltachat-list-toggle-read)
   (define-key map (kbd "*") #'deltachat-list-mark)
@@ -3049,6 +3052,144 @@ Without a line, ask which."
       (setq deltachat--account account)
       (deltachat-relays-refresh))
     buf))
+
+;;;; Proxies
+;;
+;; The proxies of a profile are the lines of its proxy_url config; the
+;; first is the one in use when proxy_enabled is 1.
+
+(defvar deltachat-proxies-mode-map (make-sparse-keymap) "Keymap of `deltachat-proxies-mode'.")
+
+(let ((map deltachat-proxies-mode-map))
+  (define-key map (kbd "RET") #'deltachat-proxies-use)
+  (define-key map (kbd "a") #'deltachat-proxies-add)
+  (define-key map (kbd "d") #'deltachat-proxies-remove)
+  (define-key map (kbd "g") #'deltachat-proxies-refresh))
+
+(define-derived-mode deltachat-proxies-mode special-mode "Delta Chat proxies"
+  "The proxies of a profile; * marks the one in use.
+RET uses the proxy on the line, or on the one in use turns proxies off;
+a adds one, d removes one.
+\\{deltachat-proxies-mode-map}")
+
+(defun deltachat--proxies (account)
+  "Return the proxy URLs of ACCOUNT, the one used first."
+  (split-string (or (deltachat-call-sync "get_config" account "proxy_url") "") "\n" t "[ \t\r]+"))
+
+(defun deltachat--restart-io (account)
+  "Restart the connection of ACCOUNT, so that it goes through the proxy now."
+  (deltachat-call-sync "stop_io" account)
+  (deltachat-call-sync "start_io" account))
+
+(defun deltachat--use-proxy (account url)
+  "Use URL as the proxy of ACCOUNT: core puts it first and turns proxies on."
+  (deltachat-call-sync "set_config_from_qr" account url)
+  (deltachat--restart-io account))
+
+(defun deltachat--proxy-line (url used connectivity)
+  "Return the line showing the proxy URL, USED or not, never its password.
+CONNECTIVITY is how the profile is connected, shown when USED."
+  (let* ((parsed (ignore-errors (url-generic-parse-url url)))
+         (host (or (and parsed (url-host parsed)) "?"))
+         (port (and parsed (url-port parsed)))
+         (name (and parsed (url-target parsed))))
+    (propertize
+     (concat (if used "* " "  ")
+             (format "%-8s %s" (or (and parsed (url-type parsed)) "?")
+                     (if port (format "%s:%s" host port) host))
+             (when (and name (not (string-empty-p name))) (concat " " (url-unhex-string name)))
+             (when used (propertize (concat "  " (deltachat--connectivity-name connectivity)) 'face 'shadow))
+             "\n")
+     'deltachat-proxy url)))
+
+(defun deltachat--connectivity-name (connectivity)
+  (cond ((null connectivity) "")
+        ((>= connectivity 4000) "Connected")
+        ((>= connectivity 3000) "Updating…")
+        ((>= connectivity 2000) "Connecting…")
+        (t "Not connected")))
+
+(defun deltachat--proxies-buffer (account)
+  "Return the buffer listing the proxies of ACCOUNT, filled."
+  (let* ((name (or (alist-get account (deltachat--accounts)) (format "profile %d" account)))
+         (buf (get-buffer-create (format "*dc proxies: %s*" name))))
+    (with-current-buffer buf
+      (deltachat-proxies-mode)
+      (setq deltachat--account account)
+      (deltachat-proxies-refresh))
+    buf))
+
+(defun deltachat-list-proxies ()
+  "Show the proxies of the profile on this line; RET there uses one."
+  (interactive)
+  (pop-to-buffer (deltachat--proxies-buffer (deltachat--list-profile-at-point))))
+
+(defun deltachat-proxies-refresh ()
+  "List the proxies again, with how the profile is connected now."
+  (interactive)
+  (let* ((urls (deltachat--proxies deltachat--account))
+         (enabled (equal (deltachat-call-sync "get_config" deltachat--account "proxy_enabled") "1"))
+         (connectivity (and enabled urls (deltachat-call-sync "get_connectivity" deltachat--account)))
+         (here (get-text-property (point) 'deltachat-proxy))
+         (inhibit-read-only t))
+    (erase-buffer)
+    (if (not urls)
+        (insert (propertize "No proxies; a adds one.\n" 'face 'shadow))
+      (cl-loop for url in urls for first = t then nil
+               do (insert (deltachat--proxy-line url (and first enabled) connectivity))))
+    (goto-char (point-min))
+    (when here
+      (let ((match (text-property-search-forward 'deltachat-proxy here t)))
+        (when match (goto-char (prop-match-beginning match)))))))
+
+(defun deltachat--proxy-at-point ()
+  (or (get-text-property (point) 'deltachat-proxy) (user-error "No proxy here")))
+
+(defun deltachat-proxies-use ()
+  "Use the proxy on this line; on the one in use, turn proxies off or on again."
+  (interactive)
+  (let* ((url (deltachat--proxy-at-point))
+         (urls (deltachat--proxies deltachat--account))
+         (enabled (equal (deltachat-call-sync "get_config" deltachat--account "proxy_enabled") "1")))
+    (condition-case err
+        (if (and enabled (equal url (car urls)))
+            (progn (deltachat-call-sync "set_config" deltachat--account "proxy_enabled" "0")
+                   (deltachat--restart-io deltachat--account))
+          (deltachat--use-proxy deltachat--account url))
+      (error (user-error "%s" (error-message-string err))))
+    (deltachat-proxies-refresh)))
+
+(defun deltachat-proxies-add (url)
+  "Add the proxy URL and use it, as core does with a proxy link."
+  (interactive (list (read-string "Proxy to add (socks5://, ss://, http(s):// or a proxy link): ")))
+  (let ((qr (deltachat-call-sync "check_qr" deltachat--account (string-trim url))))
+    ;; only a proxy: another code would change something else
+    (unless (equal (alist-get 'kind qr) "proxy") (user-error "That is not a proxy"))
+    (condition-case err (deltachat--use-proxy deltachat--account (string-trim url))
+      (error (user-error "%s" (error-message-string err))))
+    (deltachat-proxies-refresh)
+    (message "Using the proxy %s" (alist-get 'host qr))))
+
+(defun deltachat-proxies-remove ()
+  "Remove the proxy on this line, after asking; without any left, proxies are off."
+  (interactive)
+  (let ((url (deltachat--proxy-at-point)))
+    (when (y-or-n-p (format "Remove the proxy %s? "
+                            (or (ignore-errors (url-host (url-generic-parse-url url))) "on this line")))
+      (let ((urls (delete url (deltachat--proxies deltachat--account))))
+        (deltachat-call-sync "set_config" deltachat--account "proxy_url" (if urls (string-join urls "\n") :null))
+        (unless urls (deltachat-call-sync "set_config" deltachat--account "proxy_enabled" "0"))
+        (deltachat--restart-io deltachat--account))
+      (deltachat-proxies-refresh))))
+
+(defun deltachat--proxies-changed (account)
+  "Show the new connectivity of ACCOUNT in its list of proxies, if on screen."
+  (dolist (buf (buffer-list))
+    (when (and (eq (buffer-local-value 'major-mode buf) 'deltachat-proxies-mode)
+               (eql (buffer-local-value 'deltachat--account buf) account)
+               (get-buffer-window buf t))
+      ;; from a timer, not from inside the handling of the event
+      (run-at-time 0 nil (lambda () (deltachat--in buf (deltachat-proxies-refresh)))))))
 
 (defun deltachat-list-relays ()
   "Show the relays of the profile on this line; there a adds one, d removes one."

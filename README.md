@@ -89,6 +89,7 @@ In the chat list:
 | M         | mute the profile on the line, so that it shows no notifications, or unmute it |
 | E         | change the image, name or bio of the profile on the line; an empty image or bio takes it away |
 | S         | save a backup of the profile on the line into a directory, to import on another device |
+| P         | the proxies of the profile on the line; there RET uses one, or on the one in use turns proxies off, `a` adds one and uses it, `d` removes |
 | D         | delete the profile on the line with all its chats, after asking |
 | g         | refresh, telling core first to reconnect if needed |
 | u         | only chats with unread messages, again for all |
@@ -119,6 +120,13 @@ them, leave them and delete all, or cancel. Marks stay until `U` or until the ch
 The chat list shows the names in the chat's color, and in a graphical Emacs
 the chat's image, or its letter on its color, one line high in front of it;
 `deltachat-list-avatars` set to nil leaves the images out.
+
+The proxies are the lines of `proxy_url`, the first the one in use when
+`proxy_enabled` is 1, marked `*` with how the profile is connected beside it
+(Connected, Updating…, Connecting…, Not connected); the list shows their kind,
+host and port and their name, never a password. Using or adding one goes through
+core as a proxy link does; after each change the profile's connection restarts,
+so that it goes through the proxy, or not, right away.
 
 The configuration table lists every key core knows (from `sys.config_keys`) with its
 value. Passwords, tokens and the proxy URL show as `********` until `v`, and are asked

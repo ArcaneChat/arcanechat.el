@@ -1117,6 +1117,33 @@ it needs DELTACHAT_TEST_WEBXDC_PYTHON, a Python with PySide6."
                                                                                (deltachat-call-sync "create_chat_by_contact_id" copy 1)
                                                                                :false :false))))))))))
 
+(ert-deftest deltachat-e2e-proxies-of-a-profile ()
+  (deltachat-e2e--with-dir
+    (deltachat-start)
+    (let* ((fay (deltachat-create-profile deltachat-e2e-relay "Fay"))
+           (buf (deltachat--proxies-buffer fay)))
+      (with-current-buffer buf
+        ;; two proxies that lead nowhere, added as links are: each is used then
+        (deltachat-proxies-add "socks5://127.0.0.1:9")
+        (deltachat-proxies-add "socks5://127.0.0.1:10")
+        (should (equal (deltachat--proxies fay) '("socks5://127.0.0.1:10" "socks5://127.0.0.1:9")))
+        (should (equal (deltachat-call-sync "get_config" fay "proxy_enabled") "1"))
+        (should-error (deltachat-proxies-add "no proxy at all") :type 'user-error)
+        ;; RET on the other uses it, first in the list
+        (goto-char (point-min))
+        (search-forward "127.0.0.1:9")
+        (deltachat-proxies-use)
+        (should (equal (car (deltachat--proxies fay)) "socks5://127.0.0.1:9"))
+        (should (equal (deltachat-call-sync "get_config" fay "proxy_enabled") "1"))
+        (should (string-match-p "^\\* +socks5 +127.0.0.1:9 +\\(Connected\\|Updating…\\|Connecting…\\|Not connected\\)"
+                                (buffer-string)))
+        ;; and again turns proxies off
+        (goto-char (point-min))
+        (deltachat-proxies-use)
+        (should (equal (deltachat-call-sync "get_config" fay "proxy_enabled") "0"))
+        (should-not (string-match-p "^\\*" (buffer-string)))
+        (kill-buffer)))))
+
 (ert-deftest deltachat-e2e-two-profiles-chat ()
   (deltachat-e2e--with-dir
     (deltachat-start)
