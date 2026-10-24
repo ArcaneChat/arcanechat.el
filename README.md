@@ -71,7 +71,7 @@ To put one there:
   It asks for an invite link or a relay code like `dcaccount:nine.testrun.org`
   (empty lets core take the chatmail relay that answers fastest), a name and an image.
 
-Then `i` in the chat list copies the profile's invite link to send to someone,
+Then `i` in the chat list shows the profile's invite QR code, to scan or to copy and send,
 and `j` opens someone else's invite link to start a chat.
 
 
@@ -146,8 +146,8 @@ and `B` shows only the blocked contacts, or the others again.
 | s         | the messages of all chats of all profiles matching a search; RET goes to one |
 | a         | accept the contact request on the line |
 | j         | open an invite link                    |
-| i         | copy my invite link                    |
-| I         | copy the invite link of the group or channel on the line |
+| i         | the invite QR code of the profile on the line; there `w` copies the link, `q` closes it |
+| I         | the invite QR code of the group or channel on the line, as `i` |
 | C-c C-SPC | go to the chat with new messages       |
 
 In a chat:

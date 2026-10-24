@@ -307,7 +307,11 @@
         (with-current-buffer list
           (goto-char (point-min))
           (should (deltachat-e2e--in-list (current-buffer) "Alice" "Hiking"))
-          (deltachat-list-chat-invite-link)
+          ;; its QR code, where w copies the link
+          (with-current-buffer (deltachat-list-chat-invite-link)
+            (deltachat-qr-copy)
+            (deltachat-qr-quit))
+          (set-buffer list)
           ;; a one-to-one chat has none
           (goto-char (point-min))
           (should (deltachat-e2e--in-list (current-buffer) "Alice" "Bob "))
@@ -1213,6 +1217,21 @@ server, which stands in for the second device."
       ;; and the first device stops offering it, its code gone
       (deltachat-e2e--wait "the offer over" (lambda () (not deltachat--backup)) 60)
       (should-not (buffer-live-p buf)))))
+
+(ert-deftest deltachat-e2e-invite-qr-codes ()
+  (deltachat-e2e--with-dir
+    (deltachat-start)
+    (let* ((fay (deltachat-create-profile deltachat-e2e-relay "Fay"))
+           (group (deltachat-call-sync "create_group_chat" fay "Hikers" :false))
+           (mine (deltachat--invite-qr fay nil "Fay" "Scan this to chat with Fay:"))
+           (theirs (deltachat--invite-qr fay group "Hikers" "Scan this to join Hikers:")))
+      ;; core's code and picture; the code is the invite link
+      (dolist (buf (list mine theirs))
+        (with-current-buffer buf
+          (should (string-prefix-p "https://i.delta.chat/" deltachat--qr-text))
+          (should (derived-mode-p 'deltachat-qr-mode))))
+      (should-not (equal (buffer-local-value 'deltachat--qr-text mine) (buffer-local-value 'deltachat--qr-text theirs)))
+      (kill-buffer mine) (kill-buffer theirs))))
 
 (ert-deftest deltachat-e2e-two-profiles-chat ()
   (deltachat-e2e--with-dir

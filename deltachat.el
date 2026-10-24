@@ -2678,7 +2678,7 @@ a name already taken."
   (define-key map (kbd "g") #'deltachat-list-refresh)
   (define-key map (kbd "a") #'deltachat-list-accept)
   (define-key map (kbd "j") #'deltachat-join)
-  (define-key map (kbd "i") #'deltachat-invite-link)
+  (define-key map (kbd "i") #'deltachat-list-invite)
   (define-key map (kbd "u") #'deltachat-list-toggle-unread)
   (define-key map (kbd "l") #'deltachat-list-leave)
   (define-key map (kbd "A") #'deltachat-list-toggle-archived)
@@ -2805,7 +2805,7 @@ the subscribers of a channel come only by its invite link."
         new))))
 
 (defun deltachat-list-chat-invite-link ()
-  "Copy the invite link of the group or channel on this line."
+  "Show the invite QR code of the group or channel on this line."
   (interactive)
   (pcase-let* ((`(,account . ,chat) (deltachat--list-chat-at-point))
                (full (deltachat-call-sync "get_full_chat_by_id" account chat))
@@ -2819,8 +2819,7 @@ the subscribers of a channel come only by its invite link."
                   (error nil))))
       (when (or (null link) (string-empty-p link))
         (user-error "%s has no invite link; groups and your own channels have one" name))
-      (kill-new link)
-      (message "Copied invite link of %s: %s" name link))))
+      (deltachat--invite-qr account chat name (format "Scan this to join %s, or send the invite link:" name)))))
 
 (defun deltachat--list-name (targets)
   "Name the chats TARGETS for a message: the name of one, or how many."
@@ -3381,13 +3380,70 @@ shows in the echo area."
                       (message "The backup of %s failed: %s" name (alist-get 'message failure))
                       (setq deltachat--backup nil)))))
 
+(defvar deltachat-qr-mode-map (make-sparse-keymap) "Keymap of `deltachat-qr-mode'.")
+
+(let ((map deltachat-qr-mode-map))
+  (define-key map (kbd "w") #'deltachat-qr-copy)
+  (define-key map (kbd "q") #'deltachat-qr-quit))
+
+(define-derived-mode deltachat-qr-mode special-mode "Delta Chat QR"
+  "A QR code to scan with another device; w copies its text, q closes it.
+\\{deltachat-qr-mode-map}")
+
+(defvar-local deltachat--qr-text nil "The text of the QR code shown.")
+
+(defun deltachat--show-qr (buf intro text svg &optional outro)
+  "Show in BUF the QR code of TEXT, drawn by core as SVG, after INTRO and
+before OUTRO, which say what to do with it."
+  (with-current-buffer buf
+    (setq deltachat--qr-text text)
+    (let ((inhibit-read-only t))
+      (erase-buffer)
+      (insert intro "\n\n")
+      (if (and svg (display-images-p) (image-type-available-p 'svg))
+          (insert-image (create-image svg 'svg t :scale 1))
+        (insert "(the QR code shows in a graphical Emacs)"))
+      (insert "\n\n" (or outro "w copies its text, q closes this.") "\n")
+      (goto-char (point-min))))
+  buf)
+
+(defun deltachat-qr-copy ()
+  "Copy the text of the QR code."
+  (interactive)
+  (unless deltachat--qr-text (user-error "The QR code is not ready yet"))
+  (kill-new deltachat--qr-text)
+  (message "Copied: %s" deltachat--qr-text))
+
+(defun deltachat-qr-quit ()
+  "Close the QR code."
+  (interactive)
+  (quit-window t))
+
+(defun deltachat--invite-qr (account chat title intro)
+  "Show the invite QR code of ACCOUNT, of CHAT or nil for the profile.
+TITLE names the buffer, INTRO says what to do with it."
+  (pcase-let ((`(,code ,svg) (deltachat-call-sync "get_chat_securejoin_qr_code_svg" account (or chat :null)))
+              (buf (get-buffer-create (format "*dc invite: %s*" title))))
+    (with-current-buffer buf (deltachat-qr-mode) (setq deltachat--account account))
+    (deltachat--show-qr buf intro code svg "w copies the invite link, q closes this.")
+    (pop-to-buffer buf)
+    buf))
+
+(defun deltachat-list-invite ()
+  "Show the invite QR code of the profile on this line, to scan or to copy."
+  (interactive)
+  (let* ((account (deltachat--list-profile-at-point))
+         (name (or (alist-get account (deltachat--accounts)) (format "profile %d" account))))
+    (deltachat--invite-qr account nil name
+                          (format "Scan this to chat with %s, or send the invite link:" name))))
+
 (defvar deltachat-second-device-mode-map (make-sparse-keymap) "Keymap of `deltachat-second-device-mode'.")
 
 (let ((map deltachat-second-device-mode-map))
-  (define-key map (kbd "w") #'deltachat-second-device-copy)
+  (set-keymap-parent map deltachat-qr-mode-map)
   (define-key map (kbd "q") #'deltachat-second-device-stop))
 
-(define-derived-mode deltachat-second-device-mode special-mode "Delta Chat second device"
+(define-derived-mode deltachat-second-device-mode deltachat-qr-mode "Delta Chat second device"
   "The QR code another device scans to become a second device of a profile.
 w copies its text; q or killing the buffer stops offering the profile.
 \\{deltachat-second-device-mode-map}"
@@ -3443,15 +3499,9 @@ it, or paste its text there.  The profile goes over the network, directly."
         (lambda (svg)
           (deltachat--in buf
             (setq deltachat--second-device-qr qr)
-            (let ((inhibit-read-only t))
-              (erase-buffer)
-              (insert (format "To make another device a second device of %s, choose there\n" name)
-                      "\"Add as Second Device\" and scan this QR code:\n\n")
-              (if (and (display-images-p) (image-type-available-p 'svg))
-                  (insert-image (create-image svg 'svg t :scale 1))
-                (insert "(the QR code shows in a graphical Emacs)"))
-              (insert "\n\nOr paste its text there: w copies it.  q stops offering the profile.\n")
-              (goto-char (point-min))))))))
+            (deltachat--show-qr buf (format "To make another device a second device of %s, choose there\n%s"
+                                            name "\"Add as Second Device\" and scan this QR code:")
+                                qr svg "Or paste its text there: w copies it.  q stops offering the profile."))))))
     buf))
 
 (defun deltachat-second-device-stop ()
@@ -3465,6 +3515,8 @@ it, or paste its text there.  The profile goes over the network, directly."
   (unless deltachat--second-device-qr (user-error "The QR code is not ready yet"))
   (kill-new deltachat--second-device-qr)
   (message "Copied the code; paste it in \"Add as Second Device\" on the other device"))
+
+(define-key deltachat-second-device-mode-map (kbd "w") #'deltachat-second-device-copy)
 
 (defun deltachat--second-device-gone ()
   "Stop offering the profile when its QR code goes before the other device took it."

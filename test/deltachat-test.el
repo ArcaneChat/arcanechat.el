@@ -1635,7 +1635,11 @@ Timers are not started; BODY calls `deltachat--flush' itself."
              ;; core refuses chats that have no invite, like one-to-one chats
              (if (equal (alist-get 'chatType (alist-get (nth 1 params) chats)) "Group")
                  (format "https://i.delta.chat/#chat%d" (nth 1 params))
-               (error "Delta Chat get_chat_securejoin_qr_code: Can't generate SecureJoin QR code")))))
+               (error "Delta Chat get_chat_securejoin_qr_code: Can't generate SecureJoin QR code")))
+            ("get_chat_securejoin_qr_code_svg"
+             (list (if (eq (nth 1 params) :null) "https://i.delta.chat/#me"
+                     (format "https://i.delta.chat/#chat%d" (nth 1 params)))
+                   "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"10\" height=\"10\"/>"))))
       (let ((buf (get-buffer-create "*deltachat*")) (kill-ring nil))
         (unwind-protect
             (with-current-buffer buf
@@ -1644,9 +1648,28 @@ Timers are not started; BODY calls `deltachat--flush' itself."
               (deltachat-list-refresh)
               (should (eq (lookup-key deltachat-list-mode-map "I") #'deltachat-list-chat-invite-link))
               (goto-char (point-min))
-              (deltachat-list-chat-invite-link)
-              (should (equal (car kill-ring) "https://i.delta.chat/#chat10"))
+              ;; its QR code in a buffer, w copies the link, q closes it
+              (let ((qr (deltachat-list-chat-invite-link)))
+                (with-current-buffer qr
+                  (should (equal (buffer-name) "*dc invite: Trip*"))
+                  (should (string-match-p "Scan this to join Trip" (buffer-string)))
+                  (should (eq (lookup-key (current-local-map) "w") #'deltachat-qr-copy))
+                  (deltachat-qr-copy)
+                  (should (equal (car kill-ring) "https://i.delta.chat/#chat10"))
+                  (deltachat-qr-quit))
+                (should-not (buffer-live-p qr)))
+              (set-buffer buf)
+              ;; i: the profile's own
+              (should (eq (lookup-key deltachat-list-mode-map "i") #'deltachat-list-invite))
+              (with-current-buffer (deltachat-list-invite)
+                (should (string-match-p "Scan this to chat with me" (buffer-string)))
+                (deltachat-qr-copy)
+                (should (equal (car kill-ring) "https://i.delta.chat/#me"))
+                (kill-buffer))
+              (set-buffer buf)
+              (setq kill-ring (list (car (last kill-ring))))
               ;; a group I left: core would still give a link, which can let nobody in
+              (goto-char (point-min))
               (forward-line 1)
               (should-error (deltachat-list-chat-invite-link) :type 'user-error)
               (should-not (equal (nth 2 (assoc "get_chat_securejoin_qr_code" calls)) 11))
