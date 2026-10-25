@@ -4478,6 +4478,17 @@ core has them ready."
                   (let ((card (get-text-property (next-single-property-change (point-min) 'display) 'display)))
                     (should (string-match-p (regexp-quote (base64-encode-string "PNGICON"))
                                             (plist-get (cdr card) :data))))
+                  ;; the card is drawn over its text, which C-s finds there
+                  (goto-char (point-min))
+                  (should (search-forward "Simple Calculator" nil t))
+                  (should (eq (car-safe (get-text-property (1- (point)) 'display)) 'image))
+                  (should (equal (tabulated-list-get-id) "nelson9608-calculator-xdc"))
+                  ;; the author and the category at the columns of the header
+                  (should (equal (get-text-property (point) 'display)
+                                 `(space :align-to ,(+ tabulated-list-padding 1 (nth 1 (aref tabulated-list-format 0))))))
+                  (goto-char (point-min))
+                  (should (search-forward "Event Countdown" nil t))
+                  (should (equal (tabulated-list-get-id) "webratte-event-countdown"))
                   ;; and the info page has the icon in front of the name
                   (goto-char (point-min))
                   (with-current-buffer (deltachat-app-store-info)

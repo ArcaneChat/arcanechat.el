@@ -5290,10 +5290,28 @@ description, as the chat shows apps; with IMAGES drawn as one card."
          (image (and images (ignore-errors (deltachat--card-image icon name line)))))
     (if (not image)
         (concat (propertize name 'face 'bold) "  " (propertize line 'face 'deltachat-app-summary))
-      ;; as wide in columns as the card, so that the next column lines up
-      (let ((columns (ceiling (/ (float (deltachat--card-width icon name line)) (frame-char-width)))))
-        (concat (propertize " " 'display image 'help-echo (concat name ": " line))
-                (propertize (make-string (max 0 (1- columns)) ?\s) 'display ""))))))
+      ;; drawn over its text, as the chat draws apps, which C-s finds
+      (propertize (concat name " " line) 'display image
+                  'deltachat-columns (ceiling (/ (float (deltachat--card-width icon name line)) (frame-char-width)))))))
+
+(defun deltachat--store-columns (cell)
+  "How many columns CELL takes on the screen: its card's, or its text's."
+  (or (get-text-property 0 'deltachat-columns cell) (string-width cell)))
+
+(defun deltachat--store-print-entry (id cols)
+  "Insert the row of the app ID with the cells COLS, the next ones at the
+columns of the header: a card is wider or narrower than its text."
+  (let ((beg (point)) (x 0) (format tabulated-list-format))
+    (insert (make-string tabulated-list-padding ?\s))
+    (setq x tabulated-list-padding)
+    (dotimes (i (length cols))
+      (let ((cell (aref cols i)) (width (nth 1 (aref format i))))
+        (insert cell)
+        (unless (= i (1- (length cols)))
+          (setq x (+ x width 1))
+          (insert (propertize " " 'display `(space :align-to ,x))))))
+    (insert "\n")
+    (add-text-properties beg (point) `(tabulated-list-id ,id tabulated-list-entry ,cols))))
 
 (defun deltachat--store-print ()
   "Show the apps, narrowed to the search, the newest first."
@@ -5312,8 +5330,9 @@ description, as the chat shows apps; with IMAGES drawn as one card."
                                                    (deltachat--store-author app)
                                                    (or (alist-get 'category app) ""))))
                        apps))
-         (width (apply #'max 20 (mapcar (lambda (r) (string-width (aref (cadr r) 0))) rows))))
-    (setq tabulated-list-format (vector (list "App" (min width 70) nil) '("Author" 20 nil) '("Category" 0 nil))
+         (width (apply #'max 20 (mapcar (lambda (r) (deltachat--store-columns (aref (cadr r) 0))) rows))))
+    (setq tabulated-list-format (vector (list "App" width nil) '("Author" 20 nil) '("Category" 0 nil))
+          tabulated-list-printer #'deltachat--store-print-entry
           tabulated-list-entries rows
           mode-name (format "Delta Chat apps[%d%s]" (length rows)
                             (if deltachat--store-query (concat " " deltachat--store-query) "")))

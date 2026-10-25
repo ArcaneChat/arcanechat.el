@@ -239,7 +239,9 @@ The app store (`C-c M-x`) lists the apps of `deltachat-webxdc-store`
 line of its description drawn as in a chat, then its author and category. Its index,
 icons and apps come through core, which caches them. RET downloads the app on the
 line and puts it into the draft of the chat, `i` shows its description, version,
-date, size and source, `/` searches, `g` loads the index again.
+date, size and source, `/` searches, `g` loads the index again. A card is drawn over
+its text, as in a chat, so `C-s` finds an app by its name or the first line of its
+description.
 
 The map (`C-c M-l`) is the maps app of https://github.com/deltachat/maps
 (MPL-2.0), commit a1d6d76, built into deltachat.el and handed to core as its webxdc integration,
