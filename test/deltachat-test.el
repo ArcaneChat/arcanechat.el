@@ -302,6 +302,27 @@ Timers are not started; BODY calls `deltachat--flush' itself."
         (deltachat-return)
         (should-not (or went opened))))))
 
+(ert-deftest deltachat-test-an-image-without-its-file-button ()
+  "An image shows as itself, a click on it opens it; where no image can be
+shown, its file button stands in for it."
+  (let ((msg (deltachat-test--msg 1 'text "look" 'viewType "Image" 'file "/blobs/a.png"
+                                  'fileName "sunset.png" 'fileBytes 51200))
+        (images t) opened)
+    (cl-letf (((symbol-function 'display-images-p) (lambda (&rest _) images))
+              ((symbol-function 'create-image) (lambda (file &rest _) `(image :type png :file ,file))))
+      (let ((deltachat-open-file-function (lambda (f) (setq opened f)))
+            (out (deltachat--format-message msg)))
+        (should-not (string-match-p "\\[file" out))
+        (let ((at (cl-loop for i below (length out)
+                           when (eq (car-safe (get-text-property i 'display out)) 'image) return i)))
+          (should at)
+          (with-temp-buffer
+            (insert out)
+            (push-button (1+ at))
+            (should (equal opened "/blobs/a.png")))))
+      (setq images nil)
+      (should (string-match-p "\\[file sunset.png 50k\\]" (deltachat--format-message msg))))))
+
 (ert-deftest deltachat-test-return-on-a-message-opens-its-file ()
   (let ((image (make-temp-file "sunset" nil ".png" "png")) opened)
     (unwind-protect

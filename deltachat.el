@@ -1975,16 +1975,20 @@ draw anew those that changed."
        (format "[%s %s not downloaded, C-c C-d downloads]" name size))
       ("InProgress" (format "[%s %s downloading]" name size))
       (_ (when file
-           (concat
-            (if (and (equal (alist-get 'viewType msg) "Webxdc") (derived-mode-p 'deltachat-chat-mode))
-                (deltachat--webxdc-card msg)
-              (deltachat--file-button msg))
-            (when-let* (((member (alist-get 'viewType msg) '("Image" "Gif" "Sticker")))
-                        ((and deltachat-show-images (display-images-p)))
-                        (image (ignore-errors
-                                 (create-image file nil nil :max-width deltachat-image-max-width
-                                               :max-height deltachat-image-max-height))))
-              (concat "\n" (propertize " " 'display image)))))))))
+           (let ((image (and (member (alist-get 'viewType msg) '("Image" "Gif" "Sticker"))
+                             deltachat-show-images (display-images-p)
+                             (ignore-errors
+                               (create-image file nil nil :max-width deltachat-image-max-width
+                                             :max-height deltachat-image-max-height)))))
+             (cond
+              ;; the image is enough, and a click on it opens it
+              (image (make-text-button (propertize " " 'display image) nil
+                                       'face nil 'mouse-face nil
+                                       'action (lambda (_) (funcall deltachat-open-file-function file))
+                                       'help-echo (format "%s %s, a click opens it" name size)))
+              ((and (equal (alist-get 'viewType msg) "Webxdc") (derived-mode-p 'deltachat-chat-mode))
+               (deltachat--webxdc-card msg))
+              (t (deltachat--file-button msg)))))))))
 
 (defun deltachat--name (name color)
   "Return NAME in the contact COLOR that core chose, like other clients show it.
@@ -2038,7 +2042,10 @@ It reacts the same, or takes my reaction back if it is mine."
                                             file))
                             "\n"))
          ;; an app's card starts a line of its own, its icon two lines high
-         (body (if (and (equal (alist-get 'viewType msg) "Webxdc") (string-empty-p text) file)
+         ;; an app's card or an image without text goes under the name
+         (body (if (and (string-empty-p text) file
+                        (or (equal (alist-get 'viewType msg) "Webxdc")
+                            (eq (car-safe (get-text-property 0 'display body)) 'image)))
                    (concat "\n" body)
                  body))
          (head (propertize (concat (deltachat--time (alist-get 'timestamp msg)) " ")

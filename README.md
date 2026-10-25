@@ -366,7 +366,8 @@ and `deltachat-incoming-message-functions` runs for every arriving message.
 `deltachat-enter-sends` set to nil makes RET in the input a new line,
 so that only C-RET sends.
 Images in messages are at most `deltachat-image-max-width` (320) by
-`deltachat-image-max-height` (250) pixels.
+`deltachat-image-max-height` (250) pixels, shown without a file button: a click on
+one, or RET on its message, opens it. In a terminal the file button stands in.
 `M-x customize-group RET deltachat` lists all options.
 
 
