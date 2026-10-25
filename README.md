@@ -230,7 +230,8 @@ internet past both, is taken out of the page and every frame it makes.
 The webxdc API (`sendUpdate`, `setUpdateListener`, `sendToChat`, `importFiles`,
 `joinRealtimeChannel`, `selfAddr`, `selfName`) goes through Emacs to core, so updates
 reach the chat and come back from the others; `sendToChat` offers the chats as sharing
-does, and puts what the app sends into the draft of the one chosen.
+does, and puts what the app sends into the draft of the one chosen; `s` there saves the
+app's file instead.
 Its files come from `webxdc://app/` as from a web server, so module scripts and
 `fetch()` work, as for WebAssembly. What the app logs goes to `*deltachat-log*`.
 
@@ -317,7 +318,8 @@ stopping Delta Chat or Emacs keeps the drafts of the open chats too.
 
 `C-c C-f` opens the chat list of all profiles as for forwarding: chats that cannot
 be written to, like the device chat, contact requests and groups left, are not in it.
-RET on a chat forwards there and opens it, `/` searches, TAB hides a profile, `q` cancels.
+RET on a chat forwards there and opens it, `/` searches, TAB hides a profile, `q` cancels;
+`s` saves the files instead (into a directory for several), and so it does when sharing.
 A forwarded message shows "Forwarded" over its text.
 
 `C-c C-k` (delete, with C-u for everyone), `C-c C-f` (forward) and `C-c C-s` (save)

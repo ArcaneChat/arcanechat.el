@@ -3331,8 +3331,20 @@ Timers are not started; BODY calls `deltachat--flush' itself."
                         (should (equal (alist-get 'text shared) "my score"))
                         (should (equal (alist-get 'fileName shared) "score.txt"))
                         (should (equal (with-temp-buffer (insert-file-contents (alist-get 'file shared)) (buffer-string))
-                                       "42"))))
-                    (kill-buffer list))))
+                                       "42")))
+                      ;; s saves the file instead of sending it, under its name
+                      (should (eq (lookup-key deltachat-forward-mode-map "s") #'deltachat-forward-save))
+                      (let ((dir (make-temp-file "deltachat-save" t)))
+                        (unwind-protect
+                            (progn
+                              (deltachat-forward-save dir)
+                              (should (equal (with-temp-buffer
+                                               (insert-file-contents (expand-file-name "score.txt" dir))
+                                               (buffer-string))
+                                             "42"))
+                              (should-not (assoc "send_msg" calls)))
+                          (delete-directory dir t))))
+                    (when (buffer-live-p list) (kill-buffer list)))))
             (when (processp app) (delete-process app))
             (let ((deltachat--process nil)) (kill-buffer buf))))))))
 

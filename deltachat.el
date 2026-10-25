@@ -2743,16 +2743,21 @@ a name already taken."
                                                                           (alist-get 'file msg)))))))
                                   ids))))
     (unless files (user-error "None of these messages has a file"))
-    (make-directory dir t)
-    (pcase-dolist (`(,blob . ,name) files)
-      (let ((target (expand-file-name name dir)) (n 1))
-        (while (file-exists-p target)
-          (setq target (expand-file-name (format "%s (%d)%s" (file-name-sans-extension name) (cl-incf n)
-                                                 (if (file-name-extension name) (concat "." (file-name-extension name)) ""))
-                                         dir)))
-        (copy-file blob target)))
-    (deactivate-mark)
-    (message "Saved %s to %s" (deltachat--count-of (length files) "%d file" "%d files") dir)))
+    (deltachat--copy-files files dir)))
+
+(defun deltachat--copy-files (files dir)
+  "Copy FILES, each (FILE . NAME), into DIR under their names, numbering a
+name already taken."
+  (make-directory dir t)
+  (pcase-dolist (`(,blob . ,name) files)
+    (let ((target (expand-file-name name dir)) (n 1))
+      (while (file-exists-p target)
+        (setq target (expand-file-name (format "%s (%d)%s" (file-name-sans-extension name) (cl-incf n)
+                                               (if (file-name-extension name) (concat "." (file-name-extension name)) ""))
+                                       dir)))
+      (copy-file blob target)))
+  (deactivate-mark)
+  (message "Saved %s to %s" (deltachat--count-of (length files) "%d file" "%d files") dir))
 
 (defun deltachat-download ()
   "Download the full message at point, for files not fetched automatically."
@@ -4053,6 +4058,7 @@ as after waking up, so that it reconnects right away."
   (define-key map (kbd "TAB") #'deltachat-list-toggle-profile)
   (define-key map (kbd "/") #'deltachat-forward-search)
   (define-key map (kbd "g") #'deltachat-forward-refresh)
+  (define-key map (kbd "s") #'deltachat-forward-save)
   (define-key map (kbd "q") #'deltachat-forward-cancel))
 
 (define-derived-mode deltachat-forward-mode tabulated-list-mode "Delta Chat forward"
@@ -4086,7 +4092,7 @@ written to; RET there forwards.  Return that list."
             mode-name (format "Forward %s" (deltachat--count-of (length ids) "%d message" "%d messages"))))
     (pop-to-buffer buf)
     (deltachat--refresh-list-async buf)
-    (message "RET on a chat forwards there, / searches, q cancels")
+    (message "RET on a chat forwards there, s saves the files, / searches, q cancels")
     buf))
 
 (defvar-local deltachat--share nil
@@ -4103,7 +4109,7 @@ The chat is chosen as for forwarding; nothing is sent until RET there."
     (let ((buf (deltachat-forward)))
       (with-current-buffer buf
         (setq deltachat--share msg mode-name "Share 1 message"))
-      (message "RET on a chat puts the message into its draft, / searches, q cancels")
+      (message "RET on a chat puts the message into its draft, s saves its file, / searches, q cancels")
       buf)))
 
 (defun deltachat--share-into (buf msg)
@@ -4153,6 +4159,38 @@ Sharing puts the message into the draft there instead."
   "Load the chats to forward to again."
   (interactive)
   (deltachat--refresh-list-async (current-buffer)))
+
+(defun deltachat-forward-save (target)
+  "Save the file shared, or those of the messages forwarded, to TARGET, and
+send nothing.  For several files TARGET is a directory."
+  (interactive
+   (let ((files (deltachat--forward-files)))
+     (unless files (user-error "Nothing here has a file"))
+     (list (if (cdr files)
+               (read-directory-name "Save the files to directory: ")
+             (read-file-name "Save to: " nil nil nil (cdar files))))))
+  (let ((files (deltachat--forward-files)))
+    (if (cdr files)
+        (deltachat--copy-files files target)
+      (let ((dest (if (file-directory-p target) (expand-file-name (cdar files) target) target)))
+        (copy-file (caar files) dest 1)
+        (message "Saved %s" (abbreviate-file-name dest))))
+    (quit-window t)))
+
+(defun deltachat--forward-files ()
+  "The files of what this list shares or forwards, as (FILE . NAME)."
+  (if deltachat--share
+      (let ((file (alist-get 'file deltachat--share)))
+        (and file (list (cons file (file-name-nondirectory
+                                    (or (alist-get 'fileName deltachat--share) file))))))
+    (pcase-let* ((`(,account . ,ids) deltachat--forward)
+                 (msgs (and ids (deltachat-call-sync "get_messages" account (vconcat ids)))))
+      (delq nil (mapcar (lambda (id)
+                          (let ((msg (deltachat--lookup msgs id)))
+                            (when (alist-get 'file msg)
+                              (cons (alist-get 'file msg)
+                                    (file-name-nondirectory (or (alist-get 'fileName msg) (alist-get 'file msg)))))))
+                        ids)))))
 
 (defun deltachat-forward-cancel ()
   "Forward nothing."
@@ -4998,7 +5036,7 @@ when it ended."
     (with-current-buffer (deltachat--forward-list account nil)
       (setq deltachat--share shared mode-name "Share from the app"))
     (select-frame-set-input-focus (selected-frame))
-    (message "RET on a chat puts what the app sends into its draft, q cancels")))
+    (message "RET on a chat puts what the app sends into its draft, s saves its file, q cancels")))
 
 ;;;; Calls
 ;;

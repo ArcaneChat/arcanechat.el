@@ -725,6 +725,27 @@
           (dolist (group groups) (should-not (memql group left))))
         (deltachat-e2e--wait "the list without them" (lambda () (not (deltachat-e2e--in-list list "Fay" "one  "))))))))
 
+(ert-deftest deltachat-e2e-save-from-the-forward-list ()
+  "s in the list to forward to saves the files of the messages instead."
+  (deltachat-e2e--with-dir
+    (deltachat-start)
+    (let* ((fay (deltachat-create-profile deltachat-e2e-relay "Fay"))
+           (self (deltachat-call-sync "create_chat_by_contact_id" fay 1))
+           (a (expand-file-name "a.txt" dir)) (b (expand-file-name "b.txt" dir))
+           (out (expand-file-name "out" dir)))
+      (with-temp-file a (insert "first"))
+      (with-temp-file b (insert "second"))
+      (let ((ids (list (deltachat-call-sync "send_msg" fay self `((file . ,a) (filename . "a.txt")))
+                       (deltachat-call-sync "send_msg" fay self `((file . ,b) (filename . "b.txt"))))))
+        (with-current-buffer (deltachat--forward-list fay ids)
+          (deltachat-forward-save out))
+        (should (equal (directory-files out nil "txt") '("a.txt" "b.txt")))
+        (should (equal (with-temp-buffer (insert-file-contents (expand-file-name "b.txt" out)) (buffer-string))
+                       "second"))
+        ;; nothing was forwarded
+        (should (= 2 (length (deltachat-call-sync "get_message_ids" fay self :false :false))))
+        (should-not (get-buffer "*dc forward*"))))))
+
 (ert-deftest deltachat-e2e-forward-across-profiles ()
   (deltachat-e2e--with-dir
     (deltachat-start)
