@@ -2797,6 +2797,7 @@ a name already taken."
   (define-key map (kbd "P") #'deltachat-list-proxies)
   (define-key map (kbd "G") #'deltachat-list-media)
   (define-key map (kbd "V") #'deltachat-list-info)
+  (define-key map (kbd "L") #'deltachat-list-map)
   (define-key map (kbd "p") #'deltachat-list-pin)
   (define-key map (kbd "r") #'deltachat-list-toggle-read)
   (define-key map (kbd "*") #'deltachat-list-mark)
@@ -5128,16 +5129,34 @@ A long click on the map sends a place with a label to the chat.  It is the
 maps app of Delta Chat, which core makes the profile's map and lets reach
 the internet, for the map tiles."
   (interactive)
-  (let ((account deltachat--account) (chat deltachat--chat))
-    (unless (equal (deltachat-call-sync "get_config" account "ui.emacs_maps_version") deltachat--maps-version)
-      (let ((file (expand-file-name "maps.xdc" (make-temp-file "deltachat-maps-" t))))
-        (let ((coding-system-for-write 'no-conversion))
-          (write-region (base64-decode-string deltachat--maps-xdc) nil file nil 'silent))
-        (deltachat-call-sync "set_webxdc_integration" account file)
-        (deltachat-call-sync "set_config" account "ui.emacs_maps_version" deltachat--maps-version)))
-    (let ((msg (deltachat-call-sync "init_webxdc_integration" account chat)))
-      (unless msg (user-error "Core has no map for this profile"))
-      (deltachat--open-app account msg))))
+  (deltachat--open-map deltachat--account deltachat--chat))
+
+(defun deltachat-list-map ()
+  "Open the map of the profile on this line: the places of all its chats."
+  (interactive)
+  (deltachat--open-map (deltachat--list-profile-at-point) :null))
+
+(defvar deltachat--map-chats nil
+  "The chat the map of each profile shows, as (ACCOUNT . CHAT).")
+
+(defun deltachat--open-map (account chat)
+  "Open the map of CHAT of ACCOUNT, or of the whole profile for :null CHAT.
+A profile has one map, which core tells what chat it shows; open for
+another chat, it starts again for this one."
+  (unless (equal (deltachat-call-sync "get_config" account "ui.emacs_maps_version") deltachat--maps-version)
+    (let ((file (expand-file-name "maps.xdc" (make-temp-file "deltachat-maps-" t))))
+      (let ((coding-system-for-write 'no-conversion))
+        (write-region (base64-decode-string deltachat--maps-xdc) nil file nil 'silent))
+      (deltachat-call-sync "set_webxdc_integration" account file)
+      (deltachat-call-sync "set_config" account "ui.emacs_maps_version" deltachat--maps-version)))
+  (let ((msg (deltachat-call-sync "init_webxdc_integration" account chat)))
+    (unless msg (user-error "Core has no map for this profile"))
+    (let ((proc (gethash (cons account msg) deltachat--apps)))
+      (when (and (processp proc) (not (equal (alist-get account deltachat--map-chats) chat)))
+        (delete-process proc)
+        (remhash (cons account msg) deltachat--apps)))
+    (setf (alist-get account deltachat--map-chats) chat)
+    (deltachat--open-app account msg)))
 
 ;;;; The app store
 

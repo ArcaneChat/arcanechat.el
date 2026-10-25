@@ -92,6 +92,7 @@ In the chat list:
 | S         | save a backup of the profile on the line into a directory, to import on another device |
 | T         | add a second device: a QR code to scan with "Add as Second Device" on the other one, which then gets the profile; q stops |
 | V         | what core says about the profile on the line (get_info): versions, connection, database, settings; the storage report follows when ready |
+| L         | the map of the profile on the line, with the places of all its chats |
 | G         | the media of all chats of the profile on the line: images, videos, audio, apps or files, as `C-c M-m` in a chat |
 | P         | the proxies of the profile on the line; there RET uses one, or on the one in use turns proxies off, `a` adds one and uses it, `d` removes |
 | D         | delete the profile on the line with all its chats, after asking |
@@ -245,6 +246,8 @@ The map (`C-c M-l`) is the maps app of https://github.com/deltachat/maps
 so it shows the locations shared in the chat; a place picked on it (right click,
 a label, Send) goes to the chat as a location message. Unlike any other app it
 gets the internet, for the OpenStreetMap tiles, since core marks it so.
+`L` in the chat list opens the map of the whole profile. A profile has one map,
+which core tells what chat it shows, so opened for another chat it starts again.
 
 A voice message (`C-c M-v`) is recorded by the same Python with PySide6, from the
 default microphone, as AAC in an .m4a file, which every Delta Chat plays; the small

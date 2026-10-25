@@ -1557,7 +1557,18 @@ it sends shows in the chat; it needs DELTACHAT_TEST_WEBXDC_PYTHON."
                                                                                               :false :false)))))
                                60)
           ;; opened again: the same map comes to the front
-          (with-current-buffer buf (should (eq (deltachat-open-map) map))))))))
+          (with-current-buffer buf (should (eq (deltachat-open-map) map))))
+        ;; the chat list opens the map of the whole profile: the same app,
+        ;; started again, since core now gives it the places of all chats
+        (let ((all (cl-letf (((symbol-function 'deltachat--list-profile-at-point) (lambda () fay)))
+                     (deltachat-list-map))))
+          (should (process-live-p all))
+          (should-not (process-live-p map))
+          ;; and the chat's map again replaces it
+          (with-current-buffer buf (setq map (deltachat-open-map)))
+          (should (process-live-p map))
+          (should-not (process-live-p all))
+          (delete-process map))))))
 
 (ert-deftest deltachat-e2e-two-profiles-chat ()
   (deltachat-e2e--with-dir
