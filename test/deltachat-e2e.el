@@ -725,6 +725,33 @@
           (dolist (group groups) (should-not (memql group left))))
         (deltachat-e2e--wait "the list without them" (lambda () (not (deltachat-e2e--in-list list "Fay" "one  "))))))))
 
+(ert-deftest deltachat-e2e-another-accounts-dir-for-a-while ()
+  "C-u M-x deltachat opens another accounts directory, closing the one open,
+and back again; nothing is saved."
+  (deltachat-e2e--with-dir
+    (deltachat-start)
+    (let* ((fay (deltachat-create-profile deltachat-e2e-relay "Fay"))
+           (first deltachat-accounts-dir)
+           (other (expand-file-name "other/" dir))
+           (chat (deltachat-open-chat fay (deltachat-call-sync "create_chat_by_contact_id" fay 1)))
+           (answer other) saved)
+      (cl-letf (((symbol-function 'read-file-name) (lambda (_p _d default &rest _) default))
+                ((symbol-function 'read-directory-name) (lambda (&rest _) answer))
+                ((symbol-function 'yes-or-no-p) #'always)
+                ((symbol-function 'customize-save-variable) (lambda (&rest args) (push args saved))))
+        (deltachat '(4))
+        ;; the other directory, empty: no Fay, her chat closed
+        (should (equal deltachat-accounts-dir other))
+        (should (process-live-p deltachat--process))
+        (should-not (buffer-live-p chat))
+        (should-not (deltachat--accounts))
+        (should (file-directory-p other))
+        ;; and back
+        (setq answer first)
+        (deltachat '(4))
+        (should (equal (mapcar #'cdr (deltachat--accounts)) '("Fay")))
+        (should-not saved)))))
+
 (ert-deftest deltachat-e2e-copy-the-text ()
   (deltachat-e2e--with-dir
     (deltachat-start)

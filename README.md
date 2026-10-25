@@ -42,6 +42,10 @@ The chat list buffer `*deltachat*` holds the connection, as ERC's server buffer 
 killing it asks whether to stop the running server, and so does killing Emacs.
 Either, or `M-x deltachat-quit`, stops the server cleanly;
 the chat list then says `stopped` in its mode line, and `M-x deltachat` starts it again.
+`C-u M-x deltachat` asks for deltachat-rpc-server and the accounts directory, offering
+the ones set, and uses them for this session only, saving nothing: a way to open
+another accounts directory for a while. Delta Chat running on another directory is
+closed first, with its chats and apps, after asking.
 
 
 ## Updating

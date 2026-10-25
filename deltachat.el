@@ -6583,11 +6583,54 @@ m marks, u unmarks, RET adds the marked ones or the one at point.
       (message "Added %s" (string-join names ", ")))))
 
 ;;;###autoload
-(defun deltachat ()
-  "Start Delta Chat and show the chat list."
-  (interactive)
+(defun deltachat (&optional ask)
+  "Start Delta Chat and show the chat list.
+With prefix argument ASK, ask for deltachat-rpc-server and the accounts
+directory first, offering the ones set, and use them for this session
+only, as to open another accounts directory for a while; Delta Chat
+running on another one is closed for it."
+  (interactive "P")
+  (when ask (deltachat--ask-for-this-session))
   (deltachat--maybe-network)
   (deltachat-list))
+
+(defvar deltachat--apps)
+
+(defun deltachat--ask-for-this-session ()
+  "Ask for the server program and the accounts directory, for this session."
+  (let* ((current (ignore-errors (deltachat--server-program)))
+         (program (expand-file-name
+                   (read-file-name "deltachat-rpc-server: " (and current (file-name-directory current))
+                                   current t (and current (file-name-nondirectory current)))))
+         (old (and deltachat-accounts-dir (file-name-as-directory (expand-file-name deltachat-accounts-dir))))
+         (dir (file-name-as-directory
+               (expand-file-name
+                (read-directory-name "Accounts directory for Delta Chat: "
+                                     (or old (file-name-as-directory (locate-user-emacs-file "deltachat")))
+                                     old)))))
+    (unless (and (file-executable-p program) (not (file-directory-p program)) (deltachat--runs-p program))
+      (user-error "%s does not run as deltachat-rpc-server" program))
+    (when (and (process-live-p deltachat--process)
+               (not (and (equal dir old) (equal program current))))
+      (unless (yes-or-no-p (format "Close Delta Chat on %s to open %s? " (abbreviate-file-name (or old "?"))
+                                   (abbreviate-file-name dir)))
+        (user-error "Cancelled"))
+      (deltachat--close-everything))
+    ;; for this session: nothing is saved
+    (setq deltachat-rpc-server program
+          deltachat-accounts-dir dir)))
+
+(defun deltachat--close-everything ()
+  "Stop the server and close what shows its profiles: chats, lists, apps."
+  (deltachat-quit)
+  (maphash (lambda (_key proc) (when (processp proc) (delete-process proc))) deltachat--apps)
+  (clrhash deltachat--apps)
+  (dolist (buf (buffer-list))
+    (when (string-prefix-p "deltachat-" (symbol-name (buffer-local-value 'major-mode buf)))
+      (kill-buffer buf)))
+  (clrhash deltachat--buffers)
+  (clrhash deltachat--account-infos)
+  (setq deltachat--accounts nil))
 
 ;;;; The maps app
 ;;
