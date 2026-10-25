@@ -1014,6 +1014,8 @@ the internet closed.  It needs DELTACHAT_TEST_WEBXDC_PYTHON, a Python with PySid
           (progn
             ;; it sees the API, sends an update, which reaches core and comes back
             (deltachat-e2e--wait "the API in the app" (lambda () (funcall logged "api object Fay")) 120)
+            ;; a window of its own in the task bar, with the app's icon
+            (should (funcall logged "window deltachat-test-app with its icon"))
             (deltachat-e2e--wait "the update in core"
                                  (lambda () (string-match-p "clicks" (deltachat-call-sync "get_webxdc_status_updates"
                                                                                           fay app 0))))

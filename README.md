@@ -239,6 +239,9 @@ does, and puts what the app sends into the draft of the one chosen; `s` there sa
 app's file instead.
 Its files come from `webxdc://app/` as from a web server, so module scripts and
 `fetch()` work, as for WebAssembly. What the app logs goes to `*deltachat-log*`.
+Each app's window has the app's icon and a name of its own, so the task bar shows the
+apps apart (WM_CLASS `deltachat-NAME` on X11, the same app id on Wayland, where some
+desktops show an icon only for an app id that has a .desktop file).
 
 The app store (`C-c M-x`) lists the apps of `deltachat-webxdc-store`
 (https://apps.testrun.org/xdcget-lock.json): each with its icon, name and the first

@@ -3369,7 +3369,9 @@ ones set offered, and saves nothing; Delta Chat on another one is closed."
                   (let ((config (json-parse-string (nth 3 command) :object-type 'alist)))
                     (should (equal (alist-get 'selfAddr config) "abc@x"))
                     (should (equal (alist-get 'selfName config) "Fay"))
-                    (should (equal (alist-get 'title config) "Poll"))))
+                    (should (equal (alist-get 'title config) "Poll"))
+                    ;; its name tells the windows of the apps apart
+                    (should (equal (alist-get 'name config) "Poll"))))
                 ;; again: its window comes to the front
                 (deltachat-open-app)
                 (should (equal (car sent) "{\"op\":\"raise\"}\n"))

@@ -4484,6 +4484,26 @@ mimetypes.add_type('application/wasm', '.wasm')
 mimetypes.add_type('text/javascript', '.mjs')
 
 
+def window_icon(files, config, calling):
+    from PySide6.QtGui import QIcon, QPixmap
+    data = None
+    if calling:
+        if config.get('avatar'):
+            with open(config['avatar'], 'rb') as f:
+                data = f.read()
+    else:
+        for name in ('icon.png', 'icon.jpg'):
+            try:
+                data = files.read(name)
+                break
+            except KeyError:
+                pass
+    pixmap = QPixmap()
+    if data and pixmap.loadFromData(data):
+        return QIcon(pixmap)
+    return None
+
+
 def emit(message):
     sys.stdout.write(json.dumps(message) + NL)
     sys.stdout.flush()
@@ -4830,8 +4850,15 @@ def main():
     flags = QWebEngineUrlScheme.Flag
     scheme.setFlags(flags.SecureScheme | flags.CorsEnabled | flags.FetchApiAllowed)
     QWebEngineUrlScheme.registerScheme(scheme)
-    # the Chromium switches go on the command line, where Qt WebEngine reads them
-    app = QApplication(sys.argv[:1] + ([] if internet else CHROMIUM))
+    # a name of its own, so that the task bar shows each app apart, not
+    # all of them as one python3 (WM_CLASS on X11, the app id on Wayland)
+    name = config.get('name') or config['title']
+    QApplication.setApplicationName(name)
+    app_id = 'deltachat-' + ''.join(c if c.isalnum() else '-' for c in name.lower())
+    QApplication.setDesktopFileName(app_id)
+    # the Chromium switches go on the command line, where Qt WebEngine reads
+    # them; the first word is the program, the first part of WM_CLASS
+    app = QApplication([app_id] + ([] if internet else CHROMIUM))
     if not internet:
         # whatever finds a way past the interceptor meets a proxy that is not there
         QNetworkProxy.setApplicationProxy(QNetworkProxy(QNetworkProxy.ProxyType.Socks5Proxy, '127.0.0.1', 9))
@@ -4880,6 +4907,12 @@ def main():
 
     window = Window()
     window.setWindowTitle(config['title'])
+    # the icon of the app, or the image of the chat called
+    icon = window_icon(files, config, calling)
+    if icon:
+        app.setWindowIcon(icon)
+        window.setWindowIcon(icon)
+    emit({'op': 'console', 'text': 'window ' + app_id + (' with its icon' if icon else ' without an icon')})
     window.resize(480, 720)
     view = QWebEngineView(window)
     page = Page(profile, view)
@@ -4963,6 +4996,7 @@ An app core grants the internet, like the maps, gets it; others never."
                                                    (and doc (not (string-empty-p doc)) doc))))
                                  " - "))
              (config `((title . ,title)
+                       (name . ,(or (alist-get 'name info) title))
                        (selfAddr . ,(alist-get 'selfAddr info))
                        (selfName . ,(or (deltachat-call-sync "get_config" account "displayname")
                                         (alist-get 'selfAddr info)))
