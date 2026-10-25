@@ -820,6 +820,7 @@ It shows above the prompt.")
   (define-key map (kbd "C-c C-a") #'deltachat-attach)
   (define-key map (kbd "C-c C-e") #'deltachat-react)
   (define-key map (kbd "C-c C-w") #'deltachat-edit)
+  (define-key map (kbd "C-c M-w") #'deltachat-copy-text)
   (define-key map (kbd "C-c C-k") #'deltachat-delete)
   (define-key map (kbd "C-c C-o") #'deltachat-open-attachment)
   (define-key map (kbd "C-c C-s") #'deltachat-save-attachment)
@@ -2645,6 +2646,20 @@ this is a plain reply."
   (interactive (list (read-string "Reaction (empty removes): " nil nil "👍")))
   (deltachat-call-sync "send_reaction" deltachat--account (deltachat--msg-at-point)
                        (if (string-empty-p reaction) [] (vector reaction))))
+
+(defun deltachat-copy-text ()
+  "Copy the text of the message at point, or of the marked ones, or of those
+in the region, to the kill ring and the clipboard; several apart by a line."
+  (interactive)
+  (let* ((ids (deltachat--msg-targets))
+         (msgs (deltachat-call-sync "get_messages" deltachat--account (vconcat ids)))
+         (texts (delq nil (mapcar (lambda (id) (let ((text (alist-get 'text (deltachat--lookup msgs id))))
+                                                 (and text (not (string-empty-p text)) text)))
+                                  ids))))
+    (unless texts (user-error (if (cdr ids) "These messages have no text" "This message has no text")))
+    (kill-new (string-join texts "\n\n"))
+    (deactivate-mark)
+    (message "Copied the text of %s" (deltachat--count-of (length texts) "%d message" "%d messages"))))
 
 (defun deltachat-edit (text)
   "Replace the text of my message at point with TEXT, for everyone."

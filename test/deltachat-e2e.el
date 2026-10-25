@@ -725,6 +725,20 @@
           (dolist (group groups) (should-not (memql group left))))
         (deltachat-e2e--wait "the list without them" (lambda () (not (deltachat-e2e--in-list list "Fay" "one  "))))))))
 
+(ert-deftest deltachat-e2e-copy-the-text ()
+  (deltachat-e2e--with-dir
+    (deltachat-start)
+    (let* ((fay (deltachat-create-profile deltachat-e2e-relay "Fay"))
+           (self (deltachat-call-sync "create_chat_by_contact_id" fay 1))
+           (kill-ring nil) (interprogram-cut-function nil))
+      (deltachat-call-sync "misc_send_text_message" fay self "buy milk\nand bread 🍞")
+      (let ((buf (deltachat-open-chat fay self)))
+        (deltachat-e2e--wait "the message" (lambda () (deltachat-e2e--has buf "buy milk")))
+        (with-current-buffer buf
+          (deltachat-e2e--goto buf "and bread")
+          (deltachat-copy-text)
+          (should (equal (current-kill 0) "buy milk\nand bread 🍞")))))))
+
 (ert-deftest deltachat-e2e-save-from-the-forward-list ()
   "s in the list to forward to saves the files of the messages instead."
   (deltachat-e2e--with-dir

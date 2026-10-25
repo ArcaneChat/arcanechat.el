@@ -1255,6 +1255,35 @@ Timers are not started; BODY calls `deltachat--flush' itself."
               (should (string-match-p "message 3\n \n> draft\\'" (buffer-string))))
           (kill-buffer buf))))))
 
+(ert-deftest deltachat-test-copy-the-text ()
+  (defvar deltachat-test--msgs)
+  (let ((deltachat-test--msgs (list (deltachat-test--msg 1 'text "first line\nsecond line")
+                                    (deltachat-test--msg 2 'text "hello")
+                                    (deltachat-test--msg 3 'text "" 'viewType "Image" 'file "/blobs/a.jpg")))
+        (kill-ring nil) (interprogram-cut-function nil))
+    (deltachat-test--with-server (deltachat-test--answers 'deltachat-test--msgs)
+      (let ((buf (deltachat--chat-buffer 1 10 t)))
+        (unwind-protect
+            (with-current-buffer buf
+              (should (eq (lookup-key deltachat-chat-mode-map (kbd "C-c M-w")) #'deltachat-copy-text))
+              ;; the text of the message at point, all of it, without time or name
+              (goto-char (point-min))
+              (search-forward "second")
+              (deltachat-copy-text)
+              (should (equal (current-kill 0) "first line\nsecond line"))
+              ;; those in the region, a line apart; one without text is left out
+              (transient-mark-mode 1)
+              (goto-char (point-min))
+              (set-mark (point))
+              (goto-char (car (deltachat--message-region 3)))
+              (goto-char (cdr (deltachat--message-region 3)))
+              (deltachat-copy-text)
+              (should (equal (current-kill 0) "first line\nsecond line\n\nhello"))
+              ;; an image without text has nothing to copy
+              (goto-char (car (deltachat--message-region 3)))
+              (should-error (deltachat-copy-text) :type 'user-error))
+          (let ((deltachat--process nil)) (kill-buffer buf)))))))
+
 (ert-deftest deltachat-test-incoming-elsewhere-is-tracked ()
   (defvar deltachat-test--msgs)
   (let ((deltachat-test--msgs (list (deltachat-test--msg 1))) seen)
