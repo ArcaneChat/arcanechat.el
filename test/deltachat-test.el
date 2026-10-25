@@ -4080,6 +4080,81 @@ saved or deleted together."
     (should (string-match-p "<image/>" both))
     (should (equal (plist-get (cdr image) :data) "<svg width=\"120\" height=\"120\"><image/></svg>"))))
 
+(ert-deftest deltachat-test-media-thumbnails-made-once ()
+  "Images show from their kept thumbnails; those not made yet are gray
+squares until the helper made them.  The newest show first, the others once
+core has them ready."
+  (let* ((deltachat-accounts-dir (make-temp-file "deltachat-acc" t))
+         (deltachat-webxdc-python '("/usr/bin/python3"))
+         (deltachat--media-first 1)
+         (made (deltachat--thumb-file "/blobs/old.jpg"))
+         sent filter started)
+    (make-directory (file-name-directory made) t)
+    (write-region "jpeg" nil made nil 'silent)
+    (deltachat-test--with-server
+        (lambda (method params)
+          (pcase method
+            ("get_chat_media" '(5 6 7 8))
+            ("get_messages"
+             (cl-loop for id across (nth 1 params)
+                      collect (cons (intern (number-to-string id))
+                                    (deltachat-test--msg id 'viewType "Image"
+                                                         'file (pcase id (7 "/blobs/old.jpg") (8 "/blobs/new.jpg")
+                                                                 (_ (format "/blobs/%d.jpg" id)))
+                                                         'fileName (format "%d.jpg" id)))))))
+      (cl-letf (((symbol-function 'read-multiple-choice) (lambda (&rest _) '(?i)))
+                ((symbol-function 'display-images-p) #'always)
+                ((symbol-function 'image-type-available-p) #'always)
+                ((symbol-function 'create-image) (lambda (data &rest props) `(image :type svg :data ,data ,@props)))
+                ((symbol-function 'make-process)
+                 (lambda (&rest args) (setq started args filter (plist-get args :filter))
+                   (make-pipe-process :name "fake-thumbs" :noquery t)))
+                ((symbol-function 'process-send-string) (lambda (_ s) (push s sent))))
+        (let ((buf (deltachat--media 1 nil "Fay" nil)))
+          (unwind-protect
+              (with-current-buffer buf
+                (let ((shows (lambda (id) (plist-get (cdr (get-text-property
+                                                            (save-excursion
+                                                              (goto-char (point-min))
+                                                              (prop-match-beginning
+                                                               (text-property-search-forward 'deltachat-msg id t)))
+                                                            'display))
+                                                      :data))))
+                  ;; the newest asked first on its own, the other after
+                  (should (equal (mapcar #'cdr (seq-filter (lambda (c) (equal (car c) "get_messages")) (reverse calls)))
+                                 '((1 [8]) (1 [7 6 5]))))
+                  ;; the thumbnails of those that came later are asked for too
+                  (should (equal (sort (mapcar (lambda (j) (alist-get 'src (json-parse-string j :object-type 'alist))) sent)
+                                       #'string<)
+                                 '("/blobs/5.jpg" "/blobs/6.jpg" "/blobs/new.jpg")))
+                  ;; gray squares side by side are each one of their own: the
+                  ;; same object for two would show as one
+                  (let ((at (lambda (id) (save-excursion
+                                           (goto-char (point-min))
+                                           (prop-match-beginning (text-property-search-forward 'deltachat-msg id t))))))
+                    (should (equal (get-text-property (funcall at 6) 'display)
+                                   (get-text-property (funcall at 5) 'display)))
+                    (should-not (eq (get-text-property (funcall at 6) 'display)
+                                    (get-text-property (funcall at 5) 'display))))
+                  ;; the one made before shows from its thumbnail at once
+                  (should (string-match-p (file-name-nondirectory made) (funcall shows 7)))
+                  ;; the other is gray, and the helper is asked to make it
+                  (should (string-match-p "fill=\"#808080\"" (funcall shows 8)))
+                  (should (equal (plist-get (json-parse-string (car (last (plist-get started :command)))
+                                                               :object-type 'plist)
+                                            :mode)
+                                 "thumbs"))
+                  (let ((job (json-parse-string (car (last sent)) :object-type 'alist)))
+                    (should (equal (alist-get 'src job) "/blobs/new.jpg"))
+                    (should (equal (alist-get 'dst job) (deltachat--thumb-file "/blobs/new.jpg")))
+                    ;; made, it shows
+                    (funcall filter nil (concat (json-serialize `((op . "thumb") (src . "/blobs/new.jpg")
+                                                                  (dst . ,(alist-get 'dst job)) (ok . t)))
+                                                "\n"))
+                    (should (string-match-p (file-name-nondirectory (alist-get 'dst job)) (funcall shows 8))))))
+            (kill-buffer buf)
+            (delete-directory deltachat-accounts-dir t)))))))
+
 (ert-deftest deltachat-test-media-periods ()
   "The media are under when they were sent, the older by month."
   (let ((now (encode-time (list 0 0 12 25 10 2026 nil -1 nil)))

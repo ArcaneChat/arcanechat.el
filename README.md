@@ -273,7 +273,12 @@ of the line, in a column. When the window gets wider or narrower, the list is dr
 anew for it. Gray headings group them by when they were sent: Today, Yesterday, Last week (the 7 days before today),
 This month, Last month, then by month, like August, 2026. RET opens one, a video or
 audio in its application (in the chat too), or runs an app; `C-c C-x` opens it in its application, `j` goes to its message in the chat,
-`n` and `p` to the next and previous. The image at point has a blue frame, an app or
+`n` and `p` to the next and previous. The thumbnails are made once, small square
+files in `thumbnails` next to the profiles, by the Python with PySide6 the apps
+use; a gray square stands in until its thumbnail is made, the newest first, and
+the newest 300 show before core has the others ready. Without that Python, or with
+`deltachat-thumbnails` set to nil, each thumbnail is drawn from the whole image,
+which is slow for many big photos. The image at point has a blue frame, an app or
 file at point its line highlighted, and those in the region are tinted blue;
 `s` (or `C-c C-s`) saves the file at point or those in the region, into a directory
 for several, and `d` (or `C-c C-k`) deletes their messages, for everyone with `C-u`.

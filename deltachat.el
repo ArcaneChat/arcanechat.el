@@ -4173,7 +4173,9 @@ Sharing puts the message into the draft there instead."
 # FILE is the app, a .xdc, or with mode call in CONFIG the calls web app,
 # one .html file, which gets WebRTC, the camera and the microphone; with
 # mode record, FILE is where a voice message is recorded to, as AAC in .m4a,
-# which every Delta Chat plays.
+# which every Delta Chat plays; with mode thumbs, it reads lines with a
+# src and a dst from stdin and writes a square thumbnail of each image src
+# to dst.
 # It shows the app in a sandboxed Qt WebEngine view: the files come from
 # the zip under the webxdc: scheme, every other request is blocked, and
 # WebRTC has no way out.  The webxdc API is a script in the page that
@@ -4718,10 +4720,55 @@ def read_emacs_record(finish):
     finish(False)
 
 
+def main_thumbs(config):
+    # the JPEG reader decodes at an eighth of the size if that is enough,
+    # which takes a photo of a phone milliseconds instead of a tenth of a second
+    from PySide6.QtCore import QCoreApplication, QRect, QSize
+    from PySide6.QtGui import QImageReader
+    app = QCoreApplication(sys.argv[:1])
+    side = int(config.get('side') or 120)
+    for line in sys.stdin:
+        if not line.strip():
+            continue
+        job = json.loads(line)
+        src, dst = job['src'], job['dst']
+        ok = False
+        try:
+            reader = QImageReader(src)
+            reader.setAutoTransform(True)
+            size = reader.size()
+            if size.isValid() and size.width() > 0 and size.height() > 0:
+                scale = max(side / size.width(), side / size.height())
+                if scale < 1:
+                    reader.setScaledSize(QSize(max(side, round(size.width() * scale)),
+                                               max(side, round(size.height() * scale))))
+            image = reader.read()
+            if not image.isNull():
+                # the middle, cut to a square
+                small = min(image.width(), image.height())
+                image = image.copy(QRect((image.width() - small) // 2, (image.height() - small) // 2,
+                                         small, small))
+                if small != side:
+                    image = image.scaled(side, side, Qt.AspectRatioMode.IgnoreAspectRatio,
+                                         Qt.TransformationMode.SmoothTransformation)
+                os.makedirs(os.path.dirname(dst), exist_ok=True)
+                part = dst + '.part'
+                kind = 'PNG' if image.hasAlphaChannel() else 'JPG'
+                if image.save(part, kind, 85):
+                    os.replace(part, dst)
+                    ok = True
+        except Exception as e:
+            emit({'op': 'console', 'text': 'thumbnail of ' + src + ': ' + str(e)})
+        emit({'op': 'thumb', 'src': src, 'dst': dst, 'ok': ok})
+    return 0
+
+
 def main():
     path, config = sys.argv[1], json.loads(sys.argv[2])
     if config.get('mode') == 'record':
         sys.exit(main_record(path, config))
+    if config.get('mode') == 'thumbs':
+        sys.exit(main_thumbs(config))
     calling = config.get('mode') == 'call'
     internet = bool(config.get('internet'))
     scheme = QWebEngineUrlScheme(b'webxdc')
@@ -4811,7 +4858,8 @@ def main():
 
 main()
 "
-  "The Python program that runs one app or call, or records a voice message.")
+  "The Python program that runs one app or call, records a voice message,
+or makes thumbnails.")
 
 (defvar deltachat--apps (make-hash-table :test #'equal)
   "The running apps, (ACCOUNT . MSG) to their process.")
@@ -4837,7 +4885,8 @@ main()
 (defun deltachat--webxdc-helper-file ()
   (unless (and deltachat--webxdc-helper-file (file-exists-p deltachat--webxdc-helper-file))
     (setq deltachat--webxdc-helper-file
-          (make-temp-file "deltachat-webxdc-" nil ".py" deltachat--webxdc-helper)))
+          (let ((inhibit-message t))
+            (make-temp-file "deltachat-webxdc-" nil ".py" deltachat--webxdc-helper))))
   deltachat--webxdc-helper-file)
 
 (defun deltachat-open-app ()
@@ -5848,7 +5897,19 @@ does for a chat."
 
 (defvar-local deltachat--media-width nil "The width this media list was drawn for.")
 
+(defvar-local deltachat--media-thumb-at nil
+  "Where each thumbnail of this media list wanted is, by its file: positions.")
+
+(defvar-local deltachat--media-thumbs nil
+  "The process making the thumbnails of this media list.")
+
+(defvar-local deltachat--media-thumbs-sent nil
+  "The files whose thumbnails the process was asked for and has not made yet.")
+
 (defvar-local deltachat--media-redraw nil "The timer that draws this media list anew.")
+
+(defconst deltachat--media-first 300
+  "How many of the newest media a list shows before core has the others ready.")
 
 (defun deltachat--media (account chat title kind)
   "Show the media of KIND of CHAT of ACCOUNT, or of all its chats for nil.
@@ -5862,19 +5923,32 @@ TITLE names the buffer."
          (types (cddr kind))
          (ids (deltachat-call-sync "get_chat_media" account (or chat :null) (car types)
                                    (or (nth 1 types) :null) (or (nth 2 types) :null)))
-         (msgs (and ids (deltachat-call-sync "get_messages" account (vconcat ids))))
+         ;; core gives them oldest first; the newest come first here, and
+         ;; the first of them are shown before core has the others ready
+         (newest (reverse ids))
+         (first (seq-take newest deltachat--media-first))
+         (rest (nthcdr deltachat--media-first newest))
+         (msgs (and ids (deltachat-call-sync "get_messages" account (vconcat first))))
          (buf (get-buffer-create (format "*dc %s: %s*" (cadr kind) title))))
     (unless ids (user-error "No %s in %s" (cadr kind) (if chat "this chat" title)))
     (with-current-buffer buf
+      (when (processp deltachat--media-thumbs) (delete-process deltachat--media-thumbs))
       (deltachat-media-mode)
       (setq deltachat--account account deltachat--chat chat
-            ;; core gives them oldest first; the newest comes first here
             deltachat--media-shown
-            (cons kind (delq nil (mapcar (lambda (id) (deltachat--lookup msgs id)) (reverse ids))))
+            (cons kind (delq nil (mapcar (lambda (id) (deltachat--lookup msgs id)) first)))
             deltachat--media-apps (make-hash-table))
       (add-hook 'window-size-change-functions #'deltachat--media-resized nil t))
     (pop-to-buffer buf)
     (deltachat--media-draw buf (get-buffer-window buf))
+    (when rest
+      (deltachat-call "get_messages" (list account (vconcat rest))
+                      (lambda (more)
+                        (when (buffer-live-p buf)
+                          (with-current-buffer buf
+                            (nconc deltachat--media-shown
+                                   (delq nil (mapcar (lambda (id) (deltachat--lookup more id)) rest))))
+                          (deltachat--media-draw buf (get-buffer-window buf))))))
     buf))
 
 (defun deltachat--media-resized (window)
@@ -5912,6 +5986,8 @@ on its files: the one at its top, under its heading if it is the first of
 it, and the one point is on."
   (with-current-buffer buf
     (let* ((inhibit-read-only t)
+           ;; thousands of images make much garbage at once
+           (gc-cons-threshold (max gc-cons-threshold (* 64 1024 1024)))
            (kind (car deltachat--media-shown))
            (msgs (cdr deltachat--media-shown))
            (here (get-text-property (point) 'deltachat-msg))
@@ -5928,7 +6004,8 @@ it, and the one point is on."
                         (list w (deltachat--media-at start) (get-text-property (window-point w) 'deltachat-msg))))
                     all))
            (width (if window (window-body-width window) 80)))
-      (setq deltachat--media-width width)
+      (setq deltachat--media-width width
+            deltachat--media-thumb-at (list nil))
       (erase-buffer)
       ;; under a heading for when they were sent: Today, ..., August, 2026
       (dolist (group (seq-group-by (lambda (msg) (deltachat--media-period (alist-get 'timestamp msg))) msgs))
@@ -5963,7 +6040,8 @@ it, and the one point is on."
                                   (forward-line -1))
                                 (point))))
           (set-window-point (car w) (or on (point)))))
-      (deltachat--media-highlight))))
+      (deltachat--media-highlight)
+      (deltachat--make-thumbs buf))))
 
 (defun deltachat--media-props (msg)
   "Return the text properties that make the commands on files work on MSG."
@@ -6115,8 +6193,49 @@ and summary cut to fit COLUMNS."
         (concat (propertize name 'face 'bold) " "
                 (propertize (funcall cut (cadr app) (- columns (string-width name) 1)) 'face 'deltachat-app-summary))))))
 
+(defcustom deltachat-thumbnails t
+  "Whether the thumbnails of the media lists are made once and kept.
+They are small square files in the directory thumbnails next to the
+profiles, made by the Python of `deltachat-webxdc-python', which reads a
+photo at a fraction of its size.  Without them, or without that Python,
+every thumbnail on the screen is drawn from the whole photo."
+  :type 'boolean)
+
+(defun deltachat--thumb-file (file)
+  "Where the thumbnail of the image FILE is kept, or nil without them."
+  (when (and deltachat-thumbnails deltachat-accounts-dir)
+    (expand-file-name (format "%s-%d" (md5 file) deltachat-thumbnail-size)
+                      (expand-file-name "thumbnails" deltachat-accounts-dir))))
+
+(defun deltachat--thumb-image (file)
+  "Return a square thumbnail drawing the image FILE, or a gray square for nil.
+The SVG is written out as text, which makes thousands of them quickly."
+  (let ((side deltachat-thumbnail-size))
+    (if (not file)
+        (create-image (format "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"%d\" height=\"%d\"><rect x=\"0\" y=\"0\" width=\"%d\" height=\"%d\" fill=\"#808080\" fill-opacity=\"0.3\"/></svg>"
+                              side side side side)
+                      'svg t :ascent 'center :scale 1)
+      ;; the middle of the image, cut to a square; the image is referred
+      ;; to, not copied into the SVG, which stays small however big it is
+      (create-image (format "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"%d\" height=\"%d\"><image xlink:href=\"%s\" x=\"0\" y=\"0\" width=\"%d\" height=\"%d\" preserveAspectRatio=\"xMidYMid slice\"/></svg>"
+                            side side (url-hexify-string (file-name-nondirectory file)) side side)
+                    'svg t :ascent 'center :scale 1 :base-uri file))))
+
+(defvar-local deltachat--media-images nil
+  "The thumbnail images of this media list, by file, kept for its redraws.")
+
+(defun deltachat--thumb-cached (file)
+  "The thumbnail image of FILE, nil for a gray square, made once for this list;
+drawn again, the same image is in Emacs's image cache already.  Each call
+returns a copy of its own: two characters side by side with the same
+object as their display show as one image."
+  (unless deltachat--media-images (setq deltachat--media-images (make-hash-table :test #'equal)))
+  (copy-sequence (or (gethash file deltachat--media-images)
+                     (puthash file (deltachat--thumb-image file) deltachat--media-images))))
+
 (defun deltachat--insert-thumbnails (msgs)
-  "Insert the images MSGS as square thumbnails, as many on a line as fit."
+  "Insert the images MSGS as square thumbnails, as many on a line as fit.
+A thumbnail not made yet is a gray square until it is."
   (let* ((side deltachat-thumbnail-size)
          (images (and deltachat-show-images (display-images-p) (image-type-available-p 'svg)))
          (per-line (max 1 (/ (window-body-width nil t) side)))
@@ -6125,21 +6244,78 @@ and summary cut to fit COLUMNS."
         (dolist (msg msgs) (insert (deltachat--media-item msg (deltachat--media-file-line msg)) "\n"))
       (require 'svg)
       (dolist (msg msgs)
-        (let ((svg (svg-create side side))
-              (file (alist-get 'file msg)))
-          ;; the middle of the image, cut to a square; the image is referred
-          ;; to, not copied into the SVG, which stays small however big it is
-          (dom-append-child svg (dom-node 'image `((xlink:href . ,(file-name-nondirectory file))
-                                                   (x . 0) (y . 0) (width . ,side) (height . ,side)
-                                                   (preserveAspectRatio . "xMidYMid slice"))))
+        (let* ((file (alist-get 'file msg))
+               (thumb (deltachat--thumb-file file))
+               (ready (and thumb (file-exists-p thumb))))
+          (when (and thumb (not ready))
+            (push (point) (alist-get file (car deltachat--media-thumb-at) nil nil #'equal)))
           (insert (apply #'propertize "#"
-                         'display (svg-image svg :ascent 'center :scale 1 :base-uri file)
+                         'display (deltachat--thumb-cached (cond (ready thumb) (thumb nil) (t file)))
                          'help-echo (format "%s, %s" (or (alist-get 'fileName msg) "image")
                                             (deltachat--time (alist-get 'timestamp msg)))
                          (deltachat--media-props msg))
                   ;; side by side, with no space between them
                   (if (zerop (% (cl-incf n) per-line)) "\n" ""))))
       (unless (bolp) (insert "\n")))))
+
+(defun deltachat--make-thumbs (buf)
+  "Have the thumbnails BUF waits for made, newest first, each shown when done.
+Without a Python for them, the images themselves are drawn instead."
+  (with-current-buffer buf
+    (unless (and (processp deltachat--media-thumbs) (process-live-p deltachat--media-thumbs))
+      (setq deltachat--media-thumbs nil
+            ;; what a helper gone was asked for, the next one is
+            deltachat--media-thumbs-sent (make-hash-table :test #'equal)))
+    ;; those asked for already, before the list was drawn anew, come anyway
+    (let ((wanted (seq-remove (lambda (w) (gethash (car w) deltachat--media-thumbs-sent))
+                              (reverse (car deltachat--media-thumb-at))))
+          (python nil))
+      (when (and wanted (not deltachat--media-thumbs))
+        (if (not (setq python (ignore-errors (deltachat--webxdc-python))))
+            (dolist (w wanted) (deltachat--thumb-done buf (car w) nil))
+          (let ((partial ""))
+            (setq deltachat--media-thumbs
+                  (make-process
+                   :name "dc-thumbs" :connection-type 'pipe :coding 'utf-8-unix :noquery t
+                   :command (append python (list (deltachat--webxdc-helper-file) "-"
+                                                 (json-serialize `((mode . "thumbs")
+                                                                   (side . ,deltachat-thumbnail-size)))))
+                   :stderr (get-buffer-create " *deltachat-app-stderr*")
+                   :filter (lambda (_proc string)
+                             (let ((data (concat partial string)) (start 0) end)
+                               (while (setq end (string-search "\n" data start))
+                                 (let ((m (ignore-errors (json-parse-string (substring data start end)
+                                                                            :object-type 'alist
+                                                                            :false-object nil))))
+                                   (when (equal (alist-get 'op m) "thumb")
+                                     (deltachat--thumb-done buf (alist-get 'src m)
+                                                            (and (alist-get 'ok m) (alist-get 'dst m)))))
+                                 (setq start (1+ end)))
+                               (setq partial (substring data start)))))))
+          (add-hook 'kill-buffer-hook (lambda () (when (processp deltachat--media-thumbs)
+                                                   (delete-process deltachat--media-thumbs)))
+                    nil t)))
+      (when deltachat--media-thumbs
+        (dolist (w wanted)
+          (puthash (car w) t deltachat--media-thumbs-sent)
+          (process-send-string deltachat--media-thumbs
+                               (concat (json-serialize `((src . ,(car w)) (dst . ,(deltachat--thumb-file (car w)))))
+                                       "\n")))))))
+
+(defun deltachat--thumb-done (buf file thumb)
+  "Show THUMB, the thumbnail made of FILE, in the media list BUF; nil THUMB
+means none could be made, and FILE itself is drawn."
+  (when (buffer-live-p buf)
+    (with-current-buffer buf
+      (let ((inhibit-read-only t) marked)
+        (remhash file deltachat--media-thumbs-sent)
+        (dolist (pos (alist-get file (car deltachat--media-thumb-at) nil nil #'equal))
+          (when (equal (get-text-property pos 'deltachat-file) file)
+            (put-text-property pos (1+ pos) 'display (deltachat--thumb-cached (or thumb file)))
+            (when (seq-some (lambda (o) (overlay-get o 'deltachat-media-mark)) (overlays-at pos))
+              (setq marked t))))
+        (setf (alist-get file (car deltachat--media-thumb-at) nil t #'equal) nil)
+        (when marked (deltachat--media-highlight))))))
 
 (defun deltachat-media-open ()
   "Open the file at point, a video or audio in its application, or run the app."

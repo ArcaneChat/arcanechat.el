@@ -1137,6 +1137,44 @@ it needs DELTACHAT_TEST_WEBXDC_PYTHON, a Python with PySide6."
             (with-current-buffer (deltachat-media (assq ?s deltachat--media-kinds))
               (should (equal (funcall ids) (list sticker))))))))))
 
+(ert-deftest deltachat-e2e-image-thumbnails ()
+  "The thumbnail of a sent photo is made by the helper, kept, and shown; it
+needs DELTACHAT_TEST_WEBXDC_PYTHON."
+  (skip-unless (not (member (getenv "DELTACHAT_TEST_WEBXDC_PYTHON") '(nil ""))))
+  (deltachat-e2e--with-dir
+    (deltachat-start)
+    (let* ((deltachat-webxdc-python (list (getenv "DELTACHAT_TEST_WEBXDC_PYTHON")))
+           (fay (deltachat-create-profile deltachat-e2e-relay "Fay"))
+           (self (deltachat-call-sync "create_chat_by_contact_id" fay 1))
+           (photo (expand-file-name "photo.jpg" dir)))
+      ;; a photo of 1600 by 1200 pixels
+      (call-process (getenv "DELTACHAT_TEST_WEBXDC_PYTHON") nil nil nil "-c"
+                    (concat "import sys\nfrom PySide6.QtGui import QImage, QColor\n"
+                            "i = QImage(1600, 1200, QImage.Format.Format_RGB32); i.fill(QColor('teal'))\n"
+                            "i.save(sys.argv[1], 'JPG')")
+                    photo)
+      (let ((msg (deltachat-call-sync "send_msg" fay self `((file . ,photo) (filename . "photo.jpg")
+                                                            (viewtype . "Image")))))
+        ;; drawn as in a graphical Emacs
+        (cl-letf (((symbol-function 'display-images-p) #'always)
+                  ((symbol-function 'image-type-available-p) #'always)
+                  ((symbol-function 'create-image) (lambda (data &rest props) `(image :type svg :data ,data ,@props))))
+          (with-current-buffer (deltachat--media fay self "Fay" (assq ?i deltachat--media-kinds))
+            (let* ((file (alist-get 'file (deltachat--fetch fay msg)))
+                   (thumb (deltachat--thumb-file file))
+                   (shown (lambda () (plist-get (cdr (get-text-property (point) 'display)) :data))))
+              (should (eql (get-text-property (point) 'deltachat-msg) msg))
+              (deltachat-e2e--wait "the thumbnail" (lambda () (file-exists-p thumb)) 60)
+              (deltachat-e2e--wait "the thumbnail shown"
+                                   (lambda () (string-match-p (file-name-nondirectory thumb) (funcall shown))))
+              ;; square, and small
+              (should (< (file-attribute-size (file-attributes thumb)) 20000))
+              ;; opened again, it is there at once
+              (kill-buffer)
+              (with-current-buffer (deltachat--media fay self "Fay" (assq ?i deltachat--media-kinds))
+                (should (string-match-p (file-name-nondirectory thumb) (funcall shown)))
+                (should-not (process-live-p deltachat--media-thumbs))))))))))
+
 (ert-deftest deltachat-e2e-edit-a-profile ()
   (deltachat-e2e--with-dir
     (deltachat-start)
