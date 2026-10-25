@@ -230,7 +230,8 @@ The webxdc API (`sendUpdate`, `setUpdateListener`, `sendToChat`, `importFiles`,
 `joinRealtimeChannel`, `selfAddr`, `selfName`) goes through Emacs to core, so updates
 reach the chat and come back from the others; `sendToChat` offers the chats as sharing
 does, and puts what the app sends into the draft of the one chosen.
-What the app logs goes to `*deltachat-log*`.
+Its files come from `webxdc://app/` as from a web server, so module scripts and
+`fetch()` work, as for WebAssembly. What the app logs goes to `*deltachat-log*`.
 
 The app store (`C-c M-x`) lists the apps of `deltachat-webxdc-store`
 (https://apps.testrun.org/xdcget-lock.json): each with its icon, name and the first

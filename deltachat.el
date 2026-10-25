@@ -4422,6 +4422,12 @@ CALLS_SHIM = '''
 '''
 
 
+# Pythons and systems that do not know them yet; WebAssembly compiles while
+# loading only with its own type
+mimetypes.add_type('application/wasm', '.wasm')
+mimetypes.add_type('text/javascript', '.mjs')
+
+
 def emit(message):
     sys.stdout.write(json.dumps(message) + NL)
     sys.stdout.flush()
@@ -4719,7 +4725,9 @@ def main():
     internet = bool(config.get('internet'))
     scheme = QWebEngineUrlScheme(b'webxdc')
     scheme.setSyntax(QWebEngineUrlScheme.Syntax.Host)
-    scheme.setFlags(QWebEngineUrlScheme.Flag.SecureScheme)
+    # like a web server: fetch(), as for WebAssembly, and module scripts work
+    flags = QWebEngineUrlScheme.Flag
+    scheme.setFlags(flags.SecureScheme | flags.CorsEnabled | flags.FetchApiAllowed)
     QWebEngineUrlScheme.registerScheme(scheme)
     # the Chromium switches go on the command line, where Qt WebEngine reads them
     app = QApplication(sys.argv[:1] + ([] if internet else CHROMIUM))
@@ -4912,10 +4920,12 @@ when it ended."
                              (let ((d (alist-get 'descr m))) (if (stringp d) d :null)))))
       ("getUpdates"
        (deltachat-call "get_webxdc_status_updates" (list account msg (alist-get 'serial m))
-                       ;; core hands over the updates as JSON text, passed on as it is
+                       ;; core hands over the updates as JSON text, with a line break
+                       ;; between them, while the app reads a message a line; in
+                       ;; JSON text a line break is only ever space between values
                        (lambda (json)
                          (deltachat--app-send account msg (format "{\"op\":\"result\",\"id\":%d,\"result\":%s}"
-                                                                  id json)))))
+                                                                  id (string-replace "\n" "" json))))))
       ("sendToChat" (deltachat--app-send-to-chat account m) (funcall reply t))
       ("joinRealtime" (deltachat-call "send_webxdc_realtime_advertisement" (list account msg)))
       ("sendRealtime" (deltachat-call "send_webxdc_realtime_data" (list account msg (alist-get 'data m))))

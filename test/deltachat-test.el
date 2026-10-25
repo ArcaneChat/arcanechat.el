@@ -3271,7 +3271,9 @@ Timers are not started; BODY calls `deltachat--flush' itself."
             (pcase method
               ("get_webxdc_info" '((name . "Poll") (selfAddr . "abc@x") (document . "")))
               ("get_config" (and (equal (nth 1 params) "displayname") "Fay"))
-              ("get_webxdc_status_updates" "[{\"payload\":{\"n\":1},\"serial\":1,\"max_serial\":1}]")
+              ;; core puts a line break between the updates
+              ("get_webxdc_status_updates"
+               "[{\"payload\":{\"n\":1},\"serial\":1,\"max_serial\":2},\n{\"payload\":\"a\\nb\",\"serial\":2,\"max_serial\":2}]")
               ("get_all_account_ids" '(1))
               ("get_account_info" '((kind . "Configured") (displayName . "Fay")))
               ("get_chatlist_entries" '(10))
@@ -3308,7 +3310,8 @@ Timers are not started; BODY calls `deltachat--flush' itself."
                                  '(1 5 "{\"payload\":{\"n\":1,\"ok\":false},\"summary\":\"1 vote\"}" "voted")))
                   (deltachat--app-message 1 5 "{\"op\":\"getUpdates\",\"id\":3,\"serial\":0}")
                   (should (equal (cdr (assoc "get_webxdc_status_updates" calls)) '(1 5 0)))
-                  (should (equal (car sent) "{\"op\":\"result\",\"id\":3,\"result\":[{\"payload\":{\"n\":1},\"serial\":1,\"max_serial\":1}]}\n"))
+                  ;; on one line, which is how the app reads its messages
+                  (should (equal (car sent) "{\"op\":\"result\",\"id\":3,\"result\":[{\"payload\":{\"n\":1},\"serial\":1,\"max_serial\":2},{\"payload\":\"a\\nb\",\"serial\":2,\"max_serial\":2}]}\n"))
                   (deltachat--app-message 1 5 "{\"op\":\"joinRealtime\"}")
                   (should (equal (cdr (assoc "send_webxdc_realtime_advertisement" calls)) '(1 5)))
                   (deltachat--app-message 1 5 "{\"op\":\"sendRealtime\",\"data\":[1,2,3]}")

@@ -967,6 +967,35 @@ the internet closed.  It needs DELTACHAT_TEST_WEBXDC_PYTHON, a Python with PySid
         (let ((proc (gethash (cons fay app) deltachat--apps)))
           (when (process-live-p proc) (delete-process proc)))))))
 
+(defconst deltachat-e2e--modern-app
+  '(("manifest.toml" . "name = \"Modern\"\n")
+    ("index.html" . "<!doctype html><script src=\"webxdc.js\"></script>
+<script type=\"module\" crossorigin src=\"main.js\"></script>")
+    ("main.js" . "const log = (t) => console.log('modern ' + t);
+try {
+  const { instance } = await WebAssembly.instantiateStreaming(fetch('add.wasm'));
+  log('wasm ' + instance.exports.add(2, 3));
+} catch (e) { log('wasm failed ' + e); }
+let n = 0;
+window.webxdc.setUpdateListener((u) => {
+  n++;
+  if (u.serial === u.max_serial) log('updates ' + n + ' of ' + u.max_serial);
+}, 0);"))
+  "An app as bundlers make them: a module script, which loads WebAssembly.")
+
+(defun deltachat-e2e--modern-xdc (dir)
+  "Write the modern app into DIR, with a WebAssembly module that adds; its path."
+  (let ((file (expand-file-name "modern.xdc" dir))
+        (script (concat "import sys, zipfile\n"
+                        "z = zipfile.ZipFile(sys.argv[1], 'w')\n"
+                        "for name, text in zip(sys.argv[2::2], sys.argv[3::2]): z.writestr(name, text)\n"
+                        ;; (module (func (export \"add\") (param i32 i32) (result i32) ...))
+                        "z.writestr('add.wasm', bytes.fromhex('0061736d0100000001070160027f7f017f'"
+                        " '030201000707010361646400000a09010700200020016a0b'))\n")))
+    (apply #'call-process (getenv "DELTACHAT_TEST_WEBXDC_PYTHON") nil nil nil "-c" script file
+           (apply #'append (mapcar (lambda (f) (list (car f) (cdr f))) deltachat-e2e--modern-app)))
+    file))
+
 (defmacro deltachat-e2e--headless-windows (&rest body)
   "Run BODY with app and call windows offscreen, a fake camera and microphone,
 and no way to the desktop's sound or D-Bus."
@@ -1466,6 +1495,29 @@ skipped without it."
                                                                                        :false :false))))))))
           (should (equal (alist-get 'viewType last) "Webxdc"))
           (should (alist-get 'quote last)))))))
+
+(ert-deftest deltachat-e2e-a-modern-app-with-many-updates ()
+  "An app loads WebAssembly with fetch(), and gets the many updates it has at
+once; it needs DELTACHAT_TEST_WEBXDC_PYTHON."
+  (skip-unless (not (member (getenv "DELTACHAT_TEST_WEBXDC_PYTHON") '(nil ""))))
+  (deltachat-e2e--with-dir
+    (deltachat-start)
+    (deltachat-e2e--headless-windows
+      (let* ((fay (deltachat-create-profile deltachat-e2e-relay "Fay"))
+             (self (deltachat-call-sync "create_chat_by_contact_id" fay 1))
+             (app (deltachat-call-sync "send_msg" fay self `((file . ,(deltachat-e2e--modern-xdc dir))
+                                                            (filename . "modern.xdc") (viewtype . "Webxdc"))))
+             (logged (lambda (text) (with-current-buffer (get-buffer-create "*deltachat-log*")
+                                      (save-excursion (goto-char (point-min)) (search-forward text nil t))))))
+        (dotimes (i 20)
+          (deltachat-call-sync "send_webxdc_status_update" fay app (format "{\"payload\":%d}" i) ""))
+        (unwind-protect
+            (progn
+              (deltachat--open-app fay app)
+              (deltachat-e2e--wait "the WebAssembly" (lambda () (funcall logged "modern wasm 5")) 60)
+              (deltachat-e2e--wait "the updates" (lambda () (funcall logged "modern updates 20 of 20")) 30))
+          (let ((proc (gethash (cons fay app) deltachat--apps)))
+            (when (process-live-p proc) (delete-process proc))))))))
 
 (ert-deftest deltachat-e2e-the-map ()
   "The maps app opens as the profile's map, with the internet, and a place
