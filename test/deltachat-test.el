@@ -266,6 +266,42 @@ Timers are not started; BODY calls `deltachat--flush' itself."
         (should (string-match-p "fill=\"#7b1fa2\"" text))
         (should (string-match-p ">[ \n]*C</text>" text))))))
 
+(ert-deftest deltachat-test-return-on-an-info-message ()
+  "RET on an app's info message runs the app, on another goes to its message."
+  (let (opened went)
+    (with-temp-buffer
+      (let ((inhibit-read-only t))
+        (insert (deltachat--format-message (deltachat-test--msg 1 'text "the poll")))
+        (insert (deltachat--format-message
+                 (deltachat-test--msg 2 'text "Alice voted" 'isInfo t 'parentId 1
+                                      'systemMessageType "WebxdcInfoMessage")))
+        (insert (deltachat--format-message
+                 (deltachat-test--msg 3 'text "Alice pinned a message" 'isInfo t 'parentId 1
+                                      'systemMessageType "MessagePinned")))
+        (insert (deltachat--format-message
+                 (deltachat-test--msg 4 'text "Alice added Bob" 'isInfo t 'parentId nil
+                                      'systemMessageType "MemberAddedToGroup"))))
+      (setq deltachat--prompt-marker (point-marker) deltachat--input-marker (point-marker)
+            deltachat--account 1)
+      (deltachat--draw-prompt)
+      (cl-letf (((symbol-function 'deltachat--open-app) (lambda (a m) (setq opened (list a m))))
+                ((symbol-function 'deltachat--goto-message) (lambda (id) (setq went id))))
+        (goto-char (point-min))
+        (search-forward "voted")
+        (deltachat-return)
+        (should (equal opened '(1 1)))
+        (should-not went)
+        (setq opened nil)
+        (search-forward "pinned")
+        (deltachat-return)
+        (should (eql went 1))
+        (should-not opened)
+        ;; one about no other message stays
+        (setq went nil)
+        (search-forward "added")
+        (deltachat-return)
+        (should-not (or went opened))))))
+
 (ert-deftest deltachat-test-return-on-a-message-opens-its-file ()
   (let ((image (make-temp-file "sunset" nil ".png" "png")) opened)
     (unwind-protect

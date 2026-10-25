@@ -2080,6 +2080,10 @@ It reacts the same, or takes my reaction back if it is mine."
                                                              (equal (alist-get 'downloadState msg) "Done")
                                                              (alist-get 'file msg) t)
                                          deltachat-file-name ,(alist-get 'fileName msg)
+                                         ;; an info message about another one, like an app's
+                                         deltachat-parent ,(and (alist-get 'isInfo msg) (alist-get 'parentId msg))
+                                         deltachat-parent-app ,(equal (alist-get 'systemMessageType msg)
+                                                                      "WebxdcInfoMessage")
                                          ;; what RET anywhere on the message opens;
                                          ;; a shared contact has its own button
                                          deltachat-opens ,(and (not (equal (alist-get 'viewType msg) "Vcard"))
@@ -2414,10 +2418,12 @@ The quote and the waiting file go with it, and the draft is gone."
 
 (defun deltachat-return ()
   "Send the input, or start a new line in it if `deltachat-enter-sends' is nil.
-Above it, open the file of the message at point, or go to the quoted message."
+Above it, open the file of the message at point, or go to the quoted message;
+on an info message, open the app it comes from or go to the message it is about."
   (interactive)
   (cond ((>= (point) deltachat--input-marker)
          (if deltachat-enter-sends (deltachat-send-input) (newline)))
+        ((get-text-property (point) 'deltachat-parent) (deltachat-goto-parent))
         ((get-text-property (point) 'deltachat-quote-msg) (deltachat-goto-quote))
         ((get-text-property (point) 'deltachat-app) (deltachat-open-app))
         ((get-text-property (point) 'deltachat-call) (deltachat-answer-call))
@@ -2425,6 +2431,15 @@ Above it, open the file of the message at point, or go to the quoted message."
          (deltachat-open-attachment-externally))
         ((get-text-property (point) 'deltachat-opens)
          (funcall deltachat-open-file-function (get-text-property (point) 'deltachat-opens)))))
+
+(defun deltachat-goto-parent ()
+  "Open the app the info message at point comes from, or go to its message."
+  (interactive)
+  (let ((parent (or (get-text-property (point) 'deltachat-parent)
+                    (user-error "This message is about no other"))))
+    (if (get-text-property (point) 'deltachat-parent-app)
+        (deltachat--open-app deltachat--account parent)
+      (deltachat--goto-message parent))))
 
 (defun deltachat-control-return ()
   "Send the input; above it, go to the input."

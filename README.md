@@ -157,7 +157,7 @@ In a chat:
 
 | Key        | Does                                                  |
 |------------|-------------------------------------------------------|
-| RET        | send the input; on a message with a file, open it; on a quote, go to the quoted message |
+| RET        | send the input; on a message with a file, open it; on a quote, go to the quoted message; on an info message, open the app it comes from or go to the message it is about |
 | C-RET      | send the input; above it, go to the input             |
 | S-RET      | new line in the input (M-RET too, as a terminal cannot tell S-RET from RET) |
 | C-c C-r    | reply to the message at point, quoting it             |

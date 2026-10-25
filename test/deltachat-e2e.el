@@ -1295,6 +1295,38 @@ counts as seen on her second device too, which then drops its notification."
                 (deltachat-e2e--wait "the reaction noticed on the second device" (lambda () noticed) 30))
             (advice-remove 'deltachat--handle-event record)))))))
 
+(ert-deftest deltachat-e2e-return-on-info-messages ()
+  "RET on what an app said runs the app; on the note of a pin, goes to the
+message pinned."
+  (deltachat-e2e--with-dir
+    (deltachat-start)
+    (let* ((fay (deltachat-create-profile deltachat-e2e-relay "Fay"))
+           (group (deltachat-call-sync "create_group_chat" fay "Picnic" :false))
+           (cake (deltachat-call-sync "misc_send_text_message" fay group "who brings the cake?"))
+           (xdc (expand-file-name "test-app.xdc" (file-name-directory (locate-library "deltachat-e2e"))))
+           (app (deltachat-call-sync "send_msg" fay group `((file . ,xdc) (filename . "test-app.xdc")
+                                                           (viewtype . "Webxdc"))))
+           (buf (progn (deltachat-call-sync "send_webxdc_status_update" fay app
+                                            "{\"payload\":1,\"info\":\"Fay clicked\"}" "")
+                       (deltachat-call-sync "set_pinned_message_state" fay cake t)
+                       (deltachat-open-chat fay group)))
+           opened)
+      (deltachat-e2e--wait "the info messages" (lambda () (and (deltachat-e2e--has buf "Fay clicked")
+                                                               (deltachat-e2e--has buf "pinned"))))
+      (cl-letf (((symbol-function 'deltachat--open-app) (lambda (a m) (setq opened (list a m)))))
+        (with-current-buffer buf
+          (deltachat-e2e--goto buf "Fay clicked")
+          (should (equal (alist-get 'systemMessageType (deltachat--fetch fay (deltachat--msg-at-point)))
+                         "WebxdcInfoMessage"))
+          (deltachat-return)
+          (should (equal opened (list fay app)))
+          (setq opened nil)
+          (deltachat-e2e--goto buf "pinned")
+          (should (eql (alist-get 'parentId (deltachat--fetch fay (deltachat--msg-at-point))) cake))
+          (deltachat-return)
+          (should-not opened)
+          (should (eql (deltachat--msg-at-point) cake)))))))
+
 (ert-deftest deltachat-e2e-invite-qr-codes ()
   (deltachat-e2e--with-dir
     (deltachat-start)
