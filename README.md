@@ -93,7 +93,7 @@ In the chat list:
 | T         | add a second device: a QR code to scan with "Add as Second Device" on the other one, which then gets the profile; q stops |
 | V         | what core says about the profile on the line (get_info): versions, connection, database, settings; the storage report follows when ready |
 | L         | the map of the profile on the line, with the places of all its chats |
-| G         | the media of all chats of the profile on the line: images, videos, audio, apps or files, as `C-c M-m` in a chat |
+| G         | the media of all chats of the profile on the line: images, stickers, videos, audio, apps or files, as `C-c M-m` in a chat |
 | P         | the proxies of the profile on the line; there RET uses one, or on the one in use turns proxies off, `a` adds one and uses it, `d` removes |
 | D         | delete the profile on the line with all its chats, after asking |
 | g         | refresh, telling core first to reconnect if needed |
@@ -176,7 +176,7 @@ In a chat:
 | C-c M-x    | the app store, `deltachat-webxdc-store`: RET puts an app into this chat's draft, `i` shows all about it, `/` searches |
 | C-c M-k    | how the messages of this chat are encrypted: the contact's fingerprints and relays, in a group or channel its members' (`E` in any list of contacts) |
 | C-c M-n    | a new group or channel like this one (as N in the chat list); a channel's subscribers come by its invite link |
-| C-c M-m    | the media of this chat: images, videos, audio, apps or files, asked with one key |
+| C-c M-m    | the media of this chat: images, stickers, videos, audio, apps or files, asked with one key |
 | C-c C-w    | edit my message at point                              |
 | C-c C-k    | delete the message at point; with C-u for everyone; in the input, clear the text, reply and file being written |
 | C-c C-o    | open the file of the message at point (RET on it too) |
@@ -265,11 +265,18 @@ names, looped, or else, and when that file cannot be played, with a tone
 declining or the window going stops it. The window ends the call when it is closed, and closes when the other side hangs up
 or the call is answered on another device. The camera and the microphone are the
 only permissions the call window gets.
-The media of a chat (`C-c M-m`), the newest first, are, for images, square thumbnails as many on a
-line as fit (`deltachat-thumbnail-size`, 120 pixels), for apps their cards, and for
-videos, audio and files the time, name and size of each. RET opens one, a video or
+The media of a chat (`C-c M-m`), the newest first, are, for images (with GIFs) and stickers, each in a list of its own, square thumbnails as many on a
+line as fit (`deltachat-thumbnail-size`, 120 pixels), for apps their cards with the
+time sent at the right edge of the window, name and summary cut with "…" to fit, and
+for videos, audio and files the name and size of each, with the time sent at the end
+of the line, in a column. When the window gets wider or narrower, the list is drawn
+anew for it. Gray headings group them by when they were sent: Today, Yesterday, Last week (the 7 days before today),
+This month, Last month, then by month, like August, 2026. RET opens one, a video or
 audio in its application (in the chat too), or runs an app; `C-c C-x` opens it in its application, `j` goes to its message in the chat,
-`n` and `p` to the next and previous.
+`n` and `p` to the next and previous. The image at point has a blue frame, an app or
+file at point its line highlighted, and those in the region are tinted blue;
+`s` (or `C-c C-s`) saves the file at point or those in the region, into a directory
+for several, and `d` (or `C-c C-k`) deletes their messages, for everyone with `C-u`.
 
 A shared contact (vCard) shows with its picture, or its first letter on its color,
 its name, and a `[Start Chat]` button that adds the contact and opens the chat.

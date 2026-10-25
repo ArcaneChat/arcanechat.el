@@ -1097,9 +1097,8 @@ it needs DELTACHAT_TEST_WEBXDC_PYTHON, a Python with PySide6."
         (setq buf (deltachat-open-chat fay self))
         (with-current-buffer buf
           (with-current-buffer (deltachat-media '(?f "files" "File"))
-            (should (string-match-p "notes.txt +11$" (buffer-string)))
-            (should-not (string-match-p "\\.png" (buffer-string)))
-            (goto-char (point-min))
+            ;; under when it was sent, its name, size and time, and point on it
+            (should (string-match-p "\\`Today\nnotes.txt +11  [0-9][0-9]:[0-9][0-9]\n\\'" (buffer-string)))
             (deltachat-media-goto-message))
           (should (eq (window-buffer) buf))
           (should (eql (get-text-property (point) 'deltachat-msg) file-msg))
@@ -1108,12 +1107,35 @@ it needs DELTACHAT_TEST_WEBXDC_PYTHON, a Python with PySide6."
                                `((file . ,notes) (filename . "later.txt")))
           (with-current-buffer (deltachat--media fay nil "Fay" '(?f "files" "File"))
             (should (equal (buffer-name) "*dc files: Fay*"))
-            (should (string-match-p "\\`.*later.txt +11\n.*notes.txt +11\n\\'" (buffer-string))))
+            (should (string-match-p "\\`Today\nlater.txt +11  .*\nnotes.txt +11  .*\n\\'" (buffer-string)))
+            ;; both in the region go to a directory at once
+            (transient-mark-mode 1)
+            (goto-char (point-min))
+            (set-mark (point))
+            (goto-char (point-max))
+            (deltachat-save-attachment (expand-file-name "saved" dir))
+            (should (equal (directory-files (expand-file-name "saved" dir) nil "txt") '("later.txt" "notes.txt")))
+            ;; the one at point is deleted, in core too
+            (goto-char (point-min))
+            (deltachat-media-next)
+            (let ((later (get-text-property (point) 'deltachat-msg)))
+              (cl-letf (((symbol-function 'yes-or-no-p) #'always))
+                (deltachat-media-delete nil))
+              (should (string-match-p "\\`Today\nnotes.txt" (buffer-string)))
+              (should-not (memql later (deltachat-call-sync "get_chat_media" fay :null "File" :null :null)))))
           ;; in a terminal the images are a list too
-          (with-current-buffer (deltachat-media '(?i "images" "Image" "Gif" "Sticker"))
-            ;; core names a sent image by its time
-            (should (string-match-p "image_.*\\.png" (buffer-string)))
-            (should-not (string-match-p "notes.txt" (buffer-string)))))))))
+          (let ((sticker (let ((copy (expand-file-name "cat.png" dir)))
+                           (copy-file image copy)
+                           (deltachat-call-sync "send_sticker" fay self copy)))
+                (ids (lambda () (deltachat--msgs-in (point-min) (point-max)))))
+            (with-current-buffer (deltachat-media (assq ?i deltachat--media-kinds))
+              ;; core names a sent image by its time
+              (should (string-match-p "\\`Today\nimage_.*\\.png" (buffer-string)))
+              (should-not (string-match-p "notes.txt" (buffer-string)))
+              ;; stickers have a list of their own
+              (should-not (memql sticker (funcall ids))))
+            (with-current-buffer (deltachat-media (assq ?s deltachat--media-kinds))
+              (should (equal (funcall ids) (list sticker))))))))))
 
 (ert-deftest deltachat-e2e-edit-a-profile ()
   (deltachat-e2e--with-dir

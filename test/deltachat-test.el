@@ -3586,13 +3586,14 @@ Timers are not started; BODY calls `deltachat--flush' itself."
                 (deltachat-test--msg 2 'text "" 'viewType "File" 'file "/blobs/b.pdf" 'fileName "notes.pdf"
                                      'fileBytes 4096 'timestamp 1791381820)
                 (deltachat-test--msg 3 'text "" 'viewType "Webxdc" 'file "/blobs/c.xdc" 'fileName "poll.xdc")
-                (deltachat-test--msg 4 'text "x" 'viewType "Gif" 'file "/blobs/d.gif" 'fileName "fun.gif")))
+                (deltachat-test--msg 4 'text "x" 'viewType "Gif" 'file "/blobs/d.gif" 'fileName "fun.gif")
+                (deltachat-test--msg 5 'text "" 'viewType "Sticker" 'file "/blobs/e.webp" 'fileName "cat.webp")))
          (kind nil) (images nil) opened app gone)
     (deltachat-test--with-server
         (let ((answers (deltachat-test--answers 'deltachat-test--msgs)))
           (lambda (method params)
             (pcase method
-              ("get_chat_media" (pcase (nth 2 params) ("Image" '(1 4)) ("File" '(2)) ("Webxdc" '(3)) (_ nil)))
+              ("get_chat_media" (pcase (nth 2 params) ("Image" '(1 4)) ("Sticker" '(5)) ("File" '(2)) ("Webxdc" '(3)) (_ nil)))
               ("get_webxdc_info" '((name . "Poll") (summary . "3 votes") (icon . "icon.png")))
               ("get_webxdc_blob" (base64-encode-string "PNG"))
               (_ (funcall answers method params)))))
@@ -3607,13 +3608,17 @@ Timers are not started; BODY calls `deltachat--flush' itself."
           (unwind-protect
               (with-current-buffer buf
                 (should (eq (lookup-key deltachat-chat-mode-map (kbd "C-c M-m")) #'deltachat-media))
-                ;; files: time, name and size, nothing more
+                ;; files: under when they were sent, the name, size and time
                 (setq kind ?f)
                 (with-current-buffer (deltachat-media)
                   (should (equal (cdr (assoc "get_chat_media" calls)) '(1 10 "File" :null :null)))
-                  (should (string-match-p "\\`[-0-9: ]+ +notes.pdf +4k\n\\'" (buffer-string)))
+                  (should (equal (buffer-string)
+                                 (concat (deltachat--media-period 1791381820) "\n"
+                                         (string-pad "notes.pdf" 40) "     4k  "
+                                         (deltachat--time 1791381820) "\n")))
+                  ;; it starts on the file, not the heading
+                  (should (eql (get-text-property (point) 'deltachat-msg) 2))
                   (should (eq (lookup-key (current-local-map) (kbd "C-c C-x")) #'deltachat-open-attachment-externally))
-                  (goto-char (point-min))
                   (deltachat-media-open)
                   (should (equal opened "/blobs/b.pdf"))
                   ;; j goes to its message in the chat
@@ -3623,7 +3628,7 @@ Timers are not started; BODY calls `deltachat--flush' itself."
                 ;; images, with gifs, as square thumbnails side by side
                 (setq kind ?i images t)
                 (with-current-buffer (deltachat-media)
-                  (should (equal (cdr (assoc "get_chat_media" calls)) '(1 10 "Image" "Gif" "Sticker")))
+                  (should (equal (cdr (assoc "get_chat_media" calls)) '(1 10 "Image" "Gif" :null)))
                   (let ((thumbs (seq-filter (lambda (pos) (eq (car-safe (get-text-property pos 'display)) 'image))
                                             (number-sequence (point-min) (1- (point-max))))))
                     (should (= (length thumbs) 2))
@@ -3634,10 +3639,44 @@ Timers are not started; BODY calls `deltachat--flush' itself."
                     (deltachat-media-open)
                     (should (equal opened "/blobs/d.gif")))
                   (kill-buffer))
-                ;; apps: the date and the card, and RET runs the app
-                (setq kind ?x)
+                ;; stickers on their own, the same way
+                (setq kind ?s)
+                (with-current-buffer (deltachat-media)
+                  (should (equal (buffer-name) "*dc stickers: Alice*"))
+                  (should (equal (cdr (assoc "get_chat_media" calls)) '(1 10 "Sticker" :null :null)))
+                  (deltachat-media-open)
+                  (should (equal opened "/blobs/e.webp"))
+                  (should (eq (car-safe (get-text-property (point) 'display)) 'image))
+                  (kill-buffer))
+                ;; apps: the card and the date, and RET runs the app; in a
+                ;; terminal the card is its text
+                (setq kind ?x images nil)
                 (with-current-buffer (deltachat-media)
                   (should (string-match-p "Poll 3 votes" (buffer-string)))
+                  ;; the time at the right edge of the window
+                  (goto-char (point-min))
+                  (search-forward "3 votes")
+                  (let ((time (deltachat--time 1791381820)))
+                    (should (equal (get-text-property (point) 'display)
+                                   `(space :align-to (- right ,(1+ (string-width time))))))
+                    ;; in a narrow window the name and summary are cut to fit
+                    (let ((window (get-buffer-window (current-buffer))))
+                      ;; drawn anew only once redisplay is over, by a timer
+                      (let ((before (buffer-string)) redraw)
+                        (cl-letf (((symbol-function 'window-body-width) (lambda (&rest _) 30))
+                                  ((symbol-function 'run-at-time) (lambda (_ _ f) (setq redraw f) 'timer)))
+                          (deltachat--media-resized window)
+                          (should (equal (buffer-string) before))
+                          (funcall redraw)))
+                      (should (equal (buffer-substring-no-properties (line-beginning-position) (line-end-position))
+                                     (concat "Poll 3 vot… " time)))
+                      ;; still on the app, and drawn again only when the width changes
+                      (should (eql (get-text-property (point) 'deltachat-msg) 3))
+                      (setq calls nil)
+                      (cl-letf (((symbol-function 'window-body-width) (lambda (&rest _) 30)))
+                        (deltachat--media-resized window))
+                      (should-not (assoc "get_webxdc_info" calls))
+                      (should (eql deltachat--media-width 30))))
                   (should-not (string-match-p "Alice" (buffer-string)))
                   (goto-char (point-min))
                   (search-forward "Poll")
@@ -3683,7 +3722,6 @@ Timers are not started; BODY calls `deltachat--flush' itself."
                 ;; in the media list the same
                 (setq external nil)
                 (with-current-buffer (deltachat-media)
-                  (goto-char (point-min))
                   (deltachat-media-open)
                   (should (equal external '("/blobs/a.mp4")))
                   (kill-buffer)))
@@ -3942,6 +3980,125 @@ Timers are not started; BODY calls `deltachat--flush' itself."
               (should (string-match-p "^▾ Work +1 chat  Not connected\n" (buffer-string))))
           (kill-buffer buf))))))
 
+(ert-deftest deltachat-test-media-drawn-anew-stays-in-place ()
+  "Drawn anew for another width, a window on the media stays on the files it
+showed, under their heading, and so does one just split off it."
+  (let ((old (- (float-time) (* 400 86400))))
+    (deltachat-test--with-server
+        (lambda (method params)
+          (pcase method
+            ("get_chat_media" '(7 8 9))
+            ("get_messages"
+             (cl-loop for id across (nth 1 params)
+                      collect (cons (intern (number-to-string id))
+                                    (deltachat-test--msg id 'viewType "File" 'file (format "/blobs/%d.pdf" id)
+                                                         'fileName (format "doc%d.pdf" id) 'fileBytes 1024
+                                                         'timestamp (if (eql id 9) (float-time) old)))))))
+      (cl-letf (((symbol-function 'read-multiple-choice) (lambda (&rest _) '(?f))))
+        (let ((buf (deltachat--media 1 10 "Alice" nil)))
+          (unwind-protect
+              (let ((window (get-buffer-window buf)))
+                (delete-other-windows window)
+                (with-current-buffer buf
+                  ;; scrolled to the older files, point on the last
+                  (goto-char (point-min))
+                  (search-forward (format-time-string "%B, %Y" old))
+                  (set-window-start window (line-beginning-position))
+                  (search-forward "doc7")
+                  (set-window-point window (line-beginning-position))
+                  (let ((other (split-window-right)))
+                    ;; the new window has no start yet, as after C-x 3
+                    (set-window-start other (point-min))
+                    (set-window-point other (window-point window))
+                    (deltachat--media-draw buf window)
+                    (dolist (w (list window other))
+                      (should (string-prefix-p (format-time-string "%B, %Y" old)
+                                               (buffer-substring (window-start w) (point-max))))
+                      (should (eql (get-text-property (window-point w) 'deltachat-msg) 7))))))
+            (delete-other-windows)
+            (kill-buffer buf)))))))
+
+(ert-deftest deltachat-test-media-region-delete-and-save ()
+  "The file at point and those in the region show; the region's files are
+saved or deleted together."
+  (let ((dir (make-temp-file "deltachat-save" t)) (blob (make-temp-file "blob" nil nil "data")) asked)
+    (deltachat-test--with-server
+        (lambda (method params)
+          (pcase method
+            ("get_chat_media" '(7 8 9))
+            ("get_messages"
+             (cl-loop for id across (nth 1 params)
+                      collect (cons (intern (number-to-string id))
+                                    (deltachat-test--msg id 'viewType "File" 'file blob
+                                                         'fileName (format "doc%d.pdf" id) 'fileBytes 4))))))
+      (cl-letf (((symbol-function 'read-multiple-choice) (lambda (&rest _) '(?f)))
+                ((symbol-function 'yes-or-no-p) (lambda (prompt) (setq asked prompt) t)))
+        (let ((buf (deltachat--media 1 10 "Alice" nil)))
+          (unwind-protect
+              (with-current-buffer buf
+                (let ((marked (lambda (face) (sort (mapcar (lambda (o) (get-text-property (overlay-start o) 'deltachat-msg))
+                                                           (seq-filter (lambda (o) (eq (overlay-get o 'face) face))
+                                                                       (overlays-in (point-min) (point-max))))
+                                                   #'<))))
+                  ;; the newest first: 9, 8, 7; point on 9, its line highlighted
+                  (deltachat--media-highlight)
+                  (should (equal (funcall marked 'deltachat-media-current) '(9)))
+                  ;; the region from 9 to the start of 7 holds 9 and 8
+                  (transient-mark-mode 1)
+                  (set-mark (point))
+                  (deltachat-media-next) (deltachat-media-next)
+                  (deltachat--media-highlight)
+                  (should (equal (funcall marked 'deltachat-media-selected) '(8 9)))
+                  (should (equal (funcall marked 'deltachat-media-current) '(7)))
+                  (should (eq (lookup-key deltachat-media-mode-map "s") #'deltachat-save-attachment))
+                  (deltachat-save-attachment dir)
+                  (should (equal (sort (directory-files dir nil "pdf") #'string<) '("doc8.pdf" "doc9.pdf")))
+                  ;; and deleted, gone from the list
+                  (set-mark (point-min))
+                  (activate-mark)
+                  ;; from the heading over them, to the start of 7
+                  (goto-char (point-min)) (dotimes (_ 3) (deltachat-media-next))
+                  (setq calls nil)
+                  (deltachat-media-delete nil)
+                  (should (string-match-p "these 2 messages" asked))
+                  (should (equal (cdr (assoc "delete_messages" calls)) '(1 [9 8])))
+                  (should-not (string-match-p "doc9\\|doc8" (buffer-string)))
+                  (should (string-match-p "doc7" (buffer-string)))))
+            (kill-buffer buf)
+            (delete-directory dir t)
+            (delete-file blob)))))))
+
+(ert-deftest deltachat-test-media-thumbnail-marks ()
+  (let* ((image '(image :type svg :data "<svg width=\"120\" height=\"120\"><image/></svg>" :scale 1))
+         (focus (plist-get (cdr (deltachat--media-mark-image image t nil)) :data))
+         (both (plist-get (cdr (deltachat--media-mark-image image t t)) :data)))
+    ;; a thick frame, a white line inside it; selected, a tint too
+    (should (string-match-p "stroke-width=\"4\".*stroke=\"white\".*</svg>\\'" focus))
+    (should-not (string-match-p "opacity" focus))
+    (should (string-match-p "opacity=\"0.5\"" both))
+    ;; the image itself unchanged
+    (should (string-match-p "<image/>" both))
+    (should (equal (plist-get (cdr image) :data) "<svg width=\"120\" height=\"120\"><image/></svg>"))))
+
+(ert-deftest deltachat-test-media-periods ()
+  "The media are under when they were sent, the older by month."
+  (let ((now (encode-time (list 0 0 12 25 10 2026 nil -1 nil)))
+        (day (lambda (d m y) (encode-time (list 0 0 9 d m y nil -1 nil)))))
+    (should (equal (deltachat--media-period (funcall day 25 10 2026) now) "Today"))
+    (should (equal (deltachat--media-period (funcall day 24 10 2026) now) "Yesterday"))
+    ;; the 7 days before today, as in the other clients
+    (should (equal (deltachat--media-period (funcall day 18 10 2026) now) "Last week"))
+    (should (equal (deltachat--media-period (funcall day 17 10 2026) now) "This month"))
+    (should (equal (deltachat--media-period (funcall day 30 9 2026) now) "Last month"))
+    (should (equal (deltachat--media-period (funcall day 14 8 2026) now) "August, 2026"))
+    (should (equal (deltachat--media-period (funcall day 3 12 2025) now) "December, 2025"))
+    ;; early in a month, the week before reaches into the last one
+    (let ((now (encode-time (list 0 0 12 3 11 2026 nil -1 nil))))
+      (should (equal (deltachat--media-period (funcall day 27 10 2026) now) "Last week"))
+      (should (equal (deltachat--media-period (funcall day 26 10 2026) now) "Last month"))
+      (should (equal (deltachat--media-period (funcall day 20 10 2026) now) "Last month"))
+      (should (equal (deltachat--media-period (funcall day 20 1 2026) now) "January, 2026")))))
+
 (ert-deftest deltachat-test-media-of-a-whole-profile ()
   (let (gone)
     (deltachat-test--with-server
@@ -3971,8 +4128,7 @@ Timers are not started; BODY calls `deltachat--flush' itself."
                 ;; the newest first
                 (should (string-match-p "doc8.pdf.*\n.*doc7.pdf" (buffer-string)))
                 ;; j goes to the message in its own chat
-                (goto-char (point-min))
-                (forward-line 1)
+                (deltachat-media-next)
                 (deltachat-media-goto-message)
                 (should (equal gone '(2 20 7))))
             (kill-buffer)))))))

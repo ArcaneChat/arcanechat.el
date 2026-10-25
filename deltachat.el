@@ -5800,36 +5800,55 @@ With IMAGES, a column of contact images goes in front."
   (define-key map (kbd "j") #'deltachat-media-goto-message)
   (define-key map (kbd "C-c C-j") #'deltachat-media-goto-message)
   (define-key map (kbd "n") #'deltachat-media-next)
-  (define-key map (kbd "p") #'deltachat-media-previous))
+  (define-key map (kbd "p") #'deltachat-media-previous)
+  (define-key map (kbd "C-c C-s") #'deltachat-save-attachment)
+  (define-key map (kbd "s") #'deltachat-save-attachment)
+  (define-key map (kbd "C-c C-k") #'deltachat-media-delete)
+  (define-key map (kbd "d") #'deltachat-media-delete))
 
 (define-derived-mode deltachat-media-mode special-mode "Delta Chat media"
-  "The images, videos, audio, apps or files of a chat.
+  "The images, stickers, videos, audio, apps or files of a chat.
 RET opens one, an app it runs; C-c C-x opens it in its application,
-j goes to its message in the chat.
+j goes to its message in the chat.  s saves the file at point, or those
+in the region, d deletes them.
 \\{deltachat-media-mode-map}"
-  (setq-local nobreak-char-display nil))
+  (setq-local nobreak-char-display nil)
+  ;; the region shows on the files themselves, not as a band across the lines
+  (setq-local face-remapping-alist (cons '(region . deltachat-media-no-region) face-remapping-alist))
+  (add-hook 'post-command-hook #'deltachat--media-highlight nil t))
 
 (defconst deltachat--media-kinds
-  '((?i "images" "Image" "Gif" "Sticker") (?v "videos" "Video") (?a "audio" "Audio" "Voice")
+  '((?i "images" "Image" "Gif") (?s "stickers" "Sticker") (?v "videos" "Video") (?a "audio" "Audio" "Voice")
     (?x "apps" "Webxdc") (?f "files" "File"))
   "The kinds of media, each a key, its name and up to three view types.")
 
 (defun deltachat-media (&optional kind)
-  "Show the images, videos, audio, apps or files of this chat.
+  "Show the images, stickers, videos, audio, apps or files of this chat.
 KIND, one of `deltachat--media-kinds', is asked with one key.
-Images are square thumbnails, apps their cards, the others the time,
-name and size of each file."
+Images and stickers are square thumbnails, apps their cards, the others
+the name, size and time of each file."
   (interactive)
   (deltachat--media deltachat--account deltachat--chat (alist-get 'name deltachat--info) kind))
 
 (defun deltachat-list-media (&optional kind)
-  "Show the images, videos, audio, apps or files of all chats of the profile
-on this line, KIND asked with one key, as `deltachat-media' does for a chat."
+  "Show the images, stickers, videos, audio, apps or files of all chats of
+the profile on this line, KIND asked with one key, as `deltachat-media'
+does for a chat."
   (interactive)
   (let ((account (deltachat--list-profile-at-point)))
     (deltachat--media account nil
                       (or (alist-get account (deltachat--accounts)) (format "profile %d" account))
                       kind)))
+
+(defvar-local deltachat--media-shown nil
+  "The kind and the messages of this media list, as (KIND . MSGS).")
+
+(defvar-local deltachat--media-apps nil
+  "The name, summary and icon of each app of this media list, by message id.")
+
+(defvar-local deltachat--media-width nil "The width this media list was drawn for.")
+
+(defvar-local deltachat--media-redraw nil "The timer that draws this media list anew.")
 
 (defun deltachat--media (account chat title kind)
   "Show the media of KIND of CHAT of ACCOUNT, or of all its chats for nil.
@@ -5848,18 +5867,103 @@ TITLE names the buffer."
     (unless ids (user-error "No %s in %s" (cadr kind) (if chat "this chat" title)))
     (with-current-buffer buf
       (deltachat-media-mode)
-      (setq deltachat--account account deltachat--chat chat)
-      (let ((inhibit-read-only t)
+      (setq deltachat--account account deltachat--chat chat
             ;; core gives them oldest first; the newest comes first here
-            (msgs (delq nil (mapcar (lambda (id) (deltachat--lookup msgs id)) (reverse ids)))))
-        (erase-buffer)
-        (pcase (car kind)
-          (?i (deltachat--insert-thumbnails msgs))
-          (?x (dolist (msg msgs) (insert (deltachat--media-item msg (deltachat--media-app-card account msg)) "\n")))
-          (_ (dolist (msg msgs) (insert (deltachat--media-item msg (deltachat--media-file-line msg)) "\n"))))
-        (goto-char (point-min))))
+            deltachat--media-shown
+            (cons kind (delq nil (mapcar (lambda (id) (deltachat--lookup msgs id)) (reverse ids))))
+            deltachat--media-apps (make-hash-table))
+      (add-hook 'window-size-change-functions #'deltachat--media-resized nil t))
     (pop-to-buffer buf)
+    (deltachat--media-draw buf (get-buffer-window buf))
     buf))
+
+(defun deltachat--media-resized (window)
+  "Draw the media list in WINDOW anew when the window got wider or narrower:
+the thumbnails on a line and the cards of the apps fit it."
+  (let ((buf (window-buffer window)))
+    (unless (or (eql (window-body-width window) (buffer-local-value 'deltachat--media-width buf))
+                (buffer-local-value 'deltachat--media-redraw buf))
+      ;; after redisplay, which runs this: a buffer changed in the middle
+      ;; of it can stay on the screen as it was
+      (with-current-buffer buf
+        (setq deltachat--media-redraw
+              (run-at-time 0 nil (lambda ()
+                                   (when (buffer-live-p buf)
+                                     (with-current-buffer buf (setq deltachat--media-redraw nil))
+                                     (when (window-live-p window)
+                                       (deltachat--media-draw buf window))))))))))
+
+(defun deltachat--media-at (pos)
+  "The file at POS or the first after it, or nil."
+  (or (get-text-property pos 'deltachat-msg)
+      (when-let* ((match (save-excursion (goto-char pos) (text-property-search-forward 'deltachat-msg))))
+        (prop-match-value match))))
+
+(defun deltachat--media-find (id)
+  "Where the file ID starts, or nil."
+  (save-excursion
+    (goto-char (point-min))
+    (when-let* ((match (text-property-search-forward 'deltachat-msg id t)))
+      (prop-match-beginning match))))
+
+(defun deltachat--media-draw (buf window)
+  "Draw the media list BUF for the width of WINDOW.  Each window on it stays
+on its files: the one at its top, under its heading if it is the first of
+it, and the one point is on."
+  (with-current-buffer buf
+    (let* ((inhibit-read-only t)
+           (kind (car deltachat--media-shown))
+           (msgs (cdr deltachat--media-shown))
+           (here (get-text-property (point) 'deltachat-msg))
+           (all (get-buffer-window-list buf nil t))
+           (windows
+            (mapcar (lambda (w)
+                      ;; a window just split off has no start of its own yet:
+                      ;; the start of the one it came from, on the same point
+                      (let ((start (if (> (window-start w) (point-min)) (window-start w)
+                                     (apply #'max (point-min)
+                                            (mapcar #'window-start
+                                                    (seq-filter (lambda (v) (eql (window-point v) (window-point w)))
+                                                                all))))))
+                        (list w (deltachat--media-at start) (get-text-property (window-point w) 'deltachat-msg))))
+                    all))
+           (width (if window (window-body-width window) 80)))
+      (setq deltachat--media-width width)
+      (erase-buffer)
+      ;; under a heading for when they were sent: Today, ..., August, 2026
+      (dolist (group (seq-group-by (lambda (msg) (deltachat--media-period (alist-get 'timestamp msg))) msgs))
+        (insert (propertize (concat (car group) "\n") 'face 'deltachat-media-period))
+        (pcase (car kind)
+          ((or ?i ?s) (with-selected-window (or window (selected-window)) (deltachat--insert-thumbnails (cdr group))))
+          (?x (dolist (msg (cdr group))
+                ;; the time at the right edge, the card cut to fit before it
+                (let ((time (deltachat--time (alist-get 'timestamp msg))))
+                  (insert (deltachat--media-item
+                           msg (deltachat--media-app-card deltachat--account msg (- width (string-width time) 3))
+                           (propertize " " 'display `(space :align-to (- right ,(1+ (string-width time))))))
+                          "\n"))))
+          (_ (dolist (msg (cdr group))
+               (insert (deltachat--media-item msg (deltachat--media-file-line msg)) "\n")))))
+      (goto-char (point-min))
+      ;; on the file it was on, or the first, not its heading
+      (when-let* ((match (if here (text-property-search-forward 'deltachat-msg here t)
+                           (text-property-search-forward 'deltachat-msg))))
+        (goto-char (prop-match-beginning match)))
+      (dolist (w windows)
+        (let ((top (and (cadr w) (deltachat--media-find (cadr w))))
+              (on (and (nth 2 w) (deltachat--media-find (nth 2 w)))))
+          (set-window-start (car w)
+                            (if (not top) (point-min)
+                              (save-excursion
+                                (goto-char top)
+                                (forward-line 0)
+                                ;; the heading over the first of its files
+                                (when (and (not (bobp))
+                                           (eq (get-text-property (1- (point)) 'face) 'deltachat-media-period))
+                                  (forward-line -1))
+                                (point))))
+          (set-window-point (car w) (or on (point)))))
+      (deltachat--media-highlight))))
 
 (defun deltachat--media-props (msg)
   "Return the text properties that make the commands on files work on MSG."
@@ -5874,35 +5978,148 @@ TITLE names the buffer."
 which Emacs cannot play."
   (and (member (alist-get 'viewType msg) '("Video" "Audio" "Voice")) t))
 
-(defun deltachat--media-item (msg text)
-  "Return the line of MSG in a media list: its time, then TEXT."
-  (let ((line (concat (propertize (deltachat--time (alist-get 'timestamp msg)) 'face 'deltachat-time) "  " text)))
+(defface deltachat-media-focus '((t :background "#1e90ff"))
+  "The frame around the image or card at point in a media list; its background.")
+
+(defface deltachat-media-current '((t :inherit highlight :extend t))
+  "The line of the file at point in a media list.")
+
+(defface deltachat-media-no-region '((t))
+  "Nothing: what the region looks like in a media list, which marks the files.")
+
+(defface deltachat-media-selected
+  '((((background dark)) :background "#2d5a9a" :extend t) (t :background "#a9c8f0" :extend t))
+  "The files in the region of a media list; its background tints images.")
+
+(defun deltachat--media-mark-image (image focus selected)
+  "Return IMAGE, an SVG image, tinted if SELECTED and framed if FOCUS."
+  (let* ((data (plist-get (cdr image) :data))
+         (num (lambda (attr) (and (string-match (concat attr "=\"\\([0-9.]+\\)") data)
+                                  (string-to-number (match-string 1 data)))))
+         (w (funcall num "width")) (h (funcall num "height"))
+         (color (lambda (face fallback) (let ((c (face-background face nil t)))
+                                          (if (and c (not (equal c "unspecified-bg"))) c fallback))))
+         (marks (concat
+                 (when selected
+                   (format (concat "<rect x=\"0\" y=\"0\" width=\"%s\" height=\"%s\" fill=\"%s\" opacity=\"0.5\"/>"
+                                   "<rect x=\"1\" y=\"1\" width=\"%s\" height=\"%s\" fill=\"none\" stroke=\"%s\" stroke-width=\"2\"/>")
+                           w h (funcall color 'deltachat-media-selected "#a9c8f0")
+                           (- w 2) (- h 2) (funcall color 'deltachat-media-focus "#1e90ff")))
+                 ;; a thick frame with a white line inside, seen on dark and light images
+                 (when focus
+                   (format (concat "<rect x=\"2\" y=\"2\" width=\"%s\" height=\"%s\" fill=\"none\" stroke=\"%s\" stroke-width=\"4\"/>"
+                                   "<rect x=\"4.5\" y=\"4.5\" width=\"%s\" height=\"%s\" fill=\"none\" stroke=\"white\" stroke-width=\"1\"/>")
+                           (- w 4) (- h 4) (funcall color 'deltachat-media-focus "#1e90ff") (- w 9) (- h 9))))))
+    (if (not (and w h (string-match "</svg>[[:space:]]*\\'" data))) image
+      (cons 'image (plist-put (copy-sequence (cdr image)) :data
+                              (concat (substring data 0 (match-beginning 0)) marks "</svg>"))))))
+
+(defun deltachat--media-highlight ()
+  "Show which file is at point and which are in the region: thumbnails
+framed and tinted, the lines of the others highlighted."
+  (remove-overlays (point-min) (point-max) 'deltachat-media-mark t)
+  (let ((here (or (get-text-property (point) 'deltachat-msg)
+                  (and (> (point) (point-min)) (get-text-property (1- (point)) 'deltachat-msg))))
+        (region (and (use-region-p) (cons (region-beginning) (region-end))))
+        match)
+    (save-excursion
+      (goto-char (point-min))
+      (while (setq match (text-property-search-forward 'deltachat-msg nil (lambda (_ v) v)))
+        (let* ((beg (prop-match-beginning match)) (end (prop-match-end match))
+               (focus (eql (prop-match-value match) here))
+               (selected (and region (< beg (cdr region)) (> end (car region))))
+               ;; only thumbnails are framed; a card is a line, as a file is
+               (image (and (memq (car (car deltachat--media-shown)) '(?i ?s)) (get-text-property beg 'display))))
+          (when (or focus selected)
+            ;; a line to its end, across the window
+            (let ((ov (make-overlay beg (if (and (not (eq (car-safe image) 'image)) (eql (char-after end) ?\n))
+                                            (1+ end) end))))
+              (overlay-put ov 'deltachat-media-mark t)
+              (overlay-put ov 'priority 100)
+              (if (eq (car-safe image) 'image)
+                  (overlay-put ov 'display (deltachat--media-mark-image image focus selected))
+                (overlay-put ov 'face (if selected 'deltachat-media-selected 'deltachat-media-current))))))))))
+
+(defun deltachat-media-delete (everyone)
+  "Delete the message of the file at point, or of those in the region.
+With prefix argument EVERYONE, delete them for all members."
+  (interactive "P")
+  (let* ((ids (deltachat--msg-targets))
+         (what (if (cdr ids) (format "these %d messages" (length ids)) "this message")))
+    (when (yes-or-no-p (if everyone (format "Delete %s for everyone? " what) (format "Delete %s here? " what)))
+      (condition-case err
+          (deltachat-call-sync (if everyone "delete_messages_for_all" "delete_messages")
+                               deltachat--account (vconcat ids))
+        (error (user-error "%s" (error-message-string err))))
+      (deactivate-mark)
+      (setcdr deltachat--media-shown
+              (seq-remove (lambda (msg) (memql (alist-get 'id msg) ids)) (cdr deltachat--media-shown)))
+      (deltachat--media-draw (current-buffer) (get-buffer-window (current-buffer)))
+      (deltachat--media-highlight)
+      (message "Deleted %s" what))))
+
+(defface deltachat-media-period '((t :inherit header-line :weight bold :extend t))
+  "The headings of the media lists, like Today or August, 2026, across the line.")
+
+(defun deltachat--media-period (timestamp &optional now)
+  "Return the heading for media sent at TIMESTAMP, as of NOW or the current time:
+Today, Yesterday, Last week, This month, Last month, then the month, like
+August, 2026."
+  (let* ((now (or now (current-time)))
+         (days (- (time-to-days now) (time-to-days timestamp)))
+         (months (lambda (time) (let ((d (decode-time time))) (+ (* 12 (decoded-time-year d))
+                                                                  (decoded-time-month d)))))
+         (back (- (funcall months now) (funcall months timestamp))))
+    (cond ((<= days 0) "Today")
+          ((= days 1) "Yesterday")
+          ((<= days 7) "Last week")
+          ((= back 0) "This month")
+          ((= back 1) "Last month")
+          (t (let ((system-time-locale "C")) (format-time-string "%B, %Y" timestamp))))))
+
+(defun deltachat--media-item (msg text &optional space)
+  "Return the line of MSG in a media list: TEXT, then the time it was sent.
+SPACE goes between them, two spaces if nil."
+  (let ((line (concat text (or space "  ") (propertize (deltachat--time (alist-get 'timestamp msg)) 'face 'deltachat-time))))
     (add-text-properties 0 (length line) (deltachat--media-props msg) line)
     line))
 
 (defun deltachat--media-file-line (msg)
-  (format "%-40s %s" (or (alist-get 'fileName msg) "file")
+  ;; cut and padded to the same width, for the sizes and dates to line up
+  (format "%s %6s" (truncate-string-to-width (or (alist-get 'fileName msg) "file") 40 nil ?\s "…")
           (file-size-human-readable (or (alist-get 'fileBytes msg) 0))))
 
-(defun deltachat--media-app-card (account msg)
-  "Return the card of the app MSG of ACCOUNT, as the chat shows it."
+(defun deltachat--media-app-card (account msg columns)
+  "Return the card of the app MSG of ACCOUNT, as the chat shows it, its name
+and summary cut to fit COLUMNS."
   (let* ((id (alist-get 'id msg))
-         (info (ignore-errors (deltachat-call-sync "get_webxdc_info" account id)))
-         (name (or (alist-get 'name info) (alist-get 'fileName msg) "?"))
-         (summary (let ((s (alist-get 'summary info))) (if (and s (not (string-empty-p s))) s "App")))
-         (icon (and info (alist-get 'icon info) deltachat-show-images (display-images-p)
-                    (ignore-errors (deltachat--base64-bytes
-                                    (deltachat-call-sync "get_webxdc_blob" account id (alist-get 'icon info))))))
+         (app (or (gethash id deltachat--media-apps)
+                  (puthash id (let ((info (ignore-errors (deltachat-call-sync "get_webxdc_info" account id))))
+                                (list (or (alist-get 'name info) (alist-get 'fileName msg) "?")
+                                      (let ((s (alist-get 'summary info))) (if (and s (not (string-empty-p s))) s "App"))
+                                      (and info (alist-get 'icon info) deltachat-show-images (display-images-p)
+                                           (ignore-errors
+                                             (deltachat--base64-bytes
+                                              (deltachat-call-sync "get_webxdc_blob" account id
+                                                                   (alist-get 'icon info)))))))
+                           deltachat--media-apps)))
+         (icon (nth 2 app))
+         (cut (lambda (text width) (truncate-string-to-width text (max 1 width) nil nil "…")))
          (image (and deltachat-show-images (display-images-p) (image-type-available-p 'svg)
-                     (ignore-errors (deltachat--card-image icon name summary)))))
-    (if image (propertize (concat name " " summary) 'display image)
-      (concat (propertize name 'face 'bold) " " (propertize summary 'face 'deltachat-app-summary)))))
+                     ;; the text right of the icon; the summary is smaller
+                     (let ((room (- columns (if icon (ceiling (deltachat--card-width icon "" "") (frame-char-width)) 1))))
+                       (ignore-errors (deltachat--card-image icon (funcall cut (car app) room)
+                                                             (funcall cut (cadr app) (floor room 0.85))))))))
+    (if image (propertize (concat (car app) " " (cadr app)) 'display image)
+      (let ((name (funcall cut (car app) columns)))
+        (concat (propertize name 'face 'bold) " "
+                (propertize (funcall cut (cadr app) (- columns (string-width name) 1)) 'face 'deltachat-app-summary))))))
 
 (defun deltachat--insert-thumbnails (msgs)
   "Insert the images MSGS as square thumbnails, as many on a line as fit."
   (let* ((side deltachat-thumbnail-size)
          (images (and deltachat-show-images (display-images-p) (image-type-available-p 'svg)))
-         (per-line (max 1 (/ (window-body-width nil t) (+ side 8))))
+         (per-line (max 1 (/ (window-body-width nil t) side)))
          (n 0))
     (if (not images)
         (dolist (msg msgs) (insert (deltachat--media-item msg (deltachat--media-file-line msg)) "\n"))
@@ -5920,7 +6137,8 @@ which Emacs cannot play."
                          'help-echo (format "%s, %s" (or (alist-get 'fileName msg) "image")
                                             (deltachat--time (alist-get 'timestamp msg)))
                          (deltachat--media-props msg))
-                  (if (zerop (% (cl-incf n) per-line)) "\n" " "))))
+                  ;; side by side, with no space between them
+                  (if (zerop (% (cl-incf n) per-line)) "\n" ""))))
       (unless (bolp) (insert "\n")))))
 
 (defun deltachat-media-open ()
@@ -5945,8 +6163,8 @@ which Emacs cannot play."
 (defun deltachat-media-next ()
   "Go to the next file."
   (interactive)
-  (let ((match (text-property-search-forward 'deltachat-msg nil
-                                             (lambda (_ v) (and v (not (eql v (get-text-property (point) 'deltachat-msg))))))))
+  (let* ((here (get-text-property (point) 'deltachat-msg))
+         (match (text-property-search-forward 'deltachat-msg nil (lambda (_ v) (and v (not (eql v here)))))))
     (when match (goto-char (prop-match-beginning match)))))
 
 (defun deltachat-media-previous ()
