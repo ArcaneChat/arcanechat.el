@@ -38,6 +38,9 @@ It is one file and needs no other Emacs packages.
     so Emacs needs one of its own, not the one Delta Chat Desktop uses.
 
 `M-x deltachat` starts the server and shows the chat list.
+In every buffer of deltachat.el, `?` (`C-c ?` in a chat, where `?` is typed) shows its
+keys at the bottom of the frame, each with what it does, as magit does; the next key
+runs its command and closes them, `C-g` just closes them.
 The chat list buffer `*deltachat*` holds the connection, as ERC's server buffer does:
 killing it asks whether to stop the running server, and so does killing Emacs.
 Either, or `M-x deltachat-quit`, stops the server cleanly;

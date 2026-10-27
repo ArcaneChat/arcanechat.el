@@ -6700,6 +6700,105 @@ running on another one is closed for it."
   (clrhash deltachat--account-infos)
   (setq deltachat--accounts nil))
 
+;;;; The keys of a buffer
+;;
+;; ? (C-c ? in a chat, where ? is typed) shows the keys of the buffer, as
+;; magit does: each with the start of the documentation of its command.
+;; The next key runs its command and closes them.
+
+(defvar deltachat--key-maps nil "The keymaps of the modes of deltachat.el.")
+
+(defun deltachat--key-description (command)
+  "The start of the documentation of COMMAND, as a short description."
+  (let* ((doc (or (ignore-errors (documentation command)) ""))
+         (line (car (split-string doc "\n")))
+         (short (string-trim (car (split-string line "[,;.:(]"))))
+         ;; where it acts goes without saying; NAME stands for a name
+         (short (replace-regexp-in-string " on this line\\| at point\\| of this buffer" "" short))
+         (short (let ((case-fold-search nil))
+                  (replace-regexp-in-string "\\b[A-Z][A-Z]+\\b" #'downcase short t))))
+    (if (string-empty-p short) (symbol-name command)
+      (truncate-string-to-width (concat (downcase (substring short 0 1)) (substring short 1)) 42 nil nil "…"))))
+
+(defun deltachat--keys-of (map &optional prefix)
+  "The keys of MAP after PREFIX that run a command, as (KEYS . COMMAND),
+those of a parent map of deltachat.el too, not of the modes it builds on."
+  (let (keys)
+    (map-keymap-internal
+     (lambda (event binding)
+       (let ((seq (vconcat prefix (vector event))))
+         (cond ((and (symbolp event) (string-match-p "mouse\\|menu-bar\\|tool-bar\\|remap" (symbol-name event))))
+               ((keymapp binding) (setq keys (append (deltachat--keys-of binding seq) keys)))
+               ((and (symbolp binding) (commandp binding)
+                     (not (memq binding '(deltachat-keys undefined ignore))))
+                (push (cons seq binding) keys)))))
+     map)
+    (let ((parent (keymap-parent map)))
+      (when (and parent (seq-some (lambda (sym) (eq (symbol-value sym) parent)) deltachat--key-maps))
+        (setq keys (append keys (deltachat--keys-of parent prefix)))))
+    keys))
+
+(defun deltachat-keys ()
+  "Show the keys of this buffer, each with what it does; the next key runs
+its command, C-g closes them."
+  (interactive)
+  (let* ((keys (cl-remove-duplicates (deltachat--keys-of (current-local-map))
+                                     :test (lambda (a b) (equal (car a) (car b))) :from-end t))
+         ;; one entry for a command with several keys: "j, C-c C-j"
+         (entries
+          (let (by)
+            (dolist (k keys)
+              (let ((cell (assq (cdr k) by)))
+                (if cell (setcdr cell (append (cdr cell) (list (car k))))
+                  (push (list (cdr k) (car k)) by))))
+            (mapcar (lambda (e)
+                      (cons (mapconcat #'key-description
+                                       (seq-sort-by #'length #'< (cdr e)) ", ")
+                            (deltachat--key-description (car e))))
+                    (nreverse by))))
+         (key-width (min 18 (apply #'max 1 (mapcar (lambda (e) (string-width (car e))) entries))))
+         (width (+ key-width 2 (apply #'max 1 (mapcar (lambda (e) (string-width (cdr e))) entries)) 3))
+         (columns (max 1 (/ (- (frame-width) 2) width)))
+         (rows (ceiling (length entries) (float columns)))
+         (buf (get-buffer-create "*dc keys*")))
+    (with-current-buffer buf
+      (let ((inhibit-read-only t))
+        (erase-buffer)
+        ;; placed by alignment, as the boxed keys are wider than their text
+        (cl-flet ((to (column) (propertize " " 'display `(space :align-to ,column))))
+          (dotimes (row rows)
+            (dotimes (col columns)
+              (when-let* ((e (nth (+ row (* col rows)) entries)))
+                (insert (to (* col width))
+                        (propertize (truncate-string-to-width (car e) key-width nil nil "…")
+                                    'face 'help-key-binding)
+                        (to (+ (* col width) key-width 2))
+                        (cdr e))))
+            (insert "\n")))
+        (goto-char (point-min)))
+      (setq buffer-read-only t mode-line-format nil cursor-type nil))
+    (let ((window (display-buffer buf '((display-buffer-in-side-window) (side . bottom)
+                                        (window-height . fit-window-to-buffer)))))
+      ;; the next key goes to this buffer as always, and closes them
+      (set-transient-map (make-sparse-keymap) nil
+                         (lambda () (when (window-live-p window) (delete-window window))
+                           (when (buffer-live-p buf) (kill-buffer buf)))))))
+
+(defun deltachat--bind-keys-key ()
+  "Bind ? to `deltachat-keys' in every mode of deltachat.el, C-c ? in chats."
+  (setq deltachat--key-maps
+        (let (maps)
+          (mapatoms (lambda (sym) (when (and (boundp sym) (keymapp (symbol-value sym))
+                                             (string-match-p "\\`deltachat-.*-mode-map\\'" (symbol-name sym)))
+                                    (push sym maps))))
+          maps))
+  (dolist (sym deltachat--key-maps)
+    (define-key (symbol-value sym) (kbd "C-c ?") #'deltachat-keys)
+    (unless (eq sym 'deltachat-chat-mode-map)
+      (define-key (symbol-value sym) (kbd "?") #'deltachat-keys))))
+
+(deltachat--bind-keys-key)
+
 ;;;; The maps app
 ;;
 ;; maps.xdc of https://github.com/deltachat/maps (MPL-2.0), commit a1d6d76,

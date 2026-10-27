@@ -1366,6 +1366,40 @@ request as any other: on Emacs 30 and later JSON comes out as bytes."
                            (encode-coding-string "a long log\nwith 😀 and ü\n" 'utf-8))))
         (delete-directory (file-name-directory attached) t)))))
 
+(ert-deftest deltachat-test-the-keys-of-a-buffer ()
+  "? shows the keys of the buffer, each with what it does, and the next key
+closes them; in a chat ? is typed, C-c ? shows them."
+  (should (eq (lookup-key deltachat-list-mode-map "?") #'deltachat-keys))
+  (should (eq (lookup-key deltachat-media-mode-map "?") #'deltachat-keys))
+  (should (eq (lookup-key deltachat-chat-mode-map (kbd "C-c ?")) #'deltachat-keys))
+  (should-not (eq (lookup-key deltachat-chat-mode-map "?") #'deltachat-keys))
+  (let (on-exit)
+    (cl-letf (((symbol-function 'set-transient-map) (lambda (_map _keep exit) (setq on-exit exit))))
+      (with-temp-buffer
+        (deltachat-list-mode)
+        (deltachat-keys)
+        (let ((keys (get-buffer "*dc keys*")))
+          (should (get-buffer-window keys))
+          (with-current-buffer keys
+            (should (string-match-p "\\_<l leave the group" (buffer-string)))
+            (should (string-match-p "RET open the chat" (buffer-string)))
+            ;; only the keys of deltachat.el, not of the modes it builds on
+            (should-not (string-match-p "S sort" (buffer-string)))
+            (should-not (string-match-p "deltachat-keys\\|keys of this buffer" (buffer-string))))
+          (funcall on-exit)
+          (should-not (buffer-live-p keys))))
+      ;; a chat: its C-c keys, one line for a command with two keys; the
+      ;; frame split, as it mostly is
+      (split-window)
+      (with-temp-buffer
+        (deltachat-chat-mode)
+        (deltachat-keys)
+        (with-current-buffer "*dc keys*"
+          (should (string-match-p "C-c M-w copy the text of the message" (buffer-string)))
+          (should (string-match-p "S-<return>, M-RET insert a newline" (buffer-string))))
+        (funcall on-exit))
+      (delete-other-windows))))
+
 (ert-deftest deltachat-test-copy-the-text ()
   (defvar deltachat-test--msgs)
   (let ((deltachat-test--msgs (list (deltachat-test--msg 1 'text "first line\nsecond line")

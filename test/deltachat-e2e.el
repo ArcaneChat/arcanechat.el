@@ -789,6 +789,26 @@ and back again; nothing is saved."
         (should (equal (with-temp-buffer (insert-file-contents (alist-get 'file msg)) (buffer-string))
                        "line one\nline two 😀\n"))))))
 
+(ert-deftest deltachat-e2e-the-keys-of-each-buffer ()
+  "? shows the keys in the buffers of a profile, the next key closes them."
+  (deltachat-e2e--with-dir
+    (deltachat-start)
+    (let* ((fay (deltachat-create-profile deltachat-e2e-relay "Fay"))
+           (self (deltachat-call-sync "create_chat_by_contact_id" fay 1))
+           (notes (expand-file-name "notes.txt" dir)))
+      (with-temp-file notes (insert "milk"))
+      (deltachat-call-sync "send_msg" fay self `((file . ,notes) (filename . "notes.txt")))
+      (let ((chat (deltachat-open-chat fay self)))
+        (dolist (buf (list (deltachat-list) chat (with-current-buffer chat (deltachat-media '(?f "files" "File")))
+                           (with-current-buffer (deltachat-list) (deltachat-contacts))))
+          (with-current-buffer buf
+            (let (exit)
+              (cl-letf (((symbol-function 'set-transient-map) (lambda (_m _k e) (setq exit e))))
+                (deltachat-keys))
+              (should (> (length (split-string (with-current-buffer "*dc keys*" (buffer-string)) "\n" t)) 2))
+              (funcall exit)
+              (should-not (get-buffer "*dc keys*")))))))))
+
 (ert-deftest deltachat-e2e-copy-the-text ()
   (deltachat-e2e--with-dir
     (deltachat-start)
