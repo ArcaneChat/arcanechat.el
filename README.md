@@ -389,6 +389,11 @@ The server's stderr goes to the buffer ` *deltachat-stderr*`, notes to `*deltach
     make e2e RPC_SERVER=/path/to/deltachat-rpc-server RELAY=_cm2.localchat RELAY2=_cm3.localchat \
              WEBXDC_PYTHON=/path/to/python-with-PySide6
 
+`.github/workflows/ci.yml` runs both on GitHub for Emacs 28.1, 29.4, 30.2 and 31.1,
+the end-to-end tests against ci-chatmail.testrun.org (or the repository variable
+`DELTACHAT_TEST_RELAY`) with deltachat-rpc-server and PySide6 from PyPI; the tests
+of a second relay and of desktop notifications are left out there.
+
 The end-to-end tests make two fresh profiles on the relay and let them chat
 through the buffers: messages both ways, delivery and read marks, quoted replies,
 reactions, files, edits, deletion for everyone and the chat list,
