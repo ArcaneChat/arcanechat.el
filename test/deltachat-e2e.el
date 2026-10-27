@@ -1062,8 +1062,19 @@ window.webxdc.setUpdateListener((u) => {
 }, 0);"))
   "An app as bundlers make them: a module script, which loads WebAssembly.")
 
-(defun deltachat-e2e--modern-xdc (dir)
-  "Write the modern app into DIR, with a WebAssembly module that adds; its path."
+(defconst deltachat-e2e--realtime-app
+  '(("manifest.toml" . "name = \"Realtime\"\n")
+    ("index.html" . "<!doctype html><script src=\"webxdc.js\"></script><script>
+const rt = window.webxdc.joinRealtimeChannel();
+setTimeout(() => {
+  for (const n of [10, 60000, 127000]) { rt.send(new Uint8Array(n).fill(65)); console.log('realtime sent ' + n); }
+}, 500);
+</script>"))
+  "An app that sends realtime data, as File Sync does, up to the 128 KB core takes.")
+
+(defun deltachat-e2e--modern-xdc (dir &optional files)
+  "Write the modern app, or one of FILES, into DIR, with a WebAssembly module
+that adds; its path."
   (let ((file (expand-file-name "modern.xdc" dir))
         (script (concat "import sys, zipfile\n"
                         "z = zipfile.ZipFile(sys.argv[1], 'w')\n"
@@ -1072,7 +1083,7 @@ window.webxdc.setUpdateListener((u) => {
                         "z.writestr('add.wasm', bytes.fromhex('0061736d0100000001070160027f7f017f'"
                         " '030201000707010361646400000a09010700200020016a0b'))\n")))
     (apply #'call-process (getenv "DELTACHAT_TEST_WEBXDC_PYTHON") nil nil nil "-c" script file
-           (apply #'append (mapcar (lambda (f) (list (car f) (cdr f))) deltachat-e2e--modern-app)))
+           (apply #'append (mapcar (lambda (f) (list (car f) (cdr f))) (or files deltachat-e2e--modern-app))))
     file))
 
 (defmacro deltachat-e2e--headless-windows (&rest body)
@@ -1655,6 +1666,34 @@ once; it needs DELTACHAT_TEST_WEBXDC_PYTHON."
               (deltachat--open-app fay app)
               (deltachat-e2e--wait "the WebAssembly" (lambda () (funcall logged "modern wasm 5")) 60)
               (deltachat-e2e--wait "the updates" (lambda () (funcall logged "modern updates 20 of 20")) 30))
+          (let ((proc (gethash (cons fay app) deltachat--apps)))
+            (when (process-live-p proc) (delete-process proc))))))))
+
+(ert-deftest deltachat-e2e-big-realtime-data-goes-out-whole ()
+  "Realtime data of an app, sent while Emacs waits for core, reaches core
+whole and nothing of it lands in the log; it needs DELTACHAT_TEST_WEBXDC_PYTHON."
+  (skip-unless (not (member (getenv "DELTACHAT_TEST_WEBXDC_PYTHON") '(nil ""))))
+  (deltachat-e2e--with-dir
+    (deltachat-start)
+    (deltachat-e2e--headless-windows
+      (let* ((fay (deltachat-create-profile deltachat-e2e-relay "Fay"))
+             (self (deltachat-call-sync "create_chat_by_contact_id" fay 1))
+             (app (deltachat-call-sync "send_msg" fay self
+                                       `((file . ,(deltachat-e2e--modern-xdc dir deltachat-e2e--realtime-app))
+                                         (filename . "realtime.xdc") (viewtype . "Webxdc"))))
+             (sizes nil)
+             (record (lambda (method params &rest _)
+                       (when (equal method "send_webxdc_realtime_data") (push (length (nth 2 params)) sizes)))))
+        (advice-add 'deltachat-call :before record)
+        (unwind-protect
+            (progn
+              (deltachat--open-app fay app)
+              (deltachat-e2e--wait "the data sent" (lambda () (= (length sizes) 3)) 60)
+              (should (equal (reverse sizes) '(10 60000 127000)))
+              ;; no piece of a message taken for one of its own
+              (with-current-buffer "*deltachat-log*"
+                (should-not (save-excursion (goto-char (point-min)) (re-search-forward "app [0-9]+: [0-9]" nil t)))))
+          (advice-remove 'deltachat-call record)
           (let ((proc (gethash (cons fay app) deltachat--apps)))
             (when (process-live-p proc) (delete-process proc))))))))
 

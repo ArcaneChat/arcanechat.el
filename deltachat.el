@@ -5031,18 +5031,26 @@ An app core grants the internet, like the maps, gets it; others never."
   "Start the helper on FILE with CONFIG, an alist, as the process NAME.
 ON-LINE gets the process and each line it writes, ON-EXIT the process
 when it ended."
-  (let ((partial nil))
+  (let ((pending "") (busy nil))
     (prog1 (make-process
             :name name :connection-type 'pipe :coding 'utf-8-unix :noquery t
             :command (append (deltachat--webxdc-python)
                              (list (deltachat--webxdc-helper-file) file (deltachat--json-text config)))
             :stderr (get-buffer-create " *deltachat-app-stderr*")
+            ;; handling a line can wait for core, while Emacs reads more of
+            ;; this output and runs the filter again: that run only adds to
+            ;; what is pending, the outer one takes the lines off in order
             :filter (lambda (proc string)
-                      (let ((data (concat partial string)) (start 0) end)
-                        (while (setq end (string-search "\n" data start))
-                          (when (> end start) (funcall on-line proc (substring data start end)))
-                          (setq start (1+ end)))
-                        (setq partial (substring data start))))
+                      (setq pending (concat pending string))
+                      (unless busy
+                        (setq busy t)
+                        (unwind-protect
+                            (let (end)
+                              (while (setq end (string-search "\n" pending))
+                                (let ((line (substring pending 0 end)))
+                                  (setq pending (substring pending (1+ end)))
+                                  (unless (string-empty-p line) (funcall on-line proc line)))))
+                          (setq busy nil))))
             :sentinel (lambda (proc _event) (unless (process-live-p proc) (funcall on-exit proc))))
       (message "Starting %s%s" (alist-get 'title config)
                (if (member "--with" (deltachat--webxdc-python))
@@ -5081,7 +5089,7 @@ when it ended."
       ("sendRealtime" (deltachat-call "send_webxdc_realtime_data" (list account msg (alist-get 'data m))))
       ("leaveRealtime" (deltachat-call "leave_webxdc_realtime" (list account msg)))
       ("console" (deltachat--log "app %d: %s" msg (alist-get 'text m)))
-      (_ (deltachat--log "app %d: %s" msg line)))))
+      (_ (deltachat--log "app %d: %s" msg (truncate-string-to-width line 300 nil nil "…"))))))
 
 (defun deltachat--app-send-to-chat (account m)
   "Let the user choose a chat whose draft gets the text and file the app M sends."

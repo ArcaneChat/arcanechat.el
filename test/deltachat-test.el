@@ -1317,6 +1317,27 @@ ones set offered, and saves nothing; Delta Chat on another one is closed."
       (should-not closed)
       (should-not saved))))
 
+(ert-deftest deltachat-test-app-lines-survive-a-filter-run-within ()
+  "Handling a line can wait for core, and Emacs then reads more of the app's
+output, running the filter again inside: no line is cut or reordered."
+  (let (filter lines (deltachat-webxdc-python '("/usr/bin/python3")))
+    (cl-letf (((symbol-function 'make-process)
+               (lambda (&rest args) (setq filter (plist-get args :filter))
+                 (make-pipe-process :name "fake-app" :noquery t))))
+      (let ((proc (deltachat--start-window
+                   "dc-app test" "/x.xdc" '((title . "T"))
+                   (lambda (_proc line)
+                     (push line lines)
+                     ;; the rest arrives while the first line is handled
+                     (when (equal line "first")
+                       (funcall filter nil "big part two\nthird\n")))
+                   #'ignore)))
+        (unwind-protect
+            (progn
+              (funcall filter nil "first\nbig part one ")
+              (should (equal (reverse lines) '("first" "big part one big part two" "third"))))
+          (delete-process proc))))))
+
 (ert-deftest deltachat-test-app-update-with-emoji ()
   "An update with emoji and umlauts reaches core as text, which goes into the
 request as any other: on Emacs 30 and later JSON comes out as bytes."
