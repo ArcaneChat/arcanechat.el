@@ -844,6 +844,7 @@ It shows above the prompt.")
   (define-key map (kbd "C-c C-f") #'deltachat-forward)
   (define-key map (kbd "C-c M-f") #'deltachat-share)
   (define-key map (kbd "C-c M-y") #'deltachat-paste-image)
+  (define-key map (kbd "C-c M-t") #'deltachat-paste-text-file)
   (define-key map (kbd "C-c M-a") #'deltachat-attach-contact)
   (define-key map (kbd "C-c C-z") #'deltachat-open-app)
   (define-key map (kbd "C-c M-c") #'deltachat-start-call)
@@ -1754,6 +1755,18 @@ copied from a web page; RET sends it with the text typed."
                          '(image/png image/jpeg image/gif image/webp))))
     (unless found (user-error "No image on the clipboard"))
     (deltachat--yank-image (car found) (cdr found))))
+
+(defun deltachat-paste-text-file ()
+  "Attach the text last copied, from the clipboard or the kill ring, as the
+file paste.txt; RET sends it with the text typed.  For text too long for a
+message, or to keep as it is."
+  (interactive)
+  (let ((text (ignore-errors (current-kill 0))))
+    (unless (and text (not (string-empty-p text))) (user-error "No text to paste"))
+    (let ((file (expand-file-name "paste.txt" (make-temp-file "deltachat-paste-" t))))
+      (let ((coding-system-for-write 'utf-8-unix))
+        (write-region (substring-no-properties text) nil file nil 'silent))
+      (deltachat-attach file))))
 
 (defun deltachat--bytes (data)
   "Return DATA from the clipboard as the bytes it stands for.

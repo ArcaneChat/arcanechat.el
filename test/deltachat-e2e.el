@@ -767,6 +767,28 @@ and back again; nothing is saved."
                            (lambda () (string-match-p "Grüße 😀"
                                                       (deltachat-call-sync "get_webxdc_status_updates" fay app 0)))))))
 
+(ert-deftest deltachat-e2e-paste-text-as-a-file ()
+  (deltachat-e2e--with-dir
+    (deltachat-start)
+    (let* ((fay (deltachat-create-profile deltachat-e2e-relay "Fay"))
+           (self (deltachat-call-sync "create_chat_by_contact_id" fay 1))
+           (buf (deltachat-open-chat fay self))
+           (kill-ring nil) (interprogram-paste-function nil))
+      (kill-new "line one\nline two 😀\n")
+      (with-current-buffer buf
+        (deltachat-paste-text-file)
+        (insert "the log")
+        (deltachat-return))
+      (let ((msg (deltachat-e2e--wait "the file sent"
+                                      (lambda ()
+                                        (seq-find (lambda (m) (equal (alist-get 'fileName m) "paste.txt"))
+                                                  (mapcar (lambda (id) (deltachat--fetch fay id))
+                                                          (deltachat-call-sync "get_message_ids" fay self :false :false))))
+                                      30)))
+        (should (equal (alist-get 'text msg) "the log"))
+        (should (equal (with-temp-buffer (insert-file-contents (alist-get 'file msg)) (buffer-string))
+                       "line one\nline two 😀\n"))))))
+
 (ert-deftest deltachat-e2e-copy-the-text ()
   (deltachat-e2e--with-dir
     (deltachat-start)

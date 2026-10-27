@@ -195,6 +195,7 @@ In a chat:
 | C-c C-v    | change the name, description or disappearing messages of this chat; in a one-to-one chat the name is my alias for the contact, empty removes it |
 | C-c C-q    | leave this group, or delete this chat                 |
 | C-c C-t    | pin the message at point, or unpin it                 |
+| C-c M-t    | attach the text last copied (clipboard or kill ring) as the file paste.txt |
 | C-c M-w    | copy the text of the message at point, or of those in the region, to the kill ring |
 | C-c C-f    | forward the message at point, or those in the region, to a chat of any profile |
 | C-c M-f    | share the message at point: its text and file become the draft of a chat of any profile |

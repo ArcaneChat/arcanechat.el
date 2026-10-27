@@ -1350,6 +1350,22 @@ request as any other: on Emacs 30 and later JSON comes out as bytes."
         ;; and the request with it can be written
         (should (stringp (json-serialize (vconcat params))))))))
 
+(ert-deftest deltachat-test-paste-text-as-a-file ()
+  (let ((kill-ring nil) (interprogram-paste-function nil) attached)
+    (cl-letf (((symbol-function 'deltachat-attach) (lambda (file) (setq attached file))))
+      (should (eq (lookup-key deltachat-chat-mode-map (kbd "C-c M-t")) #'deltachat-paste-text-file))
+      (should-error (deltachat-paste-text-file) :type 'user-error)
+      (kill-new (propertize "a long log\nwith 😀 and ü\n" 'face 'bold))
+      (deltachat-paste-text-file)
+      (unwind-protect
+          (progn
+            (should (equal (file-name-nondirectory attached) "paste.txt"))
+            ;; the text as it was, in UTF-8, without its faces
+            (should (equal (with-temp-buffer (set-buffer-multibyte nil)
+                                             (insert-file-contents-literally attached) (buffer-string))
+                           (encode-coding-string "a long log\nwith 😀 and ü\n" 'utf-8))))
+        (delete-directory (file-name-directory attached) t)))))
+
 (ert-deftest deltachat-test-copy-the-text ()
   (defvar deltachat-test--msgs)
   (let ((deltachat-test--msgs (list (deltachat-test--msg 1 'text "first line\nsecond line")
