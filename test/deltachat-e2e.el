@@ -752,6 +752,21 @@ and back again; nothing is saved."
         (should (equal (mapcar #'cdr (deltachat--accounts)) '("Fay")))
         (should-not saved)))))
 
+(ert-deftest deltachat-e2e-app-update-with-emoji ()
+  "An app's update with emoji reaches core whole, on any Emacs."
+  (deltachat-e2e--with-dir
+    (deltachat-start)
+    (let* ((fay (deltachat-create-profile deltachat-e2e-relay "Fay"))
+           (self (deltachat-call-sync "create_chat_by_contact_id" fay 1))
+           (xdc (expand-file-name "test-app.xdc" (file-name-directory (locate-library "deltachat-e2e"))))
+           (app (deltachat-call-sync "send_msg" fay self `((file . ,xdc) (filename . "test-app.xdc")
+                                                          (viewtype . "Webxdc")))))
+      (deltachat--app-message fay app (concat "{\"op\":\"sendUpdate\",\"update\":{\"payload\":"
+                                              "{\"t\":\"Grüße \\ud83d\\ude00\"}},\"descr\":\"\\ud83c\\udf89\"}"))
+      (deltachat-e2e--wait "the update in core"
+                           (lambda () (string-match-p "Grüße 😀"
+                                                      (deltachat-call-sync "get_webxdc_status_updates" fay app 0)))))))
+
 (ert-deftest deltachat-e2e-copy-the-text ()
   (deltachat-e2e--with-dir
     (deltachat-start)

@@ -1317,6 +1317,18 @@ ones set offered, and saves nothing; Delta Chat on another one is closed."
       (should-not closed)
       (should-not saved))))
 
+(ert-deftest deltachat-test-app-update-with-emoji ()
+  "An update with emoji and umlauts reaches core as text, which goes into the
+request as any other: on Emacs 30 and later JSON comes out as bytes."
+  (let (calls)
+    (cl-letf (((symbol-function 'deltachat-call) (lambda (method params &rest _) (push (cons method params) calls))))
+      (deltachat--app-message 1 5 "{\"op\":\"sendUpdate\",\"update\":{\"payload\":{\"t\":\"Grüße 😀 \\ud83c\\udf89\"}},\"descr\":\"😀 voted\"}")
+      (let ((params (cdr (assoc "send_webxdc_status_update" calls))))
+        (should (equal (nth 2 params) "{\"payload\":{\"t\":\"Grüße 😀 🎉\"}}"))
+        (should (equal (nth 3 params) "😀 voted"))
+        ;; and the request with it can be written
+        (should (stringp (json-serialize (vconcat params))))))))
+
 (ert-deftest deltachat-test-copy-the-text ()
   (defvar deltachat-test--msgs)
   (let ((deltachat-test--msgs (list (deltachat-test--msg 1 'text "first line\nsecond line")

@@ -332,6 +332,12 @@ Once all continued, call DONE with their values in order."
   (declare (indent 1))
   `(when (buffer-live-p ,buf) (with-current-buffer ,buf ,@body)))
 
+(defun deltachat--json-text (object)
+  "Return OBJECT as JSON text.  From Emacs 30 on `json-serialize' gives
+UTF-8 bytes, which a request to core cannot carry in a string."
+  (let ((json (json-serialize object)))
+    (if (multibyte-string-p json) json (decode-coding-string json 'utf-8 t))))
+
 (defun deltachat--lookup (map id)
   "Return the value of the numeric key ID in the JSON object MAP."
   (alist-get (intern (number-to-string id)) map))
@@ -5029,7 +5035,7 @@ when it ended."
     (prog1 (make-process
             :name name :connection-type 'pipe :coding 'utf-8-unix :noquery t
             :command (append (deltachat--webxdc-python)
-                             (list (deltachat--webxdc-helper-file) file (json-serialize config)))
+                             (list (deltachat--webxdc-helper-file) file (deltachat--json-text config)))
             :stderr (get-buffer-create " *deltachat-app-stderr*")
             :filter (lambda (proc string)
                       (let ((data (concat partial string)) (start 0) end)
@@ -5060,7 +5066,7 @@ when it ended."
     (pcase op
       ("sendUpdate"
        (deltachat-call "send_webxdc_status_update"
-                       (list account msg (json-serialize (alist-get 'update m))
+                       (list account msg (deltachat--json-text (alist-get 'update m))
                              (let ((d (alist-get 'descr m))) (if (stringp d) d :null)))))
       ("getUpdates"
        (deltachat-call "get_webxdc_status_updates" (list account msg (alist-get 'serial m))
@@ -6391,7 +6397,7 @@ Without a Python for them, the images themselves are drawn instead."
                   (make-process
                    :name "dc-thumbs" :connection-type 'pipe :coding 'utf-8-unix :noquery t
                    :command (append python (list (deltachat--webxdc-helper-file) "-"
-                                                 (json-serialize `((mode . "thumbs")
+                                                 (deltachat--json-text `((mode . "thumbs")
                                                                    (side . ,deltachat-thumbnail-size)))))
                    :stderr (get-buffer-create " *deltachat-app-stderr*")
                    :filter (lambda (_proc string)
