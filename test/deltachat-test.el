@@ -581,6 +581,49 @@ the chat would: an app runs, a video goes to its application."
             (setq deltachat--pinned nil)
             (should-error (deltachat-pinned-open) :type 'user-error)))))))
 
+(ert-deftest deltachat-test-pinned-banner-with-thumbnails ()
+  "With core's summaries, the banner shows a thumbnail for an image or an
+app, then the summary without the type and \"forwarded\"; for the others
+the summary with them, as core writes it."
+  (defvar deltachat-test--msgs)
+  (let ((deltachat-test--msgs
+         (list (deltachat-test--msg 1 'viewType "Image" 'file "/blobs/a.jpg" 'fileName "a.jpg" 'text "the beach")
+               (deltachat-test--msg 2 'viewType "Webxdc" 'file "/blobs/p.xdc" 'fileName "p.xdc" 'text "")
+               (deltachat-test--msg 3 'text "the date" 'isForwarded t)))
+        asked)
+    (deltachat-test--with-server
+        (let ((answers (deltachat-test--answers 'deltachat-test--msgs)))
+          (lambda (method params)
+            (pcase method
+              ("get_pinned_messages" '(3 2 1))
+              ("get_message_summary_text"
+               (push (cdr params) asked)
+               (pcase (nth 1 params) (1 "the beach") (2 "Poll") (3 "Forwarded: 📝 the date")))
+              ("get_webxdc_info" '((name . "Poll") (icon . "icon.png")))
+              ("get_webxdc_blob" (base64-encode-string "PNGICON"))
+              (_ (funcall answers method params)))))
+      (cl-letf (((symbol-function 'display-images-p) #'always)
+                ((symbol-function 'image-type-available-p) #'always)
+                ((symbol-function 'create-image) (lambda (data &rest props) `(image :type svg :data ,data ,@props))))
+        (let ((buf (deltachat--chat-buffer 1 10 t)))
+          (unwind-protect
+              (with-current-buffer buf
+                ;; a thumbnail shows where the type would: no type, no "forwarded"
+                (should (member '(1 :false :false 100) asked))
+                (should (member '(2 :false :false 100) asked))
+                (should (member '(3 t t 100) asked))
+                (let ((banner (deltachat--pinned-banner 80)))
+                  (should (equal (substring-no-properties banner) "1/3 |   the beach"))
+                  (should (string-match-p "a.jpg" (plist-get (cdr (get-text-property 6 'display banner)) :data))))
+                (setq deltachat--pinned-index 1)
+                (let ((banner (deltachat--pinned-banner 80)))
+                  (should (equal (substring-no-properties banner) "2/3 |   Poll"))
+                  (should (string-match-p (regexp-quote (base64-encode-string "PNGICON"))
+                                          (plist-get (cdr (get-text-property 6 'display banner)) :data))))
+                (setq deltachat--pinned-index 2)
+                (should (equal (deltachat--pinned-banner 80) "3/3 | Forwarded: 📝 the date")))
+            (let ((deltachat--process nil)) (kill-buffer buf))))))))
+
 (ert-deftest deltachat-test-pinned-messages-banner ()
   (defvar deltachat-test--msgs)
   (let ((deltachat-test--msgs (list (deltachat-test--msg 1 'text "the plan\nin two lines")
@@ -594,6 +637,10 @@ the chat would: an app runs, a video goes to its application."
           (lambda (method params)
             (pcase method
               ("get_pinned_messages" pinned)
+              ("get_message_summary_text"
+               (deltachat--first-line (alist-get 'text (seq-find (lambda (m) (eql (alist-get 'id m) (nth 1 params)))
+                                                                 deltachat-test--msgs))
+                                      100))
               ("set_pinned_message_state"
                ;; false goes out as :false, which is not nil
                (setq pinned (if (eq (nth 2 params) t) (append pinned (list (nth 1 params)))
@@ -605,27 +652,27 @@ the chat would: an app runs, a video goes to its application."
             (with-current-buffer buf
               ;; the name moves up, the banner shows the most recent pin as 1/3
               (should (equal tab-line-format '(:eval (deltachat--header-display))))
-              (should (equal (deltachat--pinned-banner 80) "1/3 | Alice: the place"))
+              (should (equal (deltachat--pinned-banner 80) "1/3 | the place"))
               (should (eq (get-text-property 0 'face (deltachat--pinned-display)) 'deltachat-header-detail))
-              (should (<= (string-width (deltachat--pinned-banner 20)) 20))
-              (should (string-suffix-p "…" (deltachat--pinned-banner 20)))
+              (should (<= (string-width (deltachat--pinned-banner 12)) 12))
+              (should (string-suffix-p "…" (deltachat--pinned-banner 12)))
               ;; the banner is a link: it goes to the message it shows, then shows the
               ;; next older one; C-c C-j does the same from the keyboard
               (should (eq (lookup-key deltachat-chat-mode-map (kbd "C-c C-j")) #'deltachat-pinned-next))
               (deltachat-pinned-next)
               (should (eql (get-text-property (point) 'deltachat-msg) 3))
-              (should (equal (deltachat--pinned-banner 80) "2/3 | Alice: the date"))
+              (should (equal (deltachat--pinned-banner 80) "2/3 | the date"))
               (deltachat-pinned-next)
               (should (eql (get-text-property (point) 'deltachat-msg) 2))
               (deltachat-pinned-next)
               (should (eql (get-text-property (point) 'deltachat-msg) 1))
-              (should (equal (deltachat--pinned-banner 80) "1/3 | Alice: the place"))
+              (should (equal (deltachat--pinned-banner 80) "1/3 | the place"))
               ;; a click on the banner acts on the chat of the window clicked in
               (set-window-buffer (selected-window) buf)
               (let ((click (list 'mouse-1 (list (selected-window) 'header-line '(0 . 0) 0))))
                 (with-temp-buffer (deltachat-pinned-next click)))
               (should (eql (get-text-property (point) 'deltachat-msg) 3))
-              (should (equal (deltachat--pinned-banner 80) "2/3 | Alice: the date"))
+              (should (equal (deltachat--pinned-banner 80) "2/3 | the date"))
               (setq deltachat--pinned-index 0)
               ;; C-c C-b shows them as the chat does, oldest first; RET goes to one
               (should (eq (lookup-key deltachat-chat-mode-map (kbd "C-c C-b")) #'deltachat-pinned-list))
@@ -647,7 +694,7 @@ the chat would: an app runs, a video goes to its application."
               (setf (alist-get 'isPinned (nth 1 deltachat-test--msgs)) t)
               (deltachat-pin)
               (should (equal (nthcdr 1 (assoc "set_pinned_message_state" calls)) '(1 2 :false)))
-              (should (equal (deltachat--pinned-banner 80) "1/2 | Alice: the place"))
+              (should (equal (deltachat--pinned-banner 80) "1/2 | the place"))
               (setq pinned nil)
               (deltachat--load-info)
               (should-not header-line-format)

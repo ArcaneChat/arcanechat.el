@@ -14,7 +14,7 @@ It is one file and needs no other Emacs packages.
         uv tool install deltachat-rpc-server     # or: pipx install deltachat-rpc-server
 
     or take a binary from the [core releases](https://github.com/chatmail/core/releases).
-    Tested with core 2.62.0.
+    It needs deltachat-rpc-server 2.65.0 or later.
 
 2.  Install the package from the file:
 
@@ -225,8 +225,10 @@ In a graphical Emacs with SVG support it is drawn two lines high,
 with the chat's image in front as a square, or for a chat without one,
 its first letter in white on the chat's color; in a terminal it is one line.
 
-Pinned messages show in a banner under the name, like `1/4 | Alice: the plan`,
-1 being the most recently pinned. A click on it, or `C-c C-j`, goes to that message,
+Pinned messages show in a banner under the name, like `1/4 | the plan`,
+1 being the most recently pinned. The text is core's summary; an image or an app has its
+thumbnail or icon in front, as big as a contact's image, and no type or "Forwarded"
+in its text. A click on it, or `C-c C-j`, goes to that message,
 and the banner then shows the next older one.
 The name sits on the tab line to leave the header line for the banner,
 so in chat buffers it takes the place of `tab-line-mode` tabs.

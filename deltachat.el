@@ -974,8 +974,37 @@ and :pinned, the pinned messages most recent first."
          (funcall k nil)
        (deltachat--call-k "get_messages" (list account (vconcat ids))
                           ;; core lists them oldest first
-                          (lambda (msgs) (funcall k (delq nil (mapcar (lambda (id) (deltachat--lookup msgs id))
-                                                                      (reverse ids))))))))))
+                          (lambda (msgs)
+                            (deltachat--gather
+                             (mapcar (lambda (msg) (lambda (k2) (deltachat--pinned-extras account msg k2)))
+                                     (delq nil (mapcar (lambda (id) (deltachat--lookup msgs id)) (reverse ids))))
+                             k)))))))
+
+(defun deltachat--pinned-visual-p (msg)
+  "Whether MSG shows in the banner as a thumbnail: an image or an app."
+  (member (alist-get 'viewType msg) '("Image" "Gif" "Sticker" "Webxdc")))
+
+(defun deltachat--pinned-extras (account msg k)
+  "Call K with MSG and what its banner shows: the summary core writes for
+it, without the type and \"forwarded\" where a thumbnail shows, and the icon
+of an app."
+  (let ((id (alist-get 'id msg)) (visual (deltachat--pinned-visual-p msg)))
+    (deltachat--gather
+     (list (lambda (k2)
+             (deltachat--call-k "get_message_summary_text"
+                                (list account id (if visual :false t) (if visual :false t) 100) k2))
+           (lambda (k2)
+             (if (not (and (equal (alist-get 'viewType msg) "Webxdc") deltachat-show-images))
+                 (funcall k2 nil)
+               (deltachat-call "get_webxdc_info" (list account id)
+                               (lambda (info)
+                                 (if (not (alist-get 'icon info)) (funcall k2 nil)
+                                   (deltachat-call "get_webxdc_blob" (list account id (alist-get 'icon info))
+                                                   (lambda (b64) (funcall k2 (ignore-errors (deltachat--base64-bytes b64))))
+                                                   (lambda (_) (funcall k2 nil)))))
+                               (lambda (_) (funcall k2 nil))))))
+     (lambda (results)
+       (funcall k (append `((deltachat-summary . ,(car results)) (deltachat-icon . ,(cadr results))) msg))))))
 
 (defun deltachat--set-header (header)
   "Take HEADER from `deltachat--fetch-header' for this buffer."
@@ -1004,23 +1033,40 @@ and :pinned, the pinned messages most recent first."
 
 ;;;; Pinned messages
 
-(defun deltachat--summary (msg)
-  "Return the author and first line of MSG, as a pinned message shows."
-  (let* ((text (alist-get 'text msg))
-         (what (if (and text (not (string-empty-p text))) (deltachat--first-line text 200)
-                 (format "[%s]" (or (alist-get 'fileName msg) (alist-get 'viewType msg))))))
-    (format "%s: %s" (if (eql (alist-get 'fromId msg) 1) "me"
-                       (or (alist-get 'overrideSenderName msg)
-                           (alist-get 'displayName (alist-get 'sender msg)) "?"))
-            what)))
-
 (defun deltachat--pinned-banner (&optional width)
   "Return the banner of the pinned messages, cut to WIDTH.
-It reads like \"1/4 | Alice: text\", 1 being the most recent."
+It reads like \"1/4 | text\", 1 being the most recent, the text the summary
+core writes; an image or an app has its thumbnail or icon before it."
   (when deltachat--pinned
-    (deltachat--fit (format "%d/%d | %s" (1+ deltachat--pinned-index) (length deltachat--pinned)
-                            (deltachat--summary (nth deltachat--pinned-index deltachat--pinned)))
-                    (or width (window-width)))))
+    (let* ((msg (nth deltachat--pinned-index deltachat--pinned))
+           (head (format "%d/%d | " (1+ deltachat--pinned-index) (length deltachat--pinned)))
+           (image (deltachat--pinned-image msg))
+           (text (or (alist-get 'deltachat-summary msg) ""))
+           (room (- (or width (window-width)) (length head)
+                    (if image (1+ (ceiling (- (* 2 (frame-char-height)) 4) (float (frame-char-width)))) 0))))
+      (concat head (when image (concat image " ")) (deltachat--fit text (max 4 room))))))
+
+(defvar-local deltachat--pinned-images nil "The thumbnails of the banner, by message id.")
+
+(defun deltachat--pinned-image (msg)
+  "The thumbnail of the pinned MSG, as big as a contact's image, or nil."
+  (when (and (deltachat--pinned-visual-p msg) deltachat-show-images (display-images-p)
+             (image-type-available-p 'svg))
+    (unless deltachat--pinned-images (setq deltachat--pinned-images (make-hash-table :test #'equal)))
+    (let ((key (cons (alist-get 'id msg) (alist-get 'deltachat-icon msg)))
+          (file (alist-get 'file msg))
+          (icon (alist-get 'deltachat-icon msg))
+          (side (- (* 2 (frame-char-height)) 4)))
+      (or (gethash key deltachat--pinned-images)
+          (puthash key
+                   (cond (icon (deltachat--avatar-image :data icon))
+                         ((and file (equal (alist-get 'downloadState msg) "Done")
+                               (not (equal (alist-get 'viewType msg) "Webxdc")))
+                          ;; the kept thumbnail of the gallery if there is one, not a whole photo
+                          (let ((thumb (deltachat--thumb-file file)))
+                            (propertize " " 'display (deltachat--thumb-image
+                                                      (if (and thumb (file-exists-p thumb)) thumb file) side)))))
+                   deltachat--pinned-images)))))
 
 (defvar deltachat-pinned-banner-map
   (let ((map (make-sparse-keymap)))
@@ -6389,10 +6435,11 @@ every thumbnail on the screen is drawn from the whole photo."
     (expand-file-name (format "%s-%d" (md5 file) deltachat-thumbnail-size)
                       (expand-file-name "thumbnails" deltachat-accounts-dir))))
 
-(defun deltachat--thumb-image (file)
-  "Return a square thumbnail drawing the image FILE, or a gray square for nil.
+(defun deltachat--thumb-image (file &optional side)
+  "Return a square thumbnail drawing the image FILE, or a gray square for nil,
+SIDE pixels wide, `deltachat-thumbnail-size' if nil.
 The SVG is written out as text, which makes thousands of them quickly."
-  (let ((side deltachat-thumbnail-size))
+  (let ((side (or side deltachat-thumbnail-size)))
     (if (not file)
         (create-image (format "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"%d\" height=\"%d\"><rect x=\"0\" y=\"0\" width=\"%d\" height=\"%d\" fill=\"#808080\" fill-opacity=\"0.3\"/></svg>"
                               side side side side)

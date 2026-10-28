@@ -407,17 +407,20 @@
       (dolist (n '(1 3))
         (deltachat-e2e--goto alice-buf (format "me: note %d" n))
         (with-current-buffer alice-buf (deltachat-pin)))
+      ;; core's summary, without the sender
       (with-current-buffer alice-buf
-        (should (equal (deltachat--pinned-banner 80) "1/2 | me: note 3")))
+        (should (string-match-p "\\`1/2 | note 3\\'" (deltachat--pinned-banner 80))))
       ;; Bob's banner follows by itself, the last pinned on top
       (deltachat-e2e--wait "the banner at Bob"
                            (lambda () (with-current-buffer bob-buf
-                                        (equal (deltachat--pinned-banner 80) "1/2 | Alice: note 3"))))
+                                        (string-match-p "\\`1/2 | note 3\\'"
+                                                        (or (deltachat--pinned-banner 80) "")))))
       (deltachat-e2e--goto alice-buf "me: note 3")
       (with-current-buffer alice-buf (deltachat-pin))
       (deltachat-e2e--wait "one pin left at Bob"
                            (lambda () (with-current-buffer bob-buf
-                                        (equal (deltachat--pinned-banner 80) "1/1 | Alice: note 1")))))))
+                                        (string-match-p "\\`1/1 | note 1\\'"
+                                                        (or (deltachat--pinned-banner 80) ""))))))))
 
 (ert-deftest deltachat-e2e-make-a-group-and-a-channel-from-the-list ()
   (deltachat-e2e--with-dir
@@ -862,6 +865,29 @@ its window: back there, point is in the input."
           (setq deltachat--pinned-index 0)
           (deltachat-pinned-open)
           (should (equal (with-temp-buffer (insert-file-contents opened) (buffer-string)) "milk")))))))
+
+(ert-deftest deltachat-e2e-pinned-photo-in-the-banner ()
+  "A pinned photo shows as a thumbnail with core's summary, without the
+sender and the type."
+  (deltachat-e2e--with-dir
+    (deltachat-start)
+    (let* ((fay (deltachat-create-profile deltachat-e2e-relay "Fay"))
+           (self (deltachat-call-sync "create_chat_by_contact_id" fay 1))
+           (image (expand-file-name "sea.png" dir)))
+      (with-temp-file image
+        (set-buffer-multibyte nil)
+        (insert (base64-decode-string "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEUlEQVR4nGM4YWODFTEMLQkAZZlQAVIPr1MAAAAASUVORK5CYII=")))
+      (let ((photo (deltachat-call-sync "send_msg" fay self `((file . ,image) (filename . "sea.png")
+                                                              (viewtype . "Image") (text . "the beach")))))
+        (deltachat-call-sync "set_pinned_message_state" fay photo t)
+        (cl-letf (((symbol-function 'display-images-p) #'always)
+                  ((symbol-function 'image-type-available-p) #'always)
+                  ((symbol-function 'create-image) (lambda (data &rest props) `(image :type svg :data ,data ,@props))))
+          (with-current-buffer (deltachat-open-chat fay self)
+            (deltachat-e2e--wait "the banner" (lambda () deltachat--pinned))
+            (let ((banner (deltachat--pinned-banner 80)))
+              (should (equal (substring-no-properties banner) "1/1 |   the beach"))
+              (should (eq (car-safe (get-text-property 6 'display banner)) 'image)))))))))
 
 (ert-deftest deltachat-e2e-copy-the-text ()
   (deltachat-e2e--with-dir
