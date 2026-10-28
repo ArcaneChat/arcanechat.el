@@ -37,7 +37,14 @@ It is one file and needs no other Emacs packages.
     An accounts directory can be open in one process only,
     so Emacs needs one of its own, not the one Delta Chat Desktop uses.
 
-`M-x deltachat` starts the server and shows the chat list.
+`M-x deltachat` starts the server and shows the chat list. To get to the chat list
+from anywhere, a key of its own in the init file helps; `C-c` and a letter are the
+keys Emacs leaves to its users:
+
+```elisp
+(global-set-key (kbd "C-c d") #'deltachat)
+```
+
 In every buffer of deltachat.el, `?` (`C-c ?` in a chat, where `?` is typed) shows its
 keys at the bottom of the frame, each with what it does, as magit does; the next key
 runs its command and closes them, `C-g` just closes them.
@@ -194,7 +201,6 @@ In a chat:
 | C-c C-d    | download a message not downloaded yet                 |
 | C-c C-p    | show older messages                                   |
 | C-c C-y    | accept the contact request                            |
-| C-c C-l    | the chat list                                         |
 | C-c C-v    | change the name, description or disappearing messages of this chat; in a one-to-one chat the name is my alias for the contact, empty removes it |
 | C-c C-q    | leave this group, or delete this chat                 |
 | C-c C-t    | pin the message at point, or unpin it                 |
