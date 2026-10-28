@@ -550,6 +550,37 @@ shown, its file button stands in for it."
               (should (equal (deltachat--header-line 50) "Trip  3 members | New plans")))
           (kill-buffer buf))))))
 
+(ert-deftest deltachat-test-open-the-pinned-file ()
+  "C-c M-o opens the file of the pinned message the banner shows, as RET in
+the chat would: an app runs, a video goes to its application."
+  (defvar deltachat-test--msgs)
+  (let ((deltachat-test--msgs
+         (list (deltachat-test--msg 1 'viewType "Webxdc" 'file "/blobs/poll.xdc" 'fileName "poll.xdc")
+               (deltachat-test--msg 2 'viewType "Video" 'file "/blobs/trip.mp4" 'fileName "trip.mp4")
+               (deltachat-test--msg 3 'viewType "Image" 'file "/blobs/a.jpg" 'fileName "a.jpg")
+               (deltachat-test--msg 4 'text "just text")))
+        did)
+    (deltachat-test--with-server (deltachat-test--answers 'deltachat-test--msgs)
+      (cl-letf (((symbol-function 'deltachat--open-app) (lambda (a m) (setq did (list 'app a m))))
+                ((symbol-function 'deltachat--open-externally) (lambda (f n) (setq did (list 'external f n)))))
+        (with-temp-buffer
+          (setq deltachat--account 1 deltachat--chat 10
+                deltachat--pinned (mapcar #'copy-tree deltachat-test--msgs) deltachat--pinned-index 0)
+          (let ((deltachat-open-file-function (lambda (f) (setq did (list 'emacs f)))))
+            (should (eq (lookup-key deltachat-chat-mode-map (kbd "C-c M-o")) #'deltachat-pinned-open))
+            (deltachat-pinned-open)
+            (should (equal did '(app 1 1)))
+            (setq deltachat--pinned-index 1)
+            (deltachat-pinned-open)
+            (should (equal did '(external "/blobs/trip.mp4" "trip.mp4")))
+            (setq deltachat--pinned-index 2)
+            (deltachat-pinned-open)
+            (should (equal did '(emacs "/blobs/a.jpg")))
+            (setq deltachat--pinned-index 3)
+            (should-error (deltachat-pinned-open) :type 'user-error)
+            (setq deltachat--pinned nil)
+            (should-error (deltachat-pinned-open) :type 'user-error)))))))
+
 (ert-deftest deltachat-test-pinned-messages-banner ()
   (defvar deltachat-test--msgs)
   (let ((deltachat-test--msgs (list (deltachat-test--msg 1 'text "the plan\nin two lines")

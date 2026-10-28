@@ -829,6 +829,7 @@ It shows above the prompt.")
   (define-key map (kbd "C-c M-w") #'deltachat-copy-text)
   (define-key map (kbd "C-c C-k") #'deltachat-delete)
   (define-key map (kbd "C-c C-o") #'deltachat-open-attachment)
+  (define-key map (kbd "C-c M-o") #'deltachat-pinned-open)
   (define-key map (kbd "C-c C-s") #'deltachat-save-attachment)
   (define-key map (kbd "C-c C-x") #'deltachat-open-attachment-externally)
   (define-key map (kbd "C-c C-d") #'deltachat-download)
@@ -1031,7 +1032,7 @@ It reads like \"1/4 | Alice: text\", 1 being the most recent."
   (when-let* ((banner (deltachat--pinned-banner (1- (window-width)))))
     (propertize (string-replace "%" "%%" banner)
                 'face 'deltachat-header-detail 'mouse-face 'highlight 'keymap deltachat-pinned-banner-map
-                'help-echo "go to this message, C-c C-j too; C-c C-b shows them all")))
+                'help-echo "go to this message, C-c C-j too; C-c M-o opens its file, C-c C-b shows them all")))
 
 (defun deltachat--goto-message (id)
   "Put point on message ID, loading older messages if it is not shown yet."
@@ -2765,14 +2766,33 @@ being written instead."
   "Open the file of the message at point in the system's application for it.
 The file is copied under its real name first, since core keeps it under another."
   (interactive)
-  (let* ((blob (deltachat--file-at-point))
-         (name (or (get-text-property (point) 'deltachat-file-name) (file-name-nondirectory blob)))
+  (let ((blob (deltachat--file-at-point)))
+    (deltachat--open-externally blob (get-text-property (point) 'deltachat-file-name))))
+
+(defun deltachat--open-externally (blob name)
+  "Open the file BLOB, a copy under its NAME, in the system's application."
+  (let* ((name (or name (file-name-nondirectory blob)))
          (copy (expand-file-name (file-name-nondirectory name) (make-temp-file "deltachat-" t))))
     (copy-file blob copy)
     (if deltachat-external-open-command
         (call-process deltachat-external-open-command nil 0 nil copy)
       (w32-shell-execute "open" copy))
     (message "Opened %s" name)))
+
+(defun deltachat-pinned-open ()
+  "Open the file of the pinned message the banner shows, as RET does on it in
+the chat: an app runs, video and audio go to their application."
+  (interactive)
+  (let* ((pinned (or (nth deltachat--pinned-index deltachat--pinned) (user-error "No pinned message")))
+         (msg (deltachat--fetch deltachat--account (alist-get 'id pinned)))
+         (file (alist-get 'file msg)))
+    (cond ((not file) (user-error "The pinned message has no file"))
+          ((not (equal (alist-get 'downloadState msg) "Done"))
+           (user-error "Its file is not downloaded yet; C-c C-j goes to it, C-c C-d there downloads it"))
+          ((equal (alist-get 'viewType msg) "Webxdc") (deltachat--open-app deltachat--account (alist-get 'id msg)))
+          ((equal (alist-get 'viewType msg) "Vcard") (deltachat-start-chat-from-vcard file))
+          ((deltachat--external-p msg) (deltachat--open-externally file (alist-get 'fileName msg)))
+          (t (funcall deltachat-open-file-function file)))))
 
 (defun deltachat-save-attachment (target)
   "Copy the file of the message at point to TARGET.

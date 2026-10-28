@@ -834,6 +834,35 @@ its window: back there, point is in the input."
       (should (equal (buffer-substring-no-properties deltachat--input-marker (point)) "half typed"))
       (kill-buffer other))))
 
+(ert-deftest deltachat-e2e-open-the-pinned-file ()
+  (deltachat-e2e--with-dir
+    (deltachat-start)
+    (let* ((fay (deltachat-create-profile deltachat-e2e-relay "Fay"))
+           (self (deltachat-call-sync "create_chat_by_contact_id" fay 1))
+           (xdc (expand-file-name "test-app.xdc" (file-name-directory (locate-library "deltachat-e2e"))))
+           (app (deltachat-call-sync "send_msg" fay self `((file . ,xdc) (filename . "test-app.xdc")
+                                                          (viewtype . "Webxdc"))))
+           (notes (expand-file-name "notes.txt" dir))
+           (doc (progn (with-temp-file notes (insert "milk"))
+                       (deltachat-call-sync "send_msg" fay self `((file . ,notes) (filename . "notes.txt")))))
+           (buf (progn (deltachat-call-sync "set_pinned_message_state" fay app t)
+                       (deltachat-open-chat fay self)))
+           opened)
+      (cl-letf (((symbol-function 'deltachat--open-app) (lambda (a m) (setq opened (list a m))))
+                (deltachat-open-file-function (lambda (f) (setq opened f))))
+        (with-current-buffer buf
+          (deltachat-e2e--wait "the banner" (lambda () deltachat--pinned))
+          (deltachat-pinned-open)
+          (should (equal opened (list fay app)))
+          ;; the file pinned last shows first
+          (deltachat-e2e--goto buf "notes.txt")
+          (should (eql (deltachat--msg-at-point) doc))
+          (deltachat-pin)
+          (deltachat-e2e--wait "both pinned" (lambda () (= (length deltachat--pinned) 2)) 30)
+          (setq deltachat--pinned-index 0)
+          (deltachat-pinned-open)
+          (should (equal (with-temp-buffer (insert-file-contents opened) (buffer-string)) "milk")))))))
+
 (ert-deftest deltachat-e2e-copy-the-text ()
   (deltachat-e2e--with-dir
     (deltachat-start)

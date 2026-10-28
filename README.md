@@ -211,6 +211,7 @@ In a chat:
 | C-c C-m    | mark the message at point, or unmark it; with C-u unmark all |
 | C-c C-/    | the messages of this chat matching a search, oldest first; RET goes to one, / searches again |
 | C-c C-j    | go to the pinned message in the banner, which then shows the next older one |
+| C-c M-o    | open the file of the pinned message the banner shows, as RET would; an app runs |
 | C-c C-b    | the pinned messages as in the chat, oldest first; RET goes to one |
 | C-c C-n    | the members of this group or channel; RET opens a chat with one, d removes one, a adds |
 | C-c C-SPC  | go to the chat with new messages                      |
