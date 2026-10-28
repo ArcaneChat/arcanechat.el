@@ -1421,6 +1421,26 @@ is in the input again, where it was."
           (kill-buffer other)
           (let ((deltachat--process nil)) (kill-buffer buf)))))))
 
+(ert-deftest deltachat-test-buttons-drawn-as-buttons ()
+  "In a graphical Emacs buttons are drawn as Customize draws them, without
+brackets; in a terminal they are [Label]."
+  (let ((graphic nil))
+    (cl-letf (((symbol-function 'display-graphic-p) (lambda (&rest _) graphic))
+              ((symbol-function 'facep) (lambda (f) (or (eq f 'custom-button) (get f 'face-defface-spec)))))
+      (let ((b (deltachat--button "Discard" 'action #'ignore)))
+        (should (equal (substring-no-properties b) "[Discard]"))
+        (should (eq (get-text-property 0 'face b) 'button)))
+      (setq graphic t)
+      (let ((b (deltachat--button "Discard" 'action #'ignore))
+            (mine (deltachat--reaction-button 1 '((emoji . "👍") (count . 2) (isFromSelf . t))))
+            (theirs (deltachat--reaction-button 1 '((emoji . "🎉") (count . 1) (isFromSelf)))))
+        (should (equal (substring-no-properties b) "Discard"))
+        (should (eq (get-text-property 0 'face b) 'custom-button))
+        (should (equal (substring-no-properties theirs) "🎉\u00a01"))
+        (should (eq (get-text-property 0 'face theirs) 'custom-button))
+        ;; my reaction stands out
+        (should (equal (get-text-property 0 'face mine) '(bold custom-button)))))))
+
 (ert-deftest deltachat-test-copy-the-text ()
   (defvar deltachat-test--msgs)
   (let ((deltachat-test--msgs (list (deltachat-test--msg 1 'text "first line\nsecond line")

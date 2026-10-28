@@ -1378,7 +1378,7 @@ ARGS are the keys of `deltachat--draw-avatar'."
     (concat (when avatar (concat avatar " "))
             (propertize (or name "?") 'face 'bold)
             " "
-            (make-text-button "[Start Chat]" nil
+            (deltachat--button "Start Chat"
                               'action (lambda (_) (deltachat-start-chat-from-vcard file))))))
 
 (defun deltachat-start-chat-from-vcard (file)
@@ -1562,7 +1562,7 @@ Buttons keep their look, and font lock leaves it all alone."
     (while (< pos (length string))
       (setq next (next-single-property-change pos 'category string (length string)))
       (when (and (get-text-property pos 'button string) (not (get-text-property pos 'face string)))
-        (put-text-property pos next 'face 'button string))
+        (put-text-property pos next 'face (deltachat--button-face) string))
       (setq pos next)))
   (add-face-text-property 0 (length string) 'deltachat-draft t string)
   (deltachat--lock-faces string))
@@ -1571,11 +1571,11 @@ Buttons keep their look, and font lock leaves it all alone."
   "Return the line offering to accept a contact request.
 Its other button blocks a one-to-one request or deletes a group one."
   (concat (propertize "Contact Request " 'face 'warning)
-          (make-text-button "[Accept]" nil 'action (lambda (_) (deltachat-accept)))
+          (deltachat--button "Accept" 'action (lambda (_) (deltachat-accept)))
           " "
           (if (equal (alist-get 'chatType deltachat--info) "Single")
-              (make-text-button "[Block]" nil 'action (lambda (_) (deltachat--refuse-request)))
-            (make-text-button "[Delete]" nil 'action (lambda (_) (deltachat--refuse-request))))
+              (deltachat--button "Block" 'action (lambda (_) (deltachat--refuse-request)))
+            (deltachat--button "Delete" 'action (lambda (_) (deltachat--refuse-request))))
           "\n"))
 
 (defun deltachat--refuse-request ()
@@ -1637,7 +1637,7 @@ AUTHOR, COLOR and TEXT describe it, CHAT is where it is if not here;
                    (deltachat--tint (deltachat--first-line text 60) color 'deltachat-quote))
            deltachat--quote (or chat deltachat--chat))
           " "
-          (make-text-button "[Discard]" nil 'action (lambda (_) (deltachat-cancel-reply)))
+          (deltachat--button "Discard" 'action (lambda (_) (deltachat-cancel-reply)))
           "\n"))
 
 (defun deltachat--set-quote (id &optional info)
@@ -1706,7 +1706,7 @@ draft as core has it: the quote and the file as it will send them."
             (if image (propertize (concat name " " summary) 'display image)
               (concat (propertize name 'face 'bold) " " (propertize summary 'face 'deltachat-app-summary)))
             " "
-            (make-text-button "[Discard]" nil 'action (lambda (_) (deltachat-discard-attachment)))
+            (deltachat--button "Discard" 'action (lambda (_) (deltachat-discard-attachment)))
             "\n")))
 
 (defun deltachat--image-file-p (file)
@@ -1722,10 +1722,10 @@ draft as core has it: the quote and the file as it will send them."
     (concat
      (when thumb (propertize (concat (propertize " " 'display thumb) "\n") 'deltachat-opens file))
      (propertize "to send: " 'face 'deltachat-time 'deltachat-opens file)
-     (make-text-button (format "[file %s %s]" name size) nil
+     (deltachat--button (format "file %s %s" name size)
                        'action (lambda (_) (funcall deltachat-open-file-function file)))
      " "
-     (make-text-button "[Discard]" nil 'action (lambda (_) (deltachat-discard-attachment)))
+     (deltachat--button "Discard" 'action (lambda (_) (deltachat-discard-attachment)))
      "\n")))
 
 (defun deltachat--vcard-attachment-line (contact)
@@ -1740,7 +1740,7 @@ draft as core has it: the quote and the file as it will send them."
             (when avatar (concat avatar " "))
             (propertize (or name "?") 'face 'bold)
             " "
-            (make-text-button "[Discard]" nil 'action (lambda (_) (deltachat-discard-attachment)))
+            (deltachat--button "Discard" 'action (lambda (_) (deltachat-discard-attachment)))
             "\n")))
 
 (defun deltachat--set-attachment (attachment &optional vcard viewtype)
@@ -1982,11 +1982,11 @@ draw anew those that changed."
 (defun deltachat--file-button (msg)
   "Return the button opening the file of MSG."
   (let ((file (alist-get 'file msg)))
-    (make-text-button (format "[%s %s %s]"
-                              (if (equal (alist-get 'viewType msg) "Webxdc") "app" "file")
-                              (or (alist-get 'fileName msg) "file")
-                              (file-size-human-readable (or (alist-get 'fileBytes msg) 0)))
-                      nil 'action (if (deltachat--external-p msg)
+    (deltachat--button (format "%s %s %s"
+                               (if (equal (alist-get 'viewType msg) "Webxdc") "app" "file")
+                               (or (alist-get 'fileName msg) "file")
+                               (file-size-human-readable (or (alist-get 'fileBytes msg) 0)))
+                       'action (if (deltachat--external-p msg)
                                       ;; Emacs cannot play them: their application does
                                       (lambda (button) (save-excursion (goto-char button)
                                                                        (deltachat-open-attachment-externally)))
@@ -2040,13 +2040,27 @@ Font lock removes plain faces when it is on, for example because a
       (setq pos next))
     string))
 
+(defun deltachat--button-face ()
+  "The face of buttons: raised as in Customize in a graphical Emacs."
+  (when (and (display-graphic-p) (not (facep 'custom-button)))
+    (ignore-errors (require 'cus-edit)))
+  (if (and (display-graphic-p) (facep 'custom-button)) 'custom-button 'button))
+
+(defun deltachat--button (label &rest properties)
+  "Return a button showing LABEL, with PROPERTIES as `make-text-button' takes.
+In a graphical Emacs it is drawn as a button, as Customize and the package
+list draw theirs; in a terminal it is [LABEL]."
+  (apply #'make-text-button (if (display-graphic-p) label (concat "[" label "]")) nil
+         (append (unless (plist-member properties 'face) (list 'face (deltachat--button-face)))
+                 properties)))
+
 (defun deltachat--reaction-button (id reaction)
   "Return a button for REACTION to message ID.
 It reacts the same, or takes my reaction back if it is mine."
   (let ((emoji (alist-get 'emoji reaction))
         (mine (alist-get 'isFromSelf reaction)))
-    (make-text-button (format "[%s\u00a0%d]" emoji (alist-get 'count reaction)) nil
-                      'face (if mine '(bold button) 'button)
+    (deltachat--button (format "%s\u00a0%d" emoji (alist-get 'count reaction))
+                       'face (if mine (list 'bold (deltachat--button-face)) (deltachat--button-face))
                       'help-echo (if mine "take my reaction back" (format "react with %s too" emoji))
                       'action (lambda (_)
                                 ;; one reaction per person, so a new one replaces mine

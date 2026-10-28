@@ -349,6 +349,8 @@ A quote in a message is a link: RET or a click on it goes to the quoted message,
 loading older ones if needed, or opens the chat it is in; the reply above the
 prompt leads there too.
 
+Buttons are drawn as Customize draws its own, with the face `custom-button`, in a
+graphical Emacs; in a terminal they show in brackets, as written here.
 Reactions show as buttons like `[👍 1] [😂 2]`: RET or a click reacts the same,
 and on my own reaction, in bold, takes it back.
 
