@@ -1488,7 +1488,14 @@ The input stays as it is."
                                     (- pos deltachat--input-marker))))
          (here (funcall offset (point)))
          (windows (mapcar (lambda (w) (cons w (funcall offset (window-point w))))
-                          (get-buffer-window-list (current-buffer) nil t))))
+                          (get-buffer-window-list (current-buffer) nil t)))
+         ;; and where windows that showed it before come back to: Emacs keeps
+         ;; a marker for that, which the drawing anew would move to the top
+         (earlier (delq nil (mapcar (lambda (w)
+                                      (when-let* ((entry (assq (current-buffer) (window-prev-buffers w)))
+                                                  ((markerp (nth 2 entry))))
+                                        (cons (nth 2 entry) (funcall offset (nth 2 entry)))))
+                                    (window-list-1 nil 'nomini t)))))
     (erase-buffer)
     (when (> (length all) (length ids))
       (insert (propertize (format "-- %d older messages, C-c C-p shows more --\n"
@@ -1506,6 +1513,8 @@ The input stays as it is."
     (goto-char (if here (+ deltachat--input-marker here) (point-max)))
     (dolist (w windows)
       (set-window-point (car w) (if (cdr w) (+ deltachat--input-marker (cdr w)) (point-max))))
+    (pcase-dolist (`(,marker . ,off) earlier)
+      (set-marker marker (if off (+ deltachat--input-marker off) (point-max))))
     (setq deltachat--marked (seq-filter (lambda (id) (memql id ids)) deltachat--marked))
     (deltachat--show-msg-marks)
     (set-buffer-modified-p nil)

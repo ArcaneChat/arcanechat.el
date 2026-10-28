@@ -809,6 +809,31 @@ and back again; nothing is saved."
               (funcall exit)
               (should-not (get-buffer "*dc keys*")))))))))
 
+(ert-deftest deltachat-e2e-back-to-a-chat-redrawn-meanwhile ()
+  "The chat drawn anew, as core's events have it, while another buffer is in
+its window: back there, point is in the input."
+  (deltachat-e2e--with-dir
+    (deltachat-start)
+    (let* ((fay (deltachat-create-profile deltachat-e2e-relay "Fay"))
+           (self (deltachat-call-sync "create_chat_by_contact_id" fay 1))
+           (buf (progn (deltachat-call-sync "misc_send_text_message" fay self "one")
+                       (deltachat-open-chat fay self)))
+           (other (get-buffer-create " other")))
+      (deltachat-e2e--wait "the message" (lambda () (deltachat-e2e--has buf "one")))
+      (switch-to-buffer buf)
+      (goto-char (point-max))
+      (insert "half typed")
+      (switch-to-buffer other)
+      ;; a change to the whole chat: drawn anew
+      (deltachat--dirty-message fay self 0)
+      (deltachat--flush)
+      (deltachat-e2e--wait "the drawing anew" (lambda () (with-current-buffer buf (deltachat-e2e--has buf "one"))))
+      (accept-process-output nil 0.5)
+      (switch-to-buffer buf)
+      (should (>= (point) deltachat--input-marker))
+      (should (equal (buffer-substring-no-properties deltachat--input-marker (point)) "half typed"))
+      (kill-buffer other))))
+
 (ert-deftest deltachat-e2e-copy-the-text ()
   (deltachat-e2e--with-dir
     (deltachat-start)

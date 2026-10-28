@@ -1400,6 +1400,27 @@ closes them; in a chat ? is typed, C-c ? shows them."
         (funcall on-exit))
       (delete-other-windows))))
 
+(ert-deftest deltachat-test-back-to-a-chat-redrawn-meanwhile ()
+  "Back in a chat drawn anew while another buffer was in its window, point
+is in the input again, where it was."
+  (defvar deltachat-test--msgs)
+  (let ((deltachat-test--msgs (list (deltachat-test--msg 1) (deltachat-test--msg 2))))
+    (deltachat-test--with-server (deltachat-test--answers 'deltachat-test--msgs)
+      (let ((buf (deltachat--chat-buffer 1 10 t)) (other (get-buffer-create " other")))
+        (unwind-protect
+            (progn
+              (switch-to-buffer buf)
+              (goto-char (point-max))
+              (insert "half typed")
+              (backward-char 5)
+              (switch-to-buffer other)
+              (with-current-buffer buf (deltachat--render))
+              (switch-to-buffer buf)
+              (should (= (point) (- (point-max) 5)))
+              (should (equal (buffer-substring-no-properties deltachat--input-marker (point)) "half ")))
+          (kill-buffer other)
+          (let ((deltachat--process nil)) (kill-buffer buf)))))))
+
 (ert-deftest deltachat-test-copy-the-text ()
   (defvar deltachat-test--msgs)
   (let ((deltachat-test--msgs (list (deltachat-test--msg 1 'text "first line\nsecond line")
