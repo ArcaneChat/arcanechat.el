@@ -22,7 +22,7 @@
  (lambda ()
    (condition-case err
        (let* ((dir (make-temp-file "deltachat-notify" t))
-              (deltachat-accounts-dir (expand-file-name "accounts" dir))
+              (deltachat-config-dir dir)
               (deltachat-rpc-server (deltachat-e2e--server)))
          (deltachat-start)
          (unless (deltachat--dbus-p) (error "No notification service on D-Bus"))

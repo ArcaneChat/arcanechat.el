@@ -16,14 +16,14 @@
 ;; `deltachat-add-as-second-device' with the QR code text of a phone,
 ;; or `deltachat-create-profile' for a fresh profile on a chatmail relay.
 ;;
-;; deltachat-rpc-server is taken from the `exec-path', and the accounts
-;; directory is asked for on the first start, unless they are set:
+;; deltachat-rpc-server is taken from the `exec-path', and the directory
+;; of deltachat.el is asked for on the first start, unless they are set:
 ;;
 ;;   (setq deltachat-rpc-server "~/.local/bin/deltachat-rpc-server"
-;;         deltachat-accounts-dir "~/.local/share/deltachat-emacs")
+;;         deltachat-config-dir "~/.local/share/deltachat-emacs")
 ;;
-;; An accounts directory can be open in one process only, so Emacs needs
-;; one of its own, not the one Delta Chat Desktop uses.
+;; The profiles go into accounts in it.  An accounts directory can be open
+;; in one process only, so Emacs needs one of its own, not Desktop's.
 
 ;;; Code:
 
@@ -51,9 +51,11 @@
 nil is deltachat-rpc-server on the `exec-path'."
   :type '(choice (const :tag "deltachat-rpc-server on the exec-path" nil) string))
 
-(defcustom deltachat-accounts-dir nil
-  "The accounts directory deltachat-rpc-server opens.
-It holds the profiles, and only one process at a time can use it.
+(defcustom deltachat-config-dir nil
+  "The directory of deltachat.el.
+Its subdirectory accounts is what deltachat-rpc-server opens, with the
+profiles; only that one process at a time touches it.  Next to it are the
+thumbnails of the media lists and what apps and calls keep.
 nil asks for it on the first start, and offers to save the answer."
   :type '(choice (const :tag "Ask" nil) directory))
 
@@ -558,24 +560,29 @@ and kept for next time if wanted."
   "Ask PROMPT with one key; y is yes, RET or n is no."
   (memq (read-char-choice (concat prompt "(y or RET for no) ") '(?y ?Y ?n ?N ?\r ?\n)) '(?y ?Y)))
 
-(defun deltachat--accounts-dir ()
-  "Return `deltachat-accounts-dir', asking for it when it is not set."
-  (or deltachat-accounts-dir
+(defun deltachat--accounts-path ()
+  "The accounts directory deltachat-rpc-server opens: accounts in the config."
+  (expand-file-name "accounts" (deltachat--config-dir)))
+
+(defun deltachat--config-dir ()
+  "Return `deltachat-config-dir', asking for it when it is not set."
+  (or deltachat-config-dir
       (let ((dir (expand-file-name
-                  (read-directory-name "Accounts directory for Delta Chat (a new one, not Desktop's): "
+                  (read-directory-name "Directory for Delta Chat in Emacs, its profiles in accounts there: "
                                        (file-name-as-directory (locate-user-emacs-file "deltachat"))))))
-        (setq deltachat-accounts-dir dir)
-        (when (deltachat--keep-p (format "Keep %s as `deltachat-accounts-dir' for next time? " dir))
-          (customize-save-variable 'deltachat-accounts-dir dir))
+        (setq deltachat-config-dir dir)
+        (when (deltachat--keep-p (format "Keep %s as `deltachat-config-dir' for next time? " dir))
+          (customize-save-variable 'deltachat-config-dir dir))
         dir)))
 
 (defun deltachat-start ()
-  "Start deltachat-rpc-server on `deltachat-accounts-dir', unless it runs."
+  "Start deltachat-rpc-server, unless it runs, on its accounts directory
+in `deltachat-config-dir'."
   (interactive)
   (unless (process-live-p deltachat--process)
     (let ((program (deltachat--server-program))
           (process-environment
-           (cons (concat "DC_ACCOUNTS_PATH=" (expand-file-name (deltachat--accounts-dir)))
+           (cons (concat "DC_ACCOUNTS_PATH=" (deltachat--accounts-path))
                  process-environment))
           (stderr (get-buffer-create " *deltachat-stderr*")))
       (with-current-buffer stderr (erase-buffer))
@@ -688,7 +695,7 @@ or of this buffer."
          (choices (mapcar (lambda (a) (format "%d %s" (car a) (cdr a))) accounts))
          (here (assq (deltachat--context-account) accounts))
          (default (and here (format "%d %s" (car here) (cdr here)))))
-    (cond ((null accounts) (user-error "No profile in %s yet" (deltachat--accounts-dir)))
+    (cond ((null accounts) (user-error "No profile in %s yet" (deltachat--accounts-path)))
           ((null (cdr accounts)) (caar accounts))
           (t (string-to-number
               (completing-read (format-prompt (or prompt "Profile") (and here (cdr here)))
@@ -4158,7 +4165,7 @@ as after waking up, so that it reconnects right away."
     (deltachat-list-refresh)
     (unless (deltachat--accounts)
       (message "No profile in %s: M-x deltachat-import-backup, deltachat-add-as-second-device or deltachat-create-profile"
-               deltachat-accounts-dir))
+               (deltachat--accounts-path)))
     buf))
 
 (defun deltachat-list-open ()
@@ -5117,7 +5124,7 @@ An app core grants the internet, like the maps, gets it; others never."
                        (internet . ,(if (eq (alist-get 'internetAccess info) t) t :false))
                        (profile . ,(format "webxdc-%d-%d" account msg))
                        (storage . ,(expand-file-name (format "webxdc/%d-%d" account msg)
-                                                     (deltachat--accounts-dir)))))
+                                                     (deltachat--config-dir)))))
              )
         (setq proc (deltachat--start-window
                     (format "dc-app %s" title) file config
@@ -5262,7 +5269,7 @@ as they must not wait for the server."
                 `((title . ,(format "Call with %s" name))
                   (mode . "call")
                   (profile . ,(format "call-%d" account))
-                  (storage . ,(expand-file-name (format "calls/%d" account) (deltachat--accounts-dir)))
+                  (storage . ,(expand-file-name (format "calls/%d" account) (deltachat--config-dir)))
                   (avatar . ,(let ((file (alist-get 'profileImage info)))
                                (if (and file (file-readable-p file)) file :null)))
                   (ringing . ,(if (string-prefix-p "#offerIncomingCall" hash) t :false))
@@ -6431,9 +6438,9 @@ every thumbnail on the screen is drawn from the whole photo."
 
 (defun deltachat--thumb-file (file)
   "Where the thumbnail of the image FILE is kept, or nil without them."
-  (when (and deltachat-thumbnails deltachat-accounts-dir)
+  (when (and deltachat-thumbnails deltachat-config-dir)
     (expand-file-name (format "%s-%d" (md5 file) deltachat-thumbnail-size)
-                      (expand-file-name "thumbnails" deltachat-accounts-dir))))
+                      (expand-file-name "thumbnails" deltachat-config-dir))))
 
 (defun deltachat--thumb-image (file &optional side)
   "Return a square thumbnail drawing the image FILE, or a gray square for nil,
@@ -6742,10 +6749,10 @@ m marks, u unmarks, RET adds the marked ones or the one at point.
 ;;;###autoload
 (defun deltachat (&optional ask)
   "Start Delta Chat and show the chat list.
-With prefix argument ASK, ask for deltachat-rpc-server and the accounts
-directory first, offering the ones set, and use them for this session
-only, as to open another accounts directory for a while; Delta Chat
-running on another one is closed for it."
+With prefix argument ASK, ask for deltachat-rpc-server and the directory
+of deltachat.el first, offering the ones set, and use them for this
+session only, as to open other profiles for a while; Delta Chat running
+on another directory is closed for it."
   (interactive "P")
   (when ask (deltachat--ask-for-this-session))
   (deltachat--maybe-network)
@@ -6754,15 +6761,15 @@ running on another one is closed for it."
 (defvar deltachat--apps)
 
 (defun deltachat--ask-for-this-session ()
-  "Ask for the server program and the accounts directory, for this session."
+  "Ask for the server program and the directory of deltachat.el, for this session."
   (let* ((current (ignore-errors (deltachat--server-program)))
          (program (expand-file-name
                    (read-file-name "deltachat-rpc-server: " (and current (file-name-directory current))
                                    current t (and current (file-name-nondirectory current)))))
-         (old (and deltachat-accounts-dir (file-name-as-directory (expand-file-name deltachat-accounts-dir))))
+         (old (and deltachat-config-dir (file-name-as-directory (expand-file-name deltachat-config-dir))))
          (dir (file-name-as-directory
                (expand-file-name
-                (read-directory-name "Accounts directory for Delta Chat: "
+                (read-directory-name "Directory for Delta Chat in Emacs: "
                                      (or old (file-name-as-directory (locate-user-emacs-file "deltachat")))
                                      old)))))
     (unless (and (file-executable-p program) (not (file-directory-p program)) (deltachat--runs-p program))
@@ -6775,7 +6782,7 @@ running on another one is closed for it."
       (deltachat--close-everything))
     ;; for this session: nothing is saved
     (setq deltachat-rpc-server program
-          deltachat-accounts-dir dir)))
+          deltachat-config-dir dir)))
 
 (defun deltachat--close-everything ()
   "Stop the server and close what shows its profiles: chats, lists, apps."

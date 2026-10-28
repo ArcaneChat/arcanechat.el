@@ -23,17 +23,21 @@ It is one file and needs no other Emacs packages.
     or put the file on the `load-path` and `(require 'deltachat)`.
 
 3.  Nothing more is needed when `deltachat-rpc-server` is on the `PATH`
-    (the `exec-path` of Emacs): the first `M-x deltachat` asks for the accounts
-    directory, suggesting `~/.emacs.d/deltachat`, and offers to save the answer
+    (the `exec-path` of Emacs): the first `M-x deltachat` asks for the directory
+    of deltachat.el, `deltachat-config-dir`, suggesting `~/.emacs.d/deltachat`,
+    and offers to save the answer
     (`y` saves, RET or `n` does not). Without the server on the `PATH`, or when
     `deltachat-rpc-server --version` fails there, it first asks where it is.
     To set either beforehand:
 
     ```elisp
     (setq deltachat-rpc-server "~/.local/bin/deltachat-rpc-server"
-          deltachat-accounts-dir "~/.local/share/deltachat-emacs")
+          deltachat-config-dir "~/.local/share/deltachat-emacs")
     ```
 
+    The profiles go into `accounts` in it, which deltachat-rpc-server opens and
+    nothing else touches; deltachat.el keeps its own files next to it:
+    `thumbnails`, and what apps (`webxdc`) and calls (`calls`) store.
     An accounts directory can be open in one process only,
     so Emacs needs one of its own, not the one Delta Chat Desktop uses.
 
@@ -52,9 +56,9 @@ The chat list buffer `*deltachat*` holds the connection, as ERC's server buffer 
 killing it asks whether to stop the running server, and so does killing Emacs.
 Either, or `M-x deltachat-quit`, stops the server cleanly;
 the chat list then says `stopped` in its mode line, and `M-x deltachat` starts it again.
-`C-u M-x deltachat` asks for deltachat-rpc-server and the accounts directory, offering
-the ones set, and uses them for this session only, saving nothing: a way to open
-another accounts directory for a while. Delta Chat running on another directory is
+`C-u M-x deltachat` asks for deltachat-rpc-server and the directory of deltachat.el,
+offering the ones set, and uses them for this session only, saving nothing: a way to
+open other profiles for a while. Delta Chat running on another directory is
 closed first, with its chats and apps, after asking.
 
 
@@ -73,7 +77,7 @@ and tells core that the network may have changed, so it reconnects at once;
 
 ## A profile for Emacs
 
-Emacs works with the profiles already in `deltachat-accounts-dir`.
+Emacs works with the profiles already in `accounts` in `deltachat-config-dir`.
 To put one there:
 
 - `M-x deltachat-import-backup`: a backup file exported on another device
@@ -298,7 +302,7 @@ anew for it. Gray headings group them by when they were sent: Today, Yesterday, 
 This month, Last month, then by month, like August, 2026. RET opens one, a video or
 audio in its application (in the chat too), or runs an app; `C-c C-x` opens it in its application, `j` goes to its message in the chat,
 `n` and `p` to the next and previous. The thumbnails are made once, small square
-files in `thumbnails` next to the profiles, by the Python with PySide6 the apps
+files in `thumbnails` in `deltachat-config-dir`, by the Python with PySide6 the apps
 use; a gray square stands in until its thumbnail is made, the newest first, and
 the newest 300 show before core has the others ready. Without that Python, or with
 `deltachat-thumbnails` set to nil, each thumbnail is drawn from the whole image,

@@ -58,7 +58,7 @@
           ;; never the desktop of whoever runs the tests; the notification test
           ;; makes a D-Bus session of its own
           (deltachat-notify nil)
-          (deltachat-accounts-dir (expand-file-name "accounts" dir))
+          (deltachat-config-dir dir)
           (deltachat-rpc-server (deltachat-e2e--server)))
      (unwind-protect
          ;; a rare failure at startup gave no clue, so a failing test shows what the server said
@@ -101,13 +101,13 @@
 
 (ert-deftest deltachat-e2e-a-locked-directory-says-so ()
   (deltachat-e2e--with-dir
-    (let* ((process-environment (cons (concat "DC_ACCOUNTS_PATH=" deltachat-accounts-dir)
+    (let* ((process-environment (cons (concat "DC_ACCOUNTS_PATH=" (deltachat--accounts-path))
                                       process-environment))
            (other (make-process :name "other" :command (list (deltachat-e2e--server))
                                 :connection-type 'pipe :noquery t)))
       (unwind-protect
           (progn
-            (deltachat-e2e--wait "the lock" (lambda () (file-exists-p (expand-file-name "accounts.lock" deltachat-accounts-dir))))
+            (deltachat-e2e--wait "the lock" (lambda () (file-exists-p (expand-file-name "accounts.lock" (deltachat--accounts-path)))))
             (accept-process-output nil 0.5)
             (let ((err (should-error (deltachat-start))))
               (should (string-match-p "already running" (error-message-string err)))))
@@ -734,7 +734,7 @@ and back again; nothing is saved."
   (deltachat-e2e--with-dir
     (deltachat-start)
     (let* ((fay (deltachat-create-profile deltachat-e2e-relay "Fay"))
-           (first deltachat-accounts-dir)
+           (first deltachat-config-dir)
            (other (expand-file-name "other/" dir))
            (chat (deltachat-open-chat fay (deltachat-call-sync "create_chat_by_contact_id" fay 1)))
            (answer other) saved)
@@ -744,7 +744,7 @@ and back again; nothing is saved."
                 ((symbol-function 'customize-save-variable) (lambda (&rest args) (push args saved))))
         (deltachat '(4))
         ;; the other directory, empty: no Fay, her chat closed
-        (should (equal deltachat-accounts-dir other))
+        (should (equal deltachat-config-dir other))
         (should (process-live-p deltachat--process))
         (should-not (buffer-live-p chat))
         (should-not (deltachat--accounts))
@@ -1377,6 +1377,9 @@ needs DELTACHAT_TEST_WEBXDC_PYTHON."
                    (shown (lambda () (plist-get (cdr (get-text-property (point) 'display)) :data))))
               (should (eql (get-text-property (point) 'deltachat-msg) msg))
               (deltachat-e2e--wait "the thumbnail" (lambda () (file-exists-p thumb)) 60)
+              ;; next to core's accounts directory, not in it
+              (should (string-prefix-p (expand-file-name "thumbnails/" dir) thumb))
+              (should-not (file-exists-p (expand-file-name "thumbnails" (deltachat--accounts-path))))
               (deltachat-e2e--wait "the thumbnail shown"
                                    (lambda () (string-match-p (file-name-nondirectory thumb) (funcall shown))))
               ;; square, and small

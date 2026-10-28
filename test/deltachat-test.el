@@ -1358,7 +1358,7 @@ the summary with them, as core writes it."
   "C-u M-x deltachat asks for the server and the accounts directory, the
 ones set offered, and saves nothing; Delta Chat on another one is closed."
   (let* ((deltachat-rpc-server "/opt/dc/deltachat-rpc-server")
-         (deltachat-accounts-dir "/home/me/dc/")
+         (deltachat-config-dir "/home/me/dc/")
          (deltachat--process nil)
          defaults saved closed listed (running nil) (answer-dir "/tmp/other-dc/"))
     (cl-letf (((symbol-function 'deltachat--server-program) (lambda () deltachat-rpc-server))
@@ -1382,14 +1382,14 @@ ones set offered, and saves nothing; Delta Chat on another one is closed."
       (deltachat '(4))
       (should (equal (alist-get 'program defaults) "/opt/dc/deltachat-rpc-server"))
       (should (equal (alist-get 'dir defaults) "/home/me/dc/"))
-      (should (equal deltachat-accounts-dir "/tmp/other-dc/"))
+      (should (equal deltachat-config-dir "/tmp/other-dc/"))
       (should-not saved)
       (should-not closed)
       ;; running on one directory, another closes it first; the same does not
       (setq running t answer-dir "/tmp/third-dc/")
       (deltachat '(4))
       (should closed)
-      (should (equal deltachat-accounts-dir "/tmp/third-dc/"))
+      (should (equal deltachat-config-dir "/tmp/third-dc/"))
       (setq closed nil)
       (deltachat '(4))
       (should-not closed)
@@ -2929,6 +2929,25 @@ brackets; in a terminal they are [Label]."
                 (should (equal (car (sent)) "three"))))
           (kill-buffer buf))))))
 
+(ert-deftest deltachat-test-what-goes-where-in-the-config-dir ()
+  "Core's profiles are in accounts in the config directory, which only the
+server touches; deltachat.el keeps its own things next to it."
+  (let ((deltachat-config-dir "/home/me/dc/") started)
+    (cl-letf (((symbol-function 'make-process)
+               (lambda (&rest _) (setq started process-environment) (make-pipe-process :name "fake" :noquery t)))
+              ((symbol-function 'deltachat--server-program) (lambda () "/usr/bin/deltachat-rpc-server"))
+              ((symbol-function 'deltachat-call-sync) (lambda (&rest _) nil))
+              ((symbol-function 'deltachat--poll-events) #'ignore)
+              ((symbol-function 'run-at-time) (lambda (&rest _) nil))
+              ((symbol-function 'deltachat-call) #'ignore))
+      (let ((deltachat--process nil))
+        (unwind-protect
+            (progn
+              (deltachat-start)
+              (should (member "DC_ACCOUNTS_PATH=/home/me/dc/accounts" started)))
+          (when (processp deltachat--process) (delete-process deltachat--process)))))
+    (should (string-prefix-p "/home/me/dc/thumbnails/" (deltachat--thumb-file "/blobs/a.jpg")))))
+
 (ert-deftest deltachat-test-server-and-accounts-dir-defaults ()
   (let* ((dir (make-temp-file "deltachat-test-" t))
          (default-directory (file-name-as-directory dir))
@@ -2952,14 +2971,14 @@ brackets; in a terminal they are [Label]."
           (let ((deltachat-rpc-server decoy))
             (should (equal (deltachat--server-program) decoy)))
           ;; unset, the accounts directory is asked for, and kept
-          (let ((deltachat-accounts-dir nil))
-            (should (equal (deltachat--accounts-dir) (expand-file-name "~/dc-accounts/")))
+          (let ((deltachat-config-dir nil))
+            (should (equal (deltachat--config-dir) (expand-file-name "~/dc-accounts/")))
             (should asked)
-            (should (equal deltachat-accounts-dir (expand-file-name "~/dc-accounts/")))
-            (should (equal saved (list 'deltachat-accounts-dir (expand-file-name "~/dc-accounts/"))))
+            (should (equal deltachat-config-dir (expand-file-name "~/dc-accounts/")))
+            (should (equal saved (list 'deltachat-config-dir (expand-file-name "~/dc-accounts/"))))
             ;; and not asked again
             (setq asked nil)
-            (deltachat--accounts-dir)
+            (deltachat--config-dir)
             (should-not asked)))
       (delete-directory dir t))))
 
@@ -2996,10 +3015,10 @@ brackets; in a terminal they are [Label]."
                       ((symbol-function 'deltachat--runs-p) (lambda (p) (not (equal p "/usr/bin/deltachat-rpc-server")))))
               (should (equal (deltachat--server-program) server))))
           ;; RET says no to keeping the accounts directory too
-          (let ((deltachat-accounts-dir nil))
+          (let ((deltachat-config-dir nil))
             (setq answer ?\r saved nil)
             (cl-letf (((symbol-function 'read-directory-name) (lambda (&rest _) "~/dc/")))
-              (deltachat--accounts-dir))
+              (deltachat--config-dir))
             (should-not saved)))
       (delete-directory dir t))))
 
@@ -3556,7 +3575,7 @@ brackets; in a terminal they are [Label]."
                                                          'fileName "poll.xdc")))
         (deltachat--apps (make-hash-table :test #'equal))
         (deltachat-webxdc-python '("/usr/bin/python3"))
-        (deltachat-accounts-dir "/tmp/dc-accounts-for-the-test")
+        (deltachat-config-dir "/tmp/dc-accounts-for-the-test")
         sent started)
     (deltachat-test--with-server
         (let ((answers (deltachat-test--answers 'deltachat-test--msgs)))
@@ -3646,7 +3665,7 @@ brackets; in a terminal they are [Label]."
 (ert-deftest deltachat-test-calls ()
   (defvar deltachat-test--msgs)
   (let ((deltachat-test--msgs nil) (deltachat--calls nil) (chat-muted nil) (profile-muted nil)
-        (deltachat-accounts-dir "/tmp/dc-accounts-for-the-test")
+        (deltachat-config-dir "/tmp/dc-accounts-for-the-test")
         windows sent)
     (deltachat-test--with-server
         (let ((answers (deltachat-test--answers 'deltachat-test--msgs)))
@@ -4391,7 +4410,7 @@ saved or deleted together."
   "Images show from their kept thumbnails; those not made yet are gray
 squares until the helper made them.  The newest show first, the others once
 core has them ready."
-  (let* ((deltachat-accounts-dir (make-temp-file "deltachat-acc" t))
+  (let* ((deltachat-config-dir (make-temp-file "deltachat-acc" t))
          (deltachat-webxdc-python '("/usr/bin/python3"))
          (deltachat--media-first 1)
          (made (deltachat--thumb-file "/blobs/old.jpg"))
@@ -4460,7 +4479,7 @@ core has them ready."
                                                 "\n"))
                     (should (string-match-p (file-name-nondirectory (alist-get 'dst job)) (funcall shows 8))))))
             (kill-buffer buf)
-            (delete-directory deltachat-accounts-dir t)))))))
+            (delete-directory deltachat-config-dir t)))))))
 
 (ert-deftest deltachat-test-media-periods ()
   "The media are under when they were sent, the older by month."
@@ -4828,7 +4847,7 @@ core has them ready."
 (ert-deftest deltachat-test-the-map ()
   (defvar deltachat-test--msgs)
   (let ((deltachat-test--msgs nil) (deltachat--apps (make-hash-table :test #'equal))
-        (deltachat-accounts-dir "/tmp/dc-accounts-for-the-test")
+        (deltachat-config-dir "/tmp/dc-accounts-for-the-test")
         (deltachat-webxdc-python '("/usr/bin/python3"))
         (version nil) integration started)
     (deltachat-test--with-server
