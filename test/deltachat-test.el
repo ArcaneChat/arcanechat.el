@@ -1540,6 +1540,29 @@ brackets; in a terminal they are [Label]."
           (let ((deltachat--process nil)) (kill-buffer buf))
           (delete-directory dir t))))))
 
+(ert-deftest deltachat-test-back-to-a-chat-whose-prompt-was-redrawn ()
+  "The input empty, as after sending: back in the chat, after its prompt was
+drawn anew meanwhile, as every new message has it, point is in the input."
+  (defvar deltachat-test--msgs)
+  (let ((deltachat-test--msgs (list (deltachat-test--msg 1))))
+    (deltachat-test--with-server (deltachat-test--answers 'deltachat-test--msgs)
+      (let ((buf (deltachat--chat-buffer 1 10 t)) (other (get-buffer-create " other")))
+        (unwind-protect
+            (progn
+              (switch-to-buffer buf)
+              (goto-char (point-max))
+              (let ((side (split-window)))
+                ;; a second window on the chat, also at the input
+                (set-window-point side (point-max))
+                (switch-to-buffer other)
+                (with-current-buffer buf (deltachat--draw-prompt))
+                (should (= (window-point side) (with-current-buffer buf (point-max))))
+                (delete-window side))
+              (switch-to-buffer buf)
+              (should (= (point) (point-max))))
+          (kill-buffer other)
+          (let ((deltachat--process nil)) (kill-buffer buf)))))))
+
 (ert-deftest deltachat-test-copy-the-text ()
   (defvar deltachat-test--msgs)
   (let ((deltachat-test--msgs (list (deltachat-test--msg 1 'text "first line\nsecond line")

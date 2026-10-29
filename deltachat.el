@@ -1551,13 +1551,8 @@ The input stays as it is."
          (here (funcall offset (point)))
          (windows (mapcar (lambda (w) (cons w (funcall offset (window-point w))))
                           (get-buffer-window-list (current-buffer) nil t)))
-         ;; and where windows that showed it before come back to: Emacs keeps
-         ;; a marker for that, which the drawing anew would move to the top
-         (earlier (delq nil (mapcar (lambda (w)
-                                      (when-let* ((entry (assq (current-buffer) (window-prev-buffers w)))
-                                                  ((markerp (nth 2 entry))))
-                                        (cons (nth 2 entry) (funcall offset (nth 2 entry)))))
-                                    (window-list-1 nil 'nomini t)))))
+         ;; and where windows that showed it before come back to
+         (earlier (mapcar (lambda (m) (cons m (funcall offset m))) (deltachat--earlier-points))))
     (erase-buffer)
     (when (> (length all) (length ids))
       (insert (propertize (format "-- %d older messages, C-c C-p shows more --\n"
@@ -1583,6 +1578,15 @@ The input stays as it is."
     (when deltachat--counts-wanted (deltachat--fetch-read-counts))
     (when deltachat--webxdc-wanted (deltachat--fetch-webxdc))))
 
+(defun deltachat--earlier-points ()
+  "The markers of where windows that showed this buffer before come back to.
+Emacs keeps them; drawing the buffer anew would move them off their place."
+  (delq nil (mapcar (lambda (w)
+                      (when-let* ((entry (assq (current-buffer) (window-prev-buffers w)))
+                                  ((markerp (nth 2 entry))))
+                        (nth 2 entry)))
+                    (window-list-1 nil 'nomini t))))
+
 (defun deltachat--draw-prompt ()
   "Draw what is between the messages and the input.
 That is a contact request, the reply and the file waiting to be sent,
@@ -1592,7 +1596,11 @@ goes to the end of the input."
          (start (marker-position deltachat--prompt-marker))
          ;; at the very start of the input counts too: the new lines would push it
          ;; in front of them
-         (inside (and (>= (point) start) (<= (point) deltachat--input-marker))))
+         (in (lambda (pos) (and (>= pos start) (<= pos deltachat--input-marker))))
+         (inside (funcall in (point)))
+         ;; and so for the other windows on it, and those that showed it before
+         (windows (seq-filter (lambda (w) (funcall in (window-point w))) (get-buffer-window-list nil nil t)))
+         (earlier (seq-filter in (deltachat--earlier-points))))
     (save-excursion
       (delete-region start deltachat--input-marker)
       (goto-char start)
@@ -1615,6 +1623,8 @@ goes to the end of the input."
       (set-marker deltachat--prompt-marker start)
       (set-marker deltachat--input-marker (point)))
     (when inside (goto-char (point-max)))
+    (dolist (w windows) (set-window-point w (point-max)))
+    (dolist (m earlier) (set-marker m (point-max)))
     (set-buffer-modified-p nil)))
 
 (defun deltachat--on-draft-background (string)

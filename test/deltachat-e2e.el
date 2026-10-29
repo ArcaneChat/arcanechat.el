@@ -835,6 +835,17 @@ its window: back there, point is in the input."
       (switch-to-buffer buf)
       (should (>= (point) deltachat--input-marker))
       (should (equal (buffer-substring-no-properties deltachat--input-marker (point)) "half typed"))
+      ;; sent, the input empty: a new message refreshes the header, which
+      ;; draws the prompt anew, while another buffer is in the window
+      (deltachat-return)
+      (deltachat-e2e--wait "sent" (lambda () (deltachat-e2e--has buf "half typed")))
+      (should (= (point) (point-max)))
+      (switch-to-buffer other)
+      (cl-pushnew (cons fay self) deltachat--dirty-info :test #'equal)
+      (deltachat--flush)
+      (accept-process-output nil 0.5)
+      (switch-to-buffer buf)
+      (should (= (point) (point-max)))
       (kill-buffer other))))
 
 (ert-deftest deltachat-e2e-open-the-pinned-file ()
