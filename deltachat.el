@@ -1001,7 +1001,7 @@ of an app."
              (deltachat--call-k "get_message_summary_text"
                                 (list account id (if visual :false t) (if visual :false t) 100) k2))
            (lambda (k2)
-             (if (not (and (equal (alist-get 'viewType msg) "Webxdc") deltachat-show-images))
+             (if (not (and (equal (alist-get 'viewType msg) "Webxdc") (deltachat--images-p)))
                  (funcall k2 nil)
                (deltachat-call "get_webxdc_info" (list account id)
                                (lambda (info)
@@ -1057,8 +1057,7 @@ core writes; an image or an app has its thumbnail or icon before it."
 
 (defun deltachat--pinned-image (msg)
   "The thumbnail of the pinned MSG, as big as a contact's image, or nil."
-  (when (and (deltachat--pinned-visual-p msg) deltachat-show-images (display-images-p)
-             (image-type-available-p 'svg))
+  (when (and (deltachat--pinned-visual-p msg) (deltachat--images-p t))
     (unless deltachat--pinned-images (setq deltachat--pinned-images (make-hash-table :test #'equal)))
     (let ((key (cons (alist-get 'id msg) (alist-get 'deltachat-icon msg)))
           (file (alist-get 'file msg))
@@ -1350,7 +1349,7 @@ or channel.  WIDTH is the window's width by default."
 
 (defun deltachat--header-display ()
   "Return what the header line shows: a drawn header or the text line."
-  (or (and (display-images-p) (image-type-available-p 'svg)
+  (or (and (deltachat--svg-p)
            (ignore-errors (deltachat--header-image)))
       (string-replace "%" "%%" (deltachat--header-line))))
 
@@ -1409,10 +1408,19 @@ in white on COLOR."
 (defun deltachat--first-letter (name)
   (and name (not (string-empty-p name)) (upcase (substring name 0 1))))
 
+(defun deltachat--svg-p ()
+  "Whether this display can show SVG images, which most of the drawing is."
+  (and (display-images-p) (image-type-available-p 'svg)))
+
+(defun deltachat--images-p (&optional svg)
+  "Whether images show: `deltachat-show-images' on a display that can show
+them, and SVG ones too if SVG."
+  (and deltachat-show-images (if svg (deltachat--svg-p) (display-images-p))))
+
 (defun deltachat--avatar-image (&rest args)
   "Return a string showing an avatar as high as two lines, or nil without images.
 ARGS are the keys of `deltachat--draw-avatar'."
-  (when (and deltachat-show-images (display-images-p) (image-type-available-p 'svg))
+  (when (deltachat--images-p t)
     (require 'svg)
     (let* ((side (- (* 2 (frame-char-height)) 4))
            (svg (svg-create side side)))
@@ -1738,30 +1746,48 @@ draft as core has it: the quote and the file as it will send them."
     (setq deltachat--attachment (and file (cons file (or (alist-get 'fileName draft) (file-name-nondirectory file))))
           deltachat--attachment-vcard (and file (equal type "Vcard") (alist-get 'vcardContact draft))
           deltachat--attachment-viewtype (and file (member type '("Vcard" "Webxdc")) type)
-          deltachat--draft-app (and file (equal type "Webxdc") (deltachat--draft-app-info (alist-get 'id draft))))))
+          deltachat--draft-app (and file (equal type "Webxdc") (deltachat--app-info deltachat--account (alist-get 'id draft))))))
 
-(defun deltachat--draft-app-info (id)
-  "Return (NAME SUMMARY ICON) of the app in the draft message ID, from core."
+(defun deltachat--app-info (account id &optional name)
+  "Return (NAME SUMMARY ICON) of the app in the message ID of ACCOUNT, from
+core; NAME stands in when core has none."
   (ignore-errors
-    (let* ((info (deltachat-call-sync "get_webxdc_info" deltachat--account id))
-           (icon (and (alist-get 'icon info) deltachat-show-images (display-images-p)
+    (let* ((info (deltachat-call-sync "get_webxdc_info" account id))
+           (icon (and (alist-get 'icon info) (deltachat--images-p)
                       (ignore-errors (deltachat--base64-bytes
-                                      (deltachat-call-sync "get_webxdc_blob" deltachat--account id
-                                                           (alist-get 'icon info))))))
-           (summary (alist-get 'summary info)))
-      (list (or (alist-get 'name info) "?") (if (and summary (not (string-empty-p summary))) summary "App") icon))))
+                                      (deltachat-call-sync "get_webxdc_blob" account id (alist-get 'icon info)))))))
+      (list (or (alist-get 'name info) name "?") (deltachat--app-summary (alist-get 'summary info)) icon))))
+
+(defun deltachat--app-summary (summary)
+  "SUMMARY of an app, or App when it has none."
+  (if (and summary (not (string-empty-p summary))) summary "App"))
+
+(defun deltachat--app-card (name summary icon &optional columns separator)
+  "Return the card of an app: ICON, NAME and under it SUMMARY, drawn as one
+image over the text NAME SUMMARY, which C-s finds; without images the text,
+NAME bold, SEPARATOR between, a space if nil.  With COLUMNS, both are cut
+to fit them.  Its width in columns is its property `deltachat-columns'."
+  (let* ((cut (lambda (text width) (if columns (truncate-string-to-width text (max 1 width) nil nil "…") text)))
+         (room (and columns (- columns (if icon (ceiling (deltachat--card-width icon "" "") (frame-char-width)) 1))))
+         (image (and (deltachat--images-p t)
+                     ;; the summary is smaller
+                     (ignore-errors (deltachat--card-image icon (funcall cut name room)
+                                                           (funcall cut summary (and room (floor room 0.85))))))))
+    (if image
+        (propertize (concat name " " summary) 'display image
+                    'deltachat-columns (ceiling (/ (float (deltachat--card-width icon name summary)) (frame-char-width))))
+      (let ((name (funcall cut name columns)))
+        (concat (propertize name 'face 'bold) (or separator " ")
+                (propertize (funcall cut summary (and columns (- columns (string-width name) 1)))
+                            'face 'deltachat-app-summary))))))
 
 (defun deltachat--app-attachment-line (app)
   "Return the line showing the app APP, (NAME SUMMARY ICON), as waiting to be sent."
-  (pcase-let* ((`(,name ,summary ,icon) app)
-               (image (and deltachat-show-images (display-images-p) (image-type-available-p 'svg)
-                           (ignore-errors (deltachat--card-image icon name summary)))))
-    (concat (propertize "app to send: " 'face 'deltachat-time)
-            (if image (propertize (concat name " " summary) 'display image)
-              (concat (propertize name 'face 'bold) " " (propertize summary 'face 'deltachat-app-summary)))
-            " "
-            (deltachat--button "Discard" 'action (lambda (_) (deltachat-discard-attachment)))
-            "\n")))
+  (concat (propertize "app to send: " 'face 'deltachat-time)
+          (apply #'deltachat--app-card app)
+          " "
+          (deltachat--button "Discard" 'action (lambda (_) (deltachat-discard-attachment)))
+          "\n"))
 
 (defun deltachat--image-file-p (file)
   (member (downcase (or (file-name-extension file) "")) '("png" "jpg" "jpeg" "gif" "webp")))
@@ -1769,7 +1795,7 @@ draft as core has it: the quote and the file as it will send them."
 (defun deltachat--attachment-line (file name)
   "Return the lines showing FILE, called NAME, as waiting to be sent."
   (let* ((size (if (file-exists-p file) (file-size-human-readable (file-attribute-size (file-attributes file))) "?"))
-         (thumb (and deltachat-show-images (display-images-p) (deltachat--image-file-p file)
+         (thumb (and (deltachat--images-p) (deltachat--image-file-p file)
                      (ignore-errors
                        (create-image file nil nil :max-height (* 4 (frame-char-height))
                                      :max-width (* 12 (frame-char-width)))))))
@@ -1957,14 +1983,8 @@ stands in for it."
     (unless deltachat--redrawing (push msg deltachat--webxdc-wanted))
     (if (not info)
         (deltachat--file-button msg)
-      (let* ((name (or (alist-get 'name info) "?"))
-             (summary (alist-get 'summary info))
-             (summary (if (and summary (not (string-empty-p summary))) summary "App"))
-             (image (and deltachat-show-images (display-images-p) (image-type-available-p 'svg)
-                         (ignore-errors (deltachat--card-image (cdr cached) name summary)))))
-        (if image
-            (propertize (concat name " " summary) 'display image)
-          (concat (propertize name 'face 'bold) "\n" (propertize summary 'face 'deltachat-app-summary)))))))
+      (deltachat--app-card (or (alist-get 'name info) "?") (deltachat--app-summary (alist-get 'summary info))
+                           (cdr cached) nil "\n"))))
 
 (defun deltachat--card-width (icon title subtitle)
   "Return how wide in pixels `deltachat--card-image' draws ICON, TITLE, SUBTITLE."
@@ -2023,7 +2043,7 @@ draw anew those that changed."
                                  (puthash id (cons info icon) deltachat--webxdc)
                                  (when (deltachat--message-region id)
                                    (let ((deltachat--redrawing t)) (deltachat--put-message id msg))))))))
-               (if (or (cdr old) (not (alist-get 'icon info)) (not (display-images-p)))
+               (if (or (cdr old) (not (alist-get 'icon info)) (not (deltachat--images-p)))
                    (funcall store (cdr old))
                  (deltachat--call-k "get_webxdc_blob" (list account id (alist-get 'icon info))
                                     (lambda (data)
@@ -2057,7 +2077,7 @@ draw anew those that changed."
       ("InProgress" (format "[%s %s downloading]" name size))
       (_ (when file
            (let ((image (and (member (alist-get 'viewType msg) '("Image" "Gif" "Sticker"))
-                             deltachat-show-images (display-images-p)
+                             (deltachat--images-p)
                              (ignore-errors
                                (create-image file nil nil :max-width deltachat-image-max-width
                                              :max-height deltachat-image-max-height)))))
@@ -2779,7 +2799,7 @@ being written instead."
   (interactive "P")
   (if (and (>= (point) deltachat--prompt-marker) (not deltachat--marked) (not (use-region-p)))
       (deltachat-clear-draft)
-    (deltachat--delete-messages everyone)))
+    (dolist (id (deltachat--delete-messages everyone)) (deltachat--put-message id nil))))
 
 (defun deltachat-clear-draft ()
   "Clear what is being written: the text, to the kill ring, the reply and the file."
@@ -2793,7 +2813,8 @@ being written instead."
   (message "Cleared; C-y brings the text back"))
 
 (defun deltachat--delete-messages (everyone)
-  "Delete the messages `deltachat-delete' acts on; EVERYONE for all members."
+  "Delete the messages at point, marked or in the region, after asking;
+EVERYONE for all members.  Return their ids, nil if not deleted."
   (let* ((ids (deltachat--msg-targets))
          (what (if (cdr ids) (format "these %d messages" (length ids)) "this message")))
     (when (yes-or-no-p (if everyone (format "Delete %s for everyone? " what) (format "Delete %s here? " what)))
@@ -2802,7 +2823,8 @@ being written instead."
                                deltachat--account (vconcat ids))
         (error (user-error "%s" (error-message-string err))))
       (deactivate-mark)
-      (dolist (id ids) (deltachat--put-message id nil)))))
+      (message "Deleted %s" what)
+      ids)))
 
 (defun deltachat--file-at-point ()
   (or (get-text-property (point) 'deltachat-file)
@@ -2847,39 +2869,40 @@ the chat: an app runs, video and audio go to their application."
           ((deltachat--external-p msg) (deltachat--open-externally file (alist-get 'fileName msg)))
           (t (funcall deltachat-open-file-function file)))))
 
-(defun deltachat-save-attachment (target)
+(defun deltachat-save-attachment (target &optional files)
   "Copy the file of the message at point to TARGET.
 With marked messages, or messages in the region, their files go into the
-directory TARGET under their names."
-  (interactive
-   (let ((ids (deltachat--msg-targets)))
-     (if (cdr ids)
-         (list (read-directory-name "Save the files to directory: "))
-       (let ((msg (deltachat--fetch deltachat--account (car ids))))
-         (unless (alist-get 'file msg) (user-error "This message has no file"))
-         (list (read-file-name "Save to: " nil nil nil (alist-get 'fileName msg)))))))
-  (let ((ids (deltachat--msg-targets)))
-    (if (cdr ids)
-        (deltachat--save-files ids target)
-      (let ((file (deltachat--file-at-point)))
-        (copy-file file (if (file-directory-p target)
-                            (expand-file-name (file-name-nondirectory file) target)
-                          target)
-                   1)))))
+directory TARGET under their names.  FILES are theirs, as (FILE . NAME)."
+  (interactive (let ((files (deltachat--msg-files deltachat--account (deltachat--msg-targets))))
+                 (list (deltachat--read-save-target files) files)))
+  (deltachat--save-files (or files (deltachat--msg-files deltachat--account (deltachat--msg-targets)))
+                         target))
 
-(defun deltachat--save-files (ids dir)
-  "Copy the files of the messages IDS into DIR under their names, numbering
-a name already taken."
-  (let* ((msgs (deltachat-call-sync "get_messages" deltachat--account (vconcat ids)))
-         (files (delq nil (mapcar (lambda (id)
-                                    (let ((msg (deltachat--lookup msgs id)))
-                                      (when (alist-get 'file msg)
-                                        (cons (alist-get 'file msg)
-                                              (file-name-nondirectory (or (alist-get 'fileName msg)
-                                                                          (alist-get 'file msg)))))))
-                                  ids))))
-    (unless files (user-error "None of these messages has a file"))
-    (deltachat--copy-files files dir)))
+(defun deltachat--msg-files (account ids)
+  "The files of the messages IDS of ACCOUNT, as (FILE . NAME)."
+  (let ((msgs (and ids (deltachat-call-sync "get_messages" account (vconcat ids)))))
+    (delq nil (mapcar (lambda (id)
+                        (let ((msg (deltachat--lookup msgs id)))
+                          (when (alist-get 'file msg)
+                            (cons (alist-get 'file msg)
+                                  (file-name-nondirectory (or (alist-get 'fileName msg) (alist-get 'file msg)))))))
+                      ids))))
+
+(defun deltachat--read-save-target (files)
+  "Ask where FILES, as (FILE . NAME), go: a file for one, a directory for several."
+  (cond ((null files) (user-error "No file here"))
+        ((cdr files) (read-directory-name "Save the files to directory: "))
+        (t (read-file-name "Save to: " nil nil nil (cdar files)))))
+
+(defun deltachat--save-files (files target)
+  "Copy FILES, as (FILE . NAME), to TARGET: one under that name or into that
+directory under its own name, several into the directory TARGET."
+  (unless files (user-error "No file here"))
+  (if (cdr files)
+      (deltachat--copy-files files target)
+    (let ((dest (if (file-directory-p target) (expand-file-name (cdar files) target) target)))
+      (copy-file (caar files) dest 1)
+      (message "Saved %s" (abbreviate-file-name dest)))))
 
 (defun deltachat--copy-files (files dir)
   "Copy FILES, each (FILE . NAME), into DIR under their names, numbering a
@@ -3647,7 +3670,7 @@ before OUTRO, which say what to do with it."
     (let ((inhibit-read-only t))
       (erase-buffer)
       (insert intro "\n\n")
-      (if (and svg (display-images-p) (image-type-available-p 'svg))
+      (if (and svg (deltachat--svg-p))
           (insert-image (create-image svg 'svg t :scale 1))
         (insert "(the QR code shows in a graphical Emacs)"))
       (insert "\n\n" (or outro "w copies its text, q closes this.") "\n")
@@ -4022,7 +4045,7 @@ Core leaves out most others, but not when searching."
 by default."
   (deltachat--in (or buf (get-buffer "*deltachat*"))
     (setq deltachat--list-last (list accounts lists))
-    (let* ((images (and deltachat-list-avatars (display-images-p) (image-type-available-p 'svg)))
+    (let* ((images (and deltachat-list-avatars (deltachat--svg-p)))
            (format (vconcat '(("New" 4 nil :right-align t))
                             (when images '(("" 2 nil)))
                             '(("Chat" 28 nil) ("Last message" 0 nil))))
@@ -4080,7 +4103,7 @@ by default."
   "Return the chat image of the chat list ITEM, one line high, or nil.
 Without an image the chat's letter on its color stands in.  Each is made
 once; Emacs decodes an image only when its line shows."
-  (when (and deltachat-list-avatars (display-images-p) (image-type-available-p 'svg))
+  (when (and deltachat-list-avatars (deltachat--svg-p))
     (let* ((side (frame-char-height))
            (file (alist-get 'avatarPath item))
            (color (alist-get 'color item))
@@ -4296,37 +4319,21 @@ Sharing puts the message into the draft there instead."
   (interactive)
   (deltachat--refresh-list-async (current-buffer)))
 
-(defun deltachat-forward-save (target)
+(defun deltachat-forward-save (target &optional files)
   "Save the file shared, or those of the messages forwarded, to TARGET, and
-send nothing.  For several files TARGET is a directory."
-  (interactive
-   (let ((files (deltachat--forward-files)))
-     (unless files (user-error "Nothing here has a file"))
-     (list (if (cdr files)
-               (read-directory-name "Save the files to directory: ")
-             (read-file-name "Save to: " nil nil nil (cdar files))))))
-  (let ((files (deltachat--forward-files)))
-    (if (cdr files)
-        (deltachat--copy-files files target)
-      (let ((dest (if (file-directory-p target) (expand-file-name (cdar files) target) target)))
-        (copy-file (caar files) dest 1)
-        (message "Saved %s" (abbreviate-file-name dest))))
-    (quit-window t)))
+send nothing.  For several files TARGET is a directory.  FILES are theirs,
+as (FILE . NAME)."
+  (interactive (let ((files (deltachat--forward-files))) (list (deltachat--read-save-target files) files)))
+  (deltachat--save-files (or files (deltachat--forward-files)) target)
+  (quit-window t))
 
 (defun deltachat--forward-files ()
   "The files of what this list shares or forwards, as (FILE . NAME)."
-  (if deltachat--share
-      (let ((file (alist-get 'file deltachat--share)))
-        (and file (list (cons file (file-name-nondirectory
-                                    (or (alist-get 'fileName deltachat--share) file))))))
-    (pcase-let* ((`(,account . ,ids) deltachat--forward)
-                 (msgs (and ids (deltachat-call-sync "get_messages" account (vconcat ids)))))
-      (delq nil (mapcar (lambda (id)
-                          (let ((msg (deltachat--lookup msgs id)))
-                            (when (alist-get 'file msg)
-                              (cons (alist-get 'file msg)
-                                    (file-name-nondirectory (or (alist-get 'fileName msg) (alist-get 'file msg)))))))
-                        ids)))))
+  (if-let* ((share deltachat--share))
+      (and (alist-get 'file share)
+           (list (cons (alist-get 'file share)
+                       (file-name-nondirectory (or (alist-get 'fileName share) (alist-get 'file share))))))
+    (deltachat--msg-files (car deltachat--forward) (cdr deltachat--forward))))
 
 (defun deltachat-forward-cancel ()
   "Forward nothing."
@@ -5135,34 +5142,38 @@ An app core grants the internet, like the maps, gets it; others never."
         (puthash key proc deltachat--apps)
         proc))))
 
+(defun deltachat--line-filter (on-line)
+  "Return a process filter calling ON-LINE with the process and each line.
+Handling a line can wait for core, while Emacs reads more of the output
+and runs the filter again: that run only adds to what is pending, the
+outer one takes the lines off in order."
+  (let ((pending "") (busy nil))
+    (lambda (proc string)
+      (setq pending (concat pending string))
+      (unless busy
+        (setq busy t)
+        (unwind-protect
+            (let (end)
+              (while (setq end (string-search "\n" pending))
+                (let ((line (substring pending 0 end)))
+                  (setq pending (substring pending (1+ end)))
+                  (unless (string-empty-p line) (funcall on-line proc line)))))
+          (setq busy nil))))))
+
 (defun deltachat--start-window (name file config on-line on-exit)
   "Start the helper on FILE with CONFIG, an alist, as the process NAME.
 ON-LINE gets the process and each line it writes, ON-EXIT the process
 when it ended."
-  (let ((pending "") (busy nil))
-    (prog1 (make-process
-            :name name :connection-type 'pipe :coding 'utf-8-unix :noquery t
-            :command (append (deltachat--webxdc-python)
-                             (list (deltachat--webxdc-helper-file) file (deltachat--json-text config)))
-            :stderr (get-buffer-create " *deltachat-app-stderr*")
-            ;; handling a line can wait for core, while Emacs reads more of
-            ;; this output and runs the filter again: that run only adds to
-            ;; what is pending, the outer one takes the lines off in order
-            :filter (lambda (proc string)
-                      (setq pending (concat pending string))
-                      (unless busy
-                        (setq busy t)
-                        (unwind-protect
-                            (let (end)
-                              (while (setq end (string-search "\n" pending))
-                                (let ((line (substring pending 0 end)))
-                                  (setq pending (substring pending (1+ end)))
-                                  (unless (string-empty-p line) (funcall on-line proc line)))))
-                          (setq busy nil))))
-            :sentinel (lambda (proc _event) (unless (process-live-p proc) (funcall on-exit proc))))
-      (message "Starting %s%s" (alist-get 'title config)
-               (if (member "--with" (deltachat--webxdc-python))
-                   "; the first time, uv fetches PySide6, which takes a while" "")))))
+  (prog1 (make-process
+          :name name :connection-type 'pipe :coding 'utf-8-unix :noquery t
+          :command (append (deltachat--webxdc-python)
+                           (list (deltachat--webxdc-helper-file) file (deltachat--json-text config)))
+          :stderr (get-buffer-create " *deltachat-app-stderr*")
+          :filter (deltachat--line-filter on-line)
+          :sentinel (lambda (proc _event) (unless (process-live-p proc) (funcall on-exit proc))))
+    (message "Starting %s%s" (alist-get 'title config)
+             (if (member "--with" (deltachat--webxdc-python))
+                 "; the first time, uv fetches PySide6, which takes a while" ""))))
 
 (defun deltachat--app-send (account msg message)
   "Send MESSAGE, an alist, to the app MSG of ACCOUNT if it runs."
@@ -5497,18 +5508,13 @@ into the draft of this chat."
     (if (string-match "\\`https?://[^/]+/\\([^/]+\\)" source) (match-string 1 source)
       (car (split-string (or (alist-get 'app_id app) "?") "-")))))
 
-(defun deltachat--store-cell (app images)
+(defun deltachat--store-cell (app)
   "Return the cell showing APP: its icon, name and the first line of its
-description, as the chat shows apps; with IMAGES drawn as one card."
-  (let* ((name (or (alist-get 'name app) (alist-get 'app_id app) "?"))
-         (line (truncate-string-to-width (car (split-string (or (alist-get 'description app) "") "\n")) 48 nil nil "…"))
-         (icon (gethash (alist-get 'app_id app) deltachat--store-icons))
-         (image (and images (ignore-errors (deltachat--card-image icon name line)))))
-    (if (not image)
-        (concat (propertize name 'face 'bold) "  " (propertize line 'face 'deltachat-app-summary))
-      ;; drawn over its text, as the chat draws apps, which C-s finds
-      (propertize (concat name " " line) 'display image
-                  'deltachat-columns (ceiling (/ (float (deltachat--card-width icon name line)) (frame-char-width)))))))
+description, as the chat shows apps."
+  (deltachat--app-card (or (alist-get 'name app) (alist-get 'app_id app) "?")
+                       (truncate-string-to-width (car (split-string (or (alist-get 'description app) "") "\n"))
+                                                 48 nil nil "…")
+                       (gethash (alist-get 'app_id app) deltachat--store-icons) nil "  "))
 
 (defun deltachat--store-columns (cell)
   "How many columns CELL takes on the screen: its card's, or its text's."
@@ -5531,8 +5537,7 @@ columns of the header: a card is wider or narrower than its text."
 
 (defun deltachat--store-print ()
   "Show the apps, narrowed to the search, the newest first."
-  (let* ((images (and deltachat-show-images (display-images-p) (image-type-available-p 'svg)))
-         (apps (seq-filter (lambda (app)
+  (let* ((apps (seq-filter (lambda (app)
                              (or (null deltachat--store-query)
                                  (cl-some (lambda (field)
                                             (string-match-p (regexp-quote deltachat--store-query)
@@ -5542,7 +5547,7 @@ columns of the header: a card is wider or narrower than its text."
                            (sort (copy-sequence deltachat--store-apps)
                                  (lambda (a b) (string> (or (alist-get 'date a) "") (or (alist-get 'date b) ""))))))
          (rows (mapcar (lambda (app) (list (alist-get 'app_id app)
-                                           (vector (deltachat--store-cell app images)
+                                           (vector (deltachat--store-cell app)
                                                    (deltachat--store-author app)
                                                    (or (alist-get 'category app) ""))))
                        apps))
@@ -5558,7 +5563,7 @@ columns of the header: a card is wider or narrower than its text."
 (defun deltachat--store-fetch-icons ()
   "Fetch the icons not fetched yet; the list is drawn anew as they come."
   (let ((buf (current-buffer)))
-    (when (and (display-images-p) deltachat-show-images)
+    (when (deltachat--images-p)
       (dolist (app deltachat--store-apps)
         (let ((id (alist-get 'app_id app)) (rel (alist-get 'icon_relname app)))
           (when (and rel (not (gethash id deltachat--store-icons)))
@@ -5592,7 +5597,7 @@ columns of the header: a card is wider or narrower than its text."
          (buf (get-buffer-create (format "*dc app: %s*" (alist-get 'name app)))))
     (with-current-buffer buf
       (let ((inhibit-read-only t)
-            (icon (and bytes deltachat-show-images (display-images-p)
+            (icon (and bytes (deltachat--images-p)
                        (ignore-errors (create-image bytes nil t :height (- (* 2 (frame-char-height)) 4)
                                                     :ascent 'center)))))
         (erase-buffer)
@@ -5777,7 +5782,6 @@ and TEST-PAUSE, (AT LENGTH) in seconds, pauses it, for tests."
   (interactive)
   (let* ((chat (current-buffer))
          (account deltachat--account)
-         (images (deltachat--list-images-p))
          ;; DC_GCL_ADD_SELF, to share my own contact too
          (contacts (deltachat-call-sync "get_contacts" account 2 :null))
          (buf (get-buffer-create (format "*dc share contact: %s*" (alist-get 'name deltachat--info)))))
@@ -5785,10 +5789,7 @@ and TEST-PAUSE, (AT LENGTH) in seconds, pauses it, for tests."
     (with-current-buffer buf
       (deltachat-contact-pick-mode)
       (setq deltachat--account account deltachat--pick-chat chat)
-      (setq tabulated-list-format (deltachat--contact-format "Contact" images)
-            tabulated-list-entries
-            (mapcar (lambda (c) (list (alist-get 'id c) (deltachat--contact-cells c images))) contacts))
-      (tabulated-list-init-header)
+      (deltachat--fill-contacts "Contact" contacts)
       (tabulated-list-print))
     (pop-to-buffer buf)
     (message "RET attaches the contact on the line")
@@ -6010,12 +6011,8 @@ On a profile header, hide or show its contacts."
   (interactive)
   (let* ((full (deltachat-call-sync "get_full_chat_by_id" deltachat--account deltachat--chat))
          (ids (alist-get 'contactIds full))
-         (contacts (and ids (deltachat-call-sync "get_contacts_by_ids" deltachat--account (vconcat ids))))
-         (images (deltachat--list-images-p)))
-    (setq tabulated-list-format (deltachat--contact-format "Member" images))
-    (setq tabulated-list-entries
-          (mapcar (lambda (id) (list id (deltachat--contact-cells (deltachat--lookup contacts id) images))) ids))
-    (tabulated-list-init-header)
+         (contacts (and ids (deltachat-call-sync "get_contacts_by_ids" deltachat--account (vconcat ids)))))
+    (deltachat--fill-contacts "Member" (mapcar (lambda (id) (deltachat--lookup contacts id)) ids))
     (deltachat--print-keeping-place)))
 
 (defun deltachat-members-open ()
@@ -6041,12 +6038,12 @@ On a profile header, hide or show its contacts."
 
 (defun deltachat--list-images-p ()
   "Whether the lists show small images in front of the names."
-  (and deltachat-list-avatars (display-images-p) (image-type-available-p 'svg)))
+  (and deltachat-list-avatars (deltachat--svg-p)))
 
-(defun deltachat--contact-format (title images)
-  "Return the columns of a list of contacts, the names under TITLE.
-With IMAGES, a column of contact images goes in front."
-  (vconcat (when images '(("" 2 nil))) `((,title 30 nil) ("Seen" 0 nil))))
+(defun deltachat--contact-format (title images &optional last)
+  "Return the columns of a list of contacts, the names under TITLE, then the
+column LAST, Seen if nil.  With IMAGES, contact images go in front."
+  (vconcat (when images '(("" 2 nil))) `((,title 30 nil) (,(or last "Seen") 0 nil))))
 
 (defun deltachat--contact-cells (contact images)
   "Return the columns showing CONTACT; with IMAGES, its image in front."
@@ -6057,10 +6054,28 @@ With IMAGES, a column of contact images goes in front."
                        "")))
            (deltachat--contact-row contact)))
 
-(defun deltachat--entry-column (title)
-  "Return the text of the column TITLE on this line, without properties."
-  (substring-no-properties
-   (aref (tabulated-list-get-entry) (cl-position title tabulated-list-format :key #'car :test #'equal))))
+(defun deltachat--column-index (title)
+  "The position of the column TITLE in this list."
+  (cl-position title tabulated-list-format :key #'car :test #'equal))
+
+(defun deltachat--entry-column (title &optional entry)
+  "Return the text of the column TITLE on this line, or of ENTRY, without
+properties."
+  (substring-no-properties (aref (or entry (tabulated-list-get-entry)) (deltachat--column-index title))))
+
+(defun deltachat--fill-contacts (title contacts &optional last last-of)
+  "Make this list show CONTACTS, an image in front if lists show them, the
+names under TITLE, then when they were seen, or the column LAST with what
+LAST-OF says for a contact.  Each line's id is the contact's."
+  (let ((images (deltachat--list-images-p)))
+    (setq tabulated-list-format (deltachat--contact-format title images last)
+          tabulated-list-entries
+          (mapcar (lambda (c)
+                    (let ((cells (deltachat--contact-cells c images)))
+                      (when last-of (aset cells (1- (length cells)) (or (funcall last-of c) "")))
+                      (list (alist-get 'id c) cells)))
+                  contacts))
+    (tabulated-list-init-header)))
 
 (defun deltachat--contact-row (contact)
   "Return the name and status columns showing CONTACT."
@@ -6357,19 +6372,10 @@ framed and tinted, the lines of the others highlighted."
   "Delete the message of the file at point, or of those in the region.
 With prefix argument EVERYONE, delete them for all members."
   (interactive "P")
-  (let* ((ids (deltachat--msg-targets))
-         (what (if (cdr ids) (format "these %d messages" (length ids)) "this message")))
-    (when (yes-or-no-p (if everyone (format "Delete %s for everyone? " what) (format "Delete %s here? " what)))
-      (condition-case err
-          (deltachat-call-sync (if everyone "delete_messages_for_all" "delete_messages")
-                               deltachat--account (vconcat ids))
-        (error (user-error "%s" (error-message-string err))))
-      (deactivate-mark)
-      (setcdr deltachat--media-shown
-              (seq-remove (lambda (msg) (memql (alist-get 'id msg) ids)) (cdr deltachat--media-shown)))
-      (deltachat--media-draw (current-buffer) (get-buffer-window (current-buffer)))
-      (deltachat--media-highlight)
-      (message "Deleted %s" what))))
+  (when-let* ((ids (deltachat--delete-messages everyone)))
+    (setcdr deltachat--media-shown
+            (seq-remove (lambda (msg) (memql (alist-get 'id msg) ids)) (cdr deltachat--media-shown)))
+    (deltachat--media-draw (current-buffer) (get-buffer-window (current-buffer)))))
 
 (defface deltachat-media-period '((t :inherit header-line :weight bold :extend t))
   "The headings of the media lists, like Today or August, 2026, across the line.")
@@ -6405,28 +6411,11 @@ SPACE goes between them, two spaces if nil."
 (defun deltachat--media-app-card (account msg columns)
   "Return the card of the app MSG of ACCOUNT, as the chat shows it, its name
 and summary cut to fit COLUMNS."
-  (let* ((id (alist-get 'id msg))
-         (app (or (gethash id deltachat--media-apps)
-                  (puthash id (let ((info (ignore-errors (deltachat-call-sync "get_webxdc_info" account id))))
-                                (list (or (alist-get 'name info) (alist-get 'fileName msg) "?")
-                                      (let ((s (alist-get 'summary info))) (if (and s (not (string-empty-p s))) s "App"))
-                                      (and info (alist-get 'icon info) deltachat-show-images (display-images-p)
-                                           (ignore-errors
-                                             (deltachat--base64-bytes
-                                              (deltachat-call-sync "get_webxdc_blob" account id
-                                                                   (alist-get 'icon info)))))))
-                           deltachat--media-apps)))
-         (icon (nth 2 app))
-         (cut (lambda (text width) (truncate-string-to-width text (max 1 width) nil nil "…")))
-         (image (and deltachat-show-images (display-images-p) (image-type-available-p 'svg)
-                     ;; the text right of the icon; the summary is smaller
-                     (let ((room (- columns (if icon (ceiling (deltachat--card-width icon "" "") (frame-char-width)) 1))))
-                       (ignore-errors (deltachat--card-image icon (funcall cut (car app) room)
-                                                             (funcall cut (cadr app) (floor room 0.85))))))))
-    (if image (propertize (concat (car app) " " (cadr app)) 'display image)
-      (let ((name (funcall cut (car app) columns)))
-        (concat (propertize name 'face 'bold) " "
-                (propertize (funcall cut (cadr app) (- columns (string-width name) 1)) 'face 'deltachat-app-summary))))))
+  (let ((id (alist-get 'id msg)))
+    (apply #'deltachat--app-card
+           (append (or (gethash id deltachat--media-apps)
+                       (puthash id (deltachat--app-info account id (alist-get 'fileName msg)) deltachat--media-apps))
+                   (list columns)))))
 
 (defcustom deltachat-thumbnails t
   "Whether the thumbnails of the media lists are made once and kept.
@@ -6473,7 +6462,7 @@ object as their display show as one image."
   "Insert the images MSGS as square thumbnails, as many on a line as fit.
 A thumbnail not made yet is a gray square until it is."
   (let* ((side deltachat-thumbnail-size)
-         (images (and deltachat-show-images (display-images-p) (image-type-available-p 'svg)))
+         (images (deltachat--images-p t))
          (per-line (max 1 (/ (window-body-width nil t) side)))
          (n 0))
     (if (not images)
@@ -6509,25 +6498,20 @@ Without a Python for them, the images themselves are drawn instead."
       (when (and wanted (not deltachat--media-thumbs))
         (if (not (setq python (ignore-errors (deltachat--webxdc-python))))
             (dolist (w wanted) (deltachat--thumb-done buf (car w) nil))
-          (let ((partial ""))
-            (setq deltachat--media-thumbs
-                  (make-process
-                   :name "dc-thumbs" :connection-type 'pipe :coding 'utf-8-unix :noquery t
-                   :command (append python (list (deltachat--webxdc-helper-file) "-"
-                                                 (deltachat--json-text `((mode . "thumbs")
-                                                                   (side . ,deltachat-thumbnail-size)))))
-                   :stderr (get-buffer-create " *deltachat-app-stderr*")
-                   :filter (lambda (_proc string)
-                             (let ((data (concat partial string)) (start 0) end)
-                               (while (setq end (string-search "\n" data start))
-                                 (let ((m (ignore-errors (json-parse-string (substring data start end)
-                                                                            :object-type 'alist
-                                                                            :false-object nil))))
-                                   (when (equal (alist-get 'op m) "thumb")
-                                     (deltachat--thumb-done buf (alist-get 'src m)
-                                                            (and (alist-get 'ok m) (alist-get 'dst m)))))
-                                 (setq start (1+ end)))
-                               (setq partial (substring data start)))))))
+          (setq deltachat--media-thumbs
+                (make-process
+                 :name "dc-thumbs" :connection-type 'pipe :coding 'utf-8-unix :noquery t
+                 :command (append python (list (deltachat--webxdc-helper-file) "-"
+                                               (deltachat--json-text `((mode . "thumbs")
+                                                                 (side . ,deltachat-thumbnail-size)))))
+                 :stderr (get-buffer-create " *deltachat-app-stderr*")
+                 :filter (deltachat--line-filter
+                          (lambda (_proc line)
+                            (let ((m (ignore-errors (json-parse-string line :object-type 'alist
+                                                                       :false-object nil))))
+                              (when (equal (alist-get 'op m) "thumb")
+                                (deltachat--thumb-done buf (alist-get 'src m)
+                                                       (and (alist-get 'ok m) (alist-get 'dst m)))))))))
           (add-hook 'kill-buffer-hook (lambda () (when (processp deltachat--media-thumbs)
                                                    (delete-process deltachat--media-thumbs)))
                     nil t)))
@@ -6611,24 +6595,19 @@ Core keeps no time for a reaction, so the list does not say when."
          (order (mapcar (lambda (r) (alist-get 'emoji r)) (alist-get 'reactions reactions)))
          (contacts (and by-contact (deltachat-call-sync "get_contacts_by_ids" account
                                                         (vconcat (mapcar #'car by-contact)))))
-         (images (deltachat--list-images-p))
-         (entries (mapcar (lambda (entry)
-                            (let ((contact (deltachat--lookup contacts (car entry))))
-                              (list (car entry)
-                                    (vconcat (seq-take (deltachat--contact-cells contact images) (if images 2 1))
-                                             (list (or (cdr entry) ""))))))
-                          by-contact))
-         (rank (lambda (e) (or (cl-position (aref (cadr e) (if images 2 1)) order :test #'equal) 99)))
-         (name (lambda (e) (downcase (substring-no-properties (aref (cadr e) (if images 1 0))))))
          (buf (get-buffer-create "*dc reactions*")))
     (with-current-buffer buf
       (deltachat-reactions-mode)
       (setq deltachat--account account)
-      (setq tabulated-list-format (vconcat (when images '(("" 2 nil))) '(("Contact" 30 nil) ("Reaction" 0 nil)))
-            tabulated-list-entries
-            (sort entries (lambda (a b) (let ((ra (funcall rank a)) (rb (funcall rank b)))
-                                          (or (< ra rb) (and (= ra rb) (string< (funcall name a) (funcall name b))))))))
-      (tabulated-list-init-header)
+      (deltachat--fill-contacts "Contact" (mapcar (lambda (entry) (deltachat--lookup contacts (car entry))) by-contact)
+                                "Reaction" (lambda (c) (alist-get (alist-get 'id c) by-contact)))
+      ;; in the order of the reactions under the message, then by name
+      (let ((rank (lambda (e) (or (cl-position (deltachat--entry-column "Reaction" (cadr e)) order :test #'equal) 99)))
+            (name (lambda (e) (downcase (deltachat--entry-column "Contact" (cadr e))))))
+        (setq tabulated-list-entries
+              (sort tabulated-list-entries
+                    (lambda (a b) (let ((ra (funcall rank a)) (rb (funcall rank b)))
+                                    (or (< ra rb) (and (= ra rb) (string< (funcall name a) (funcall name b)))))))))
       (tabulated-list-print))
     (pop-to-buffer buf)
     buf))
@@ -6702,11 +6681,7 @@ m marks, u unmarks, RET adds the marked ones or the one at point.
       (with-current-buffer buf
         (deltachat-picker-mode)
         (setq deltachat--account account deltachat--chat chat deltachat--picker-members members-buf)
-        (let ((images (deltachat--list-images-p)))
-          (setq tabulated-list-format (deltachat--contact-format "Contact" images))
-          (setq tabulated-list-entries
-                (mapcar (lambda (c) (list (alist-get 'id c) (deltachat--contact-cells c images))) candidates)))
-        (tabulated-list-init-header)
+        (deltachat--fill-contacts "Contact" candidates)
         (tabulated-list-print))
       (pop-to-buffer buf)
       (message "m marks, u unmarks, RET adds")
@@ -6731,7 +6706,7 @@ m marks, u unmarks, RET adds the marked ones or the one at point.
   (interactive)
   (let* ((ids (or (reverse deltachat--picker-marked)
                   (list (or (tabulated-list-get-id) (user-error "No contact here")))))
-         (names (mapcar (lambda (id) (substring-no-properties (aref (cadr (assq id tabulated-list-entries)) 0)))
+         (names (mapcar (lambda (id) (deltachat--entry-column "Contact" (cadr (assq id tabulated-list-entries))))
                         ids))
          (account deltachat--account) (chat deltachat--chat) (members deltachat--picker-members)
          failed)

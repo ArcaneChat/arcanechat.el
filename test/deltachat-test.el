@@ -1519,6 +1519,27 @@ brackets; in a terminal they are [Label]."
         ;; my reaction stands out
         (should (equal (get-text-property 0 'face mine) '(bold custom-button)))))))
 
+(ert-deftest deltachat-test-save-one-file-into-a-directory ()
+  "A file saved into a directory gets its own name, not the one core keeps it under."
+  (defvar deltachat-test--msgs)
+  (let* ((dir (make-temp-file "deltachat-save" t))
+         (blob (expand-file-name "4f1c9a2b.pdf" dir))
+         (target (expand-file-name "out/" dir))
+         (deltachat-test--msgs (list (deltachat-test--msg 1 'text "" 'viewType "File" 'file blob
+                                                          'fileName "report.pdf" 'fileBytes 4))))
+    (write-region "data" nil blob nil 'silent)
+    (make-directory target)
+    (deltachat-test--with-server (deltachat-test--answers 'deltachat-test--msgs)
+      (let ((buf (deltachat--chat-buffer 1 10 t)))
+        (unwind-protect
+            (with-current-buffer buf
+              (goto-char (point-min))
+              (search-forward "report.pdf")
+              (deltachat-save-attachment target)
+              (should (equal (directory-files target nil "pdf") '("report.pdf"))))
+          (let ((deltachat--process nil)) (kill-buffer buf))
+          (delete-directory dir t))))))
+
 (ert-deftest deltachat-test-copy-the-text ()
   (defvar deltachat-test--msgs)
   (let ((deltachat-test--msgs (list (deltachat-test--msg 1 'text "first line\nsecond line")
@@ -3190,7 +3211,13 @@ server touches; deltachat.el keeps its own things next to it."
                     (should (string-match-p "Remove Alice from" asked))
                     (with-current-buffer (deltachat-members-add)
                       (should (equal (plist-get (avatar-before "Bob") :name) "Bob"))
-                      (kill-buffer))
+                      ;; added, Bob is named, not his image
+                      (goto-char (point-min))
+                      (search-forward "Bob")
+                      (let (said)
+                        (cl-letf (((symbol-function 'message) (lambda (f &rest args) (setq said (apply #'format f args)))))
+                          (deltachat-picker-add))
+                        (should (equal said "Added Bob"))))
                     (kill-buffer)))
               (let ((deltachat--process nil)) (kill-buffer chat)))))))))
 
@@ -4474,9 +4501,13 @@ core has them ready."
                     (should (equal (alist-get 'src job) "/blobs/new.jpg"))
                     (should (equal (alist-get 'dst job) (deltachat--thumb-file "/blobs/new.jpg")))
                     ;; made, it shows
-                    (funcall filter nil (concat (json-serialize `((op . "thumb") (src . "/blobs/new.jpg")
-                                                                  (dst . ,(alist-get 'dst job)) (ok . t)))
-                                                "\n"))
+                    ;; the line can come in pieces
+                    (let ((line (concat (json-serialize `((op . "thumb") (src . "/blobs/new.jpg")
+                                                          (dst . ,(alist-get 'dst job)) (ok . t)))
+                                        "\n")))
+                      (funcall filter nil (substring line 0 10))
+                      (should (string-match-p "fill=\"#808080\"" (funcall shows 8)))
+                      (funcall filter nil (substring line 10)))
                     (should (string-match-p (file-name-nondirectory (alist-get 'dst job)) (funcall shows 8))))))
             (kill-buffer buf)
             (delete-directory deltachat-config-dir t)))))))
