@@ -2541,7 +2541,8 @@ The quote and the waiting file go with it, and the draft is gone."
     (setq deltachat--quote nil deltachat--quote-info nil deltachat--attachment nil
           deltachat--attachment-vcard nil deltachat--attachment-viewtype nil deltachat--draft-app nil)
     (deltachat--draw-prompt)
-    (deltachat-call "remove_draft" (list deltachat--account deltachat--chat))
+    ;; gone before anything asks for it again, as the request would race it
+    (deltachat-call-sync "remove_draft" deltachat--account deltachat--chat)
     (deltachat--put-message id (deltachat--fetch deltachat--account id))
     id))
 
