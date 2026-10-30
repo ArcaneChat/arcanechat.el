@@ -55,7 +55,7 @@ nil is deltachat-rpc-server on the `exec-path'."
   "The directory of deltachat.el.
 Its subdirectory accounts is what deltachat-rpc-server opens, with the
 profiles; only that one process at a time touches it.  Next to it are the
-thumbnails of the media lists and what apps and calls keep.
+thumbnails of the media lists and what apps keep.
 nil asks for it on the first start, and offers to save the answer."
   :type '(choice (const :tag "Ask" nil) directory))
 
@@ -414,7 +414,7 @@ Both would leave the buffers as they are until `revert-buffer'."
       (deltachat--schedule))))
 
 (defun deltachat--dirty-message (account chat id)
-  "Note that message ID of CHAT changed; ID or CHAT 0 stands for all."
+  "Note that message ID of CHAT of ACCOUNT changed; ID or CHAT 0 stands for all."
   (if (or (null chat) (zerop chat))
       (maphash (lambda (key _) (when (eql (car key) account) (puthash key t deltachat--dirty)))
                deltachat--buffers)
@@ -954,7 +954,7 @@ Not for use in callbacks of `deltachat-call'."
   (member (alist-get 'chatType info) '("Group" "OutBroadcast" "InBroadcast")))
 
 (defun deltachat--fetch-header (account chat k)
-  "Fetch what the line over CHAT shows, then call K with it as a plist.
+  "Fetch what the line over CHAT of ACCOUNT shows, then call K with it as a plist.
 The plist has :info, the full chat, :description, :subtitle, :avatar,
 and :pinned, the pinned messages most recent first."
   (deltachat--call-k
@@ -979,7 +979,7 @@ and :pinned, the pinned messages most recent first."
                            :pinned (nth 2 results)))))))))
 
 (defun deltachat--fetch-pinned (account chat k)
-  "Call K with the pinned messages of CHAT, most recent first."
+  "Call K with the pinned messages of CHAT of ACCOUNT, most recent first."
   (deltachat--call-k
    "get_pinned_messages" (list account chat)
    (lambda (ids)
@@ -998,9 +998,9 @@ and :pinned, the pinned messages most recent first."
   (member (alist-get 'viewType msg) '("Image" "Gif" "Sticker" "Webxdc")))
 
 (defun deltachat--pinned-extras (account msg k)
-  "Call K with MSG and what its banner shows: the summary core writes for
-it, without the type and \"forwarded\" where a thumbnail shows, and the icon
-of an app."
+  "Call K with MSG of ACCOUNT and what its banner shows: the summary core
+writes for it, without the type and \"forwarded\" where a thumbnail shows,
+and the icon of an app."
   (let ((id (alist-get 'id msg)) (visual (deltachat--pinned-visual-p msg)))
     (deltachat--gather
      (list (lambda (k2)
@@ -1780,7 +1780,7 @@ core; NAME stands in when core has none."
 
 (defun deltachat--app-card (name summary icon &optional columns separator)
   "Return the card of an app: ICON, NAME and under it SUMMARY, drawn as one
-image over the text NAME SUMMARY, which C-s finds; without images the text,
+image over the text NAME SUMMARY, which \\[isearch-forward] finds; without images the text,
 NAME bold, SEPARATOR between, a space if nil.  With COLUMNS, both are cut
 to fit them.  Its width in columns is its property `deltachat-columns'."
   (let* ((cut (lambda (text width) (if columns (truncate-string-to-width text (max 1 width) nil nil "…") text)))
@@ -2379,7 +2379,7 @@ Then the other devices of the profile drop their notification of it."
       (run-hook-with-args 'deltachat-incoming-message-functions account chat msg))))
 
 (defun deltachat--count-activity (account chat msg)
-  "Count MSG as not seen in CHAT, and notify about it if wanted."
+  "Count MSG as not seen in CHAT of ACCOUNT, and notify about it if wanted."
   (let* ((key (cons account chat))
          (entry (assoc key deltachat--activity))
          (name (or (cadr entry) (gethash key deltachat--chat-names)))
@@ -3638,8 +3638,8 @@ All its chats and messages go with it."
   (interactive)
   (let* ((account (deltachat--list-profile-at-point))
          (name (deltachat--profile-name account)))
-    (when (yes-or-no-p (format "Delete the profile %s with all its chats and messages from this device?  \
-It cannot be undone. " name))
+    (when (yes-or-no-p (format "It cannot be undone: delete the profile %s with all its chats and \
+messages from this device? " name))
       (deltachat-call-sync "remove_account" account)
       ;; its chats are gone, so their buffers keep no drafts
       (maphash (lambda (key buf)
@@ -3862,7 +3862,7 @@ whether accepted contacts can call, showing the calls screen, or nobody."
             (deltachat-call-sync "set_config" account "selfstatus" (if (string-empty-p new) :null new))))
       ;; of the three ways core knows, Contacts (1) and Nobody (2)
       (?k (let* ((on (not (equal (deltachat-call-sync "get_config" account "who_can_call_me") "2")))
-                 (yes (y-or-n-p (format "Calls: show calls screen for accepted contacts? (now %s) "
+                 (yes (y-or-n-p (format "Calls: show calls screen for accepted contacts (now %s)? "
                                         (if on "yes" "no")))))
             (deltachat-call-sync "set_config" account "who_can_call_me" (if yes "1" "2"))
             (message "Calls %s for %s" (if yes "ring from accepted contacts" "do not ring") name))))
@@ -5028,8 +5028,12 @@ def main():
         # whatever finds a way past the interceptor meets a proxy that is not there
         QNetworkProxy.setApplicationProxy(QNetworkProxy(QNetworkProxy.ProxyType.Socks5Proxy, '127.0.0.1', 9))
 
-    profile = QWebEngineProfile(config['profile'], app)
-    profile.setPersistentStoragePath(config['storage'])
+    # an app keeps its storage; a call keeps nothing, off the record
+    if config.get('storage'):
+        profile = QWebEngineProfile(config['profile'], app)
+        profile.setPersistentStoragePath(config['storage'])
+    else:
+        profile = QWebEngineProfile(app)
     profile.setHttpCacheType(QWebEngineProfile.HttpCacheType.NoCache)
     sandbox = Sandbox(profile, internet)
     profile.setUrlRequestInterceptor(sandbox)
@@ -5248,7 +5252,8 @@ when it ended."
       (_ (deltachat--log "app %d: %s" msg (truncate-string-to-width line 300 nil nil "…"))))))
 
 (defun deltachat--app-send-to-chat (account m)
-  "Let the user choose a chat whose draft gets the text and file the app M sends."
+  "Let the user choose a chat whose draft gets the text and file the app M
+of ACCOUNT sends."
   (let* ((file (alist-get 'file m))
          (text (alist-get 'text m))
          (path (when (and (consp file) (stringp (alist-get 'name file)))
@@ -5316,8 +5321,6 @@ as they must not wait for the server."
                 (format "dc-call %s" name) (deltachat--calls-app-file)
                 `((title . ,(format "Call with %s" name))
                   (mode . "call")
-                  (profile . ,(format "call-%d" account))
-                  (storage . ,(expand-file-name (format "calls/%d" account) (deltachat--config-dir)))
                   (avatar . ,(let ((file (alist-get 'profileImage info)))
                                (if (and file (file-readable-p file)) file :null)))
                   (ringing . ,(if (string-prefix-p "#offerIncomingCall" hash) t :false))
@@ -5913,7 +5916,7 @@ Those are the BLOCKED ones or the others, matching QUERY."
     (cond (deltachat--contacts-blocked
            (deltachat-call-sync "unblock_contact" account contact)
            (message "Unblocked %s" name))
-          ((y-or-n-p (format "Block %s? No messages from them will reach you. " name))
+          ((y-or-n-p (format "No messages from %s will reach you: block them? " name))
            (deltachat-call-sync "block_contact" account contact)
            (message "Blocked %s" name)))
     (deltachat-contacts-refresh)))
@@ -6115,7 +6118,7 @@ LAST-OF says for a contact.  Each line's id is the contact's."
 
 (define-derived-mode deltachat-media-mode special-mode "Delta Chat media"
   "The images, stickers, videos, audio, apps or files of a chat.
-RET opens one, an app it runs; C-c C-x opens it in its application,
+RET opens one, an app it runs; \\<deltachat-media-mode-map>\\[deltachat-open-attachment-externally] opens it in its application,
 j goes to its message in the chat.  s saves the file at point, or those
 in the region, d deletes them.
 \\{deltachat-media-mode-map}"
@@ -6819,7 +6822,7 @@ those of a parent map of deltachat.el too, not of the modes it builds on."
 
 (defun deltachat-keys ()
   "Show the keys of this buffer, each with what it does; the next key runs
-its command, C-g closes them."
+its command, \\[keyboard-quit] closes them."
   (interactive)
   (let* ((keys (cl-remove-duplicates (deltachat--keys-of (current-local-map))
                                      :test (lambda (a b) (equal (car a) (car b))) :from-end t))
@@ -6864,7 +6867,8 @@ its command, C-g closes them."
                            (when (buffer-live-p buf) (kill-buffer buf)))))))
 
 (defun deltachat--bind-keys-key ()
-  "Bind ? to `deltachat-keys' in every mode of deltachat.el, C-c ? in chats."
+  "Bind ? to `deltachat-keys' in every mode of deltachat.el; in chats, where
+? is typed, \\<deltachat-chat-mode-map>\\[deltachat-keys]."
   (setq deltachat--key-maps
         (let (maps)
           (mapatoms (lambda (sym) (when (and (boundp sym) (keymapp (symbol-value sym))

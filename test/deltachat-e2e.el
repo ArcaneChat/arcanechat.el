@@ -1277,6 +1277,8 @@ it needs DELTACHAT_TEST_WEBXDC_PYTHON, a Python with PySide6."
           (deltachat-call-sync "end_call" bob (process-get incoming 'msg))
           (deltachat-e2e--wait "Alice's window closed" (lambda () (not (process-live-p outgoing))) 60)
           (deltachat-e2e--wait "Bob's window closed" (lambda () (not (process-live-p incoming))) 60)
+          ;; a call keeps nothing on disk
+          (should-not (file-exists-p (expand-file-name "calls" deltachat-config-dir)))
           (ignore bob-chat))))))
 
 (ert-deftest deltachat-e2e-clone-a-group ()

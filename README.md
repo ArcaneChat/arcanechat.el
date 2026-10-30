@@ -37,7 +37,7 @@ It is one file and needs no other Emacs packages.
 
     The profiles go into `accounts` in it, which deltachat-rpc-server opens and
     nothing else touches; deltachat.el keeps its own files next to it:
-    `thumbnails`, and what apps (`webxdc`) and calls (`calls`) store.
+    `thumbnails`, and what apps store (`webxdc`). Calls keep nothing.
     An accounts directory can be open in one process only,
     so Emacs needs one of its own, not the one Delta Chat Desktop uses.
 

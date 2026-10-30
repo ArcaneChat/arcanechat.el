@@ -1979,7 +1979,7 @@ does not bring the old name back."
                 (goto-char (point-min))
                 (search-forward "Spammer")
                 (deltachat-contacts-block)
-                (should (string-match-p "Block Spammer" asked))
+                (should (string-match-p "from Spammer will reach you: block them" asked))
                 (should (equal (nthcdr 1 (assoc "block_contact" calls)) '(1 12)))
                 (should (equal (mapcar #'car tabulated-list-entries) '((1 . 11) (1 . 13))))
                 ;; a search narrows the blocked view too
@@ -2423,7 +2423,7 @@ does not bring the old name back."
                 (search-forward "Home")
                 (setq answer nil)
                 (deltachat-list-delete-profile)
-                (should (string-match-p "Delete the profile Home.*cannot be undone" asked))
+                (should (string-match-p "cannot be undone: delete the profile Home" asked))
                 (should-not (assoc "remove_account" calls))
                 ;; yes removes it, and the list follows
                 (setq answer t)
@@ -3785,6 +3785,9 @@ server touches; deltachat.el keeps its own things next to it."
                   (should (equal name "dc-call Alice"))
                   (should (equal (with-temp-buffer (insert-file-contents file) (buffer-string)) deltachat--calls-app))
                   (should (equal (alist-get 'mode config) "call"))
+                  ;; a call keeps nothing: no storage, no folder for it
+                  (should-not (assq 'storage config))
+                  (should-not (assq 'profile config))
                   (should (equal (alist-get 'title config) "Call with Alice"))
                   (should (equal (alist-get 'query config) "?noOutgoingVideoInitially#startCall"))
                   ;; an outgoing call does not ring here
