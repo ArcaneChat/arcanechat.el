@@ -662,21 +662,27 @@ in `deltachat-config-dir'."
   (puthash id info deltachat--account-infos)
   (or (alist-get 'displayName info) (format "profile %d" id)))
 
+(defvar deltachat--accounts-loads 0 "How many times the profiles were loaded.")
+
 (defun deltachat--with-accounts (fn)
-  "Call FN with the configured profiles, loading them without waiting."
+  "Call FN with the configured profiles, loading them without waiting.
+A load overtaken by a newer one, as after a profile changed, is dropped:
+what it says can be from before the change."
   (if deltachat--accounts
       (funcall fn deltachat--accounts)
-    (deltachat--call-k
-     "get_all_account_ids" nil
-     (lambda (ids)
-       (deltachat--gather
-        (mapcar (lambda (id) (lambda (k) (deltachat--call-k "get_account_info" (list id) k))) ids)
-        (lambda (infos)
-          (setq deltachat--accounts
-                (cl-loop for id in ids for info in infos
-                         when (equal (alist-get 'kind info) "Configured")
-                         collect (cons id (deltachat--account-name id info))))
-          (funcall fn deltachat--accounts)))))))
+    (let ((load (cl-incf deltachat--accounts-loads)))
+      (deltachat--call-k
+       "get_all_account_ids" nil
+       (lambda (ids)
+         (deltachat--gather
+          (mapcar (lambda (id) (lambda (k) (deltachat--call-k "get_account_info" (list id) k))) ids)
+          (lambda (infos)
+            (when (= load deltachat--accounts-loads)
+              (setq deltachat--accounts
+                    (cl-loop for id in ids for info in infos
+                             when (equal (alist-get 'kind info) "Configured")
+                             collect (cons id (deltachat--account-name id info))))
+              (funcall fn deltachat--accounts)))))))))
 
 (defvar-local deltachat--account nil)
 
@@ -4005,6 +4011,8 @@ With IMAGES, its avatar shows; COLLAPSED says what is under it is hidden."
             "  "
             (propertize counts 'face 'shadow))))
 
+(defvar-local deltachat--list-refreshes 0 "How many times this list was asked to load.")
+
 (defun deltachat--refresh-list-async (&optional buf)
   "Load the chat list again if it is on screen, else when it shows next.
 With BUF, a list to forward to, load that one."
@@ -4012,7 +4020,8 @@ With BUF, a list to forward to, load that one."
          (forward (and buf (buffer-local-value 'deltachat--forward buf))))
     (unless forward (setq deltachat--list-stale (and buf (not (deltachat--visible-p buf)))))
     (when (and buf (or forward (not deltachat--list-stale)))
-      (let ((query (or (buffer-local-value 'deltachat--list-query buf) :null))
+      (let ((refresh (with-current-buffer buf (cl-incf deltachat--list-refreshes)))
+            (query (or (buffer-local-value 'deltachat--list-query buf) :null))
             ;; DC_GCL_FOR_FORWARDING | DC_GCL_NO_SPECIALS, or DC_GCL_ARCHIVED_ONLY
             (flags (cond (forward 10) ((buffer-local-value 'deltachat--list-archived buf) 1) (t :null))))
       (deltachat--with-accounts
@@ -4039,7 +4048,10 @@ With BUF, a list to forward to, load that one."
                                                                     (if forward (deltachat--forwardable ids items) ids)
                                                                     items)))))))))))
                   accounts)
-          (lambda (lists) (deltachat--print-list accounts lists buf)))))))))
+          ;; only the newest refresh: an older one answering last is out of date
+          (lambda (lists)
+            (when (and (buffer-live-p buf) (= refresh (buffer-local-value 'deltachat--list-refreshes buf)))
+              (deltachat--print-list accounts lists buf))))))))))
 
 (defun deltachat--forwardable (ids items)
   "Return the chats among IDS, with ITEMS, that messages can be forwarded to.

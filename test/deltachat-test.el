@@ -1563,6 +1563,49 @@ drawn anew meanwhile, as every new message has it, point is in the input."
           (kill-buffer other)
           (let ((deltachat--process nil)) (kill-buffer buf)))))))
 
+(ert-deftest deltachat-test-renamed-profile-not-overtaken-by-an-old-load ()
+  "A list load started before a rename and answered after the newer one
+does not bring the old name back."
+  (let* ((name "Fay") queue
+         (answer (lambda (method _params)
+                   (pcase method
+                     ("get_all_account_ids" '(1))
+                     ("get_account_info" `((kind . "Configured") (displayName . ,name)))
+                     (_ nil))))
+         (pump (lambda (&optional keep)
+                 ;; answer all that is waiting but KEEP, in order, also what the answers ask
+                 (let (call)
+                   (while (setq call (seq-find (lambda (c) (not (eq c keep))) (reverse queue)))
+                     (setq queue (delq call queue))
+                     (funcall (nth 2 call) (nth 3 call)))))))
+    (cl-letf (((symbol-function 'deltachat-call)
+               ;; the server answers as things are when asked, later
+               (lambda (method params &optional callback _errback)
+                 (when callback (push (list method params callback (funcall answer method params)) queue))))
+              ((symbol-function 'deltachat-call-sync) (lambda (method params &rest _) (funcall answer method params)))
+              ((symbol-function 'process-live-p) #'always)
+              ((symbol-function 'deltachat--visible-p) #'always))
+      (let ((deltachat--accounts nil) (deltachat--account-infos (make-hash-table))
+            (list (get-buffer-create "*deltachat*")))
+        (unwind-protect
+            (with-current-buffer list
+              (deltachat-list-mode)
+              ;; a load starts; core's answer about the profile is still on its way
+              (deltachat--refresh-list-async)
+              (let ((ids (pop queue))) (funcall (nth 2 ids) (nth 3 ids)))
+              (let ((old (seq-find (lambda (c) (equal (car c) "get_account_info")) queue)))
+                (should old)
+                ;; renamed meanwhile, the list loads anew, and is drawn
+                (setq name "Faye" deltachat--accounts nil)
+                (deltachat--refresh-list-async)
+                (funcall pump old)
+                (should (equal (cdar deltachat--accounts) "Faye"))
+                ;; the old answer comes last, and changes nothing
+                (funcall pump)
+                (should (equal (cdar deltachat--accounts) "Faye"))
+                (should (equal (alist-get 'displayName (gethash 1 deltachat--account-infos)) "Faye"))))
+          (let ((deltachat--process nil)) (kill-buffer list)))))))
+
 (ert-deftest deltachat-test-copy-the-text ()
   (defvar deltachat-test--msgs)
   (let ((deltachat-test--msgs (list (deltachat-test--msg 1 'text "first line\nsecond line")
