@@ -1708,12 +1708,7 @@ A message quoted from another chat opens that chat."
   "Return the line showing the message the next one replies to.
 AUTHOR, COLOR and TEXT describe it, CHAT is where it is if not here;
 [Discard] after it cancels the reply."
-  (concat (deltachat--quote-link
-           (concat (deltachat--tint "> " color 'deltachat-quote)
-                   (when author
-                     (concat (deltachat--name author color) (deltachat--tint ": " color 'deltachat-quote)))
-                   (deltachat--tint (deltachat--first-line text 60) color 'deltachat-quote))
-           deltachat--quote (or chat deltachat--chat))
+  (concat (deltachat--quote-link (deltachat--quote-text author color text) deltachat--quote (or chat deltachat--chat))
           " "
           (deltachat--button "Discard" 'action (lambda (_) (deltachat-cancel-reply)))
           "\n"))
@@ -1729,8 +1724,7 @@ stands in when core has no draft to say it, and is fetched without it."
                     (let* ((msg (deltachat--fetch deltachat--account id))
                            (sender (alist-get 'sender msg))
                            (text (alist-get 'text msg)))
-                      (list (if (eql (alist-get 'fromId msg) 1) "me"
-                              (or (alist-get 'overrideSenderName msg) (alist-get 'displayName sender)))
+                      (list (deltachat--sender-name msg)
                             (alist-get 'color sender)
                             (if (and text (not (string-empty-p text))) text
                               (or (alist-get 'fileName msg) ""))
@@ -2179,80 +2173,78 @@ It reacts the same, or takes my reaction back if it is mine."
                                 (deltachat-call-sync "send_reaction" deltachat--account id
                                                      (if mine [] (vector emoji)))))))
 
+(defun deltachat--sender-name (msg)
+  "The name MSG shows as its sender: me, or the name a bot gives, or the contact's."
+  (if (eql (alist-get 'fromId msg) 1) "me"
+    (or (alist-get 'overrideSenderName msg) (alist-get 'displayName (alist-get 'sender msg)) "?")))
+
+(defun deltachat--quote-text (author color text)
+  "Return the line quoting TEXT by AUTHOR, if known, in AUTHOR's COLOR."
+  (concat (deltachat--tint "> " color 'deltachat-quote)
+          (when author (concat (deltachat--name author color) (deltachat--tint ": " color 'deltachat-quote)))
+          (deltachat--tint (deltachat--first-line text 60) color 'deltachat-quote)))
+
 (defun deltachat--format-message (msg)
   "Return the text showing MSG, ending in a newline, with its id as property."
-  (let* ((id (alist-get 'id msg))
-         (self (eql (alist-get 'fromId msg) 1))
-         (sender (alist-get 'sender msg))
-         (name (if self "me" (or (alist-get 'overrideSenderName msg)
-                                 (alist-get 'displayName sender) "?")))
-         (color (alist-get 'color sender))
+  (let* ((self (eql (alist-get 'fromId msg) 1))
+         (color (alist-get 'color (alist-get 'sender msg)))
          (text (or (alist-get 'text msg) ""))
          (quoted (alist-get 'quote msg))
          (reactions (alist-get 'reactions (alist-get 'reactions msg)))
          (file (deltachat--attachment msg))
-         (body (string-join (delq nil (list (unless (string-empty-p text) (deltachat--tint text color))
-                                            file))
+         (body (string-join (delq nil (list (unless (string-empty-p text) (deltachat--tint text color)) file))
                             "\n"))
-         ;; an app's card starts a line of its own, its icon two lines high
          ;; an app's card or an image without text goes under the name
          (body (if (and (string-empty-p text) file
                         (or (equal (alist-get 'viewType msg) "Webxdc")
                             (eq (car-safe (get-text-property 0 'display body)) 'image)))
                    (concat "\n" body)
                  body))
-         (head (propertize (concat (deltachat--time (alist-get 'timestamp msg)) " ")
-                           'face 'deltachat-time))
+         (head (propertize (concat (deltachat--time (alist-get 'timestamp msg)) " ") 'face 'deltachat-time))
          (out
           (if (alist-get 'isInfo msg)
               (concat head (propertize (concat "-- " text) 'face 'deltachat-info))
             (concat
              head
-             (deltachat--name name color)
+             (deltachat--name (deltachat--sender-name msg) color)
              ": "
              (when (alist-get 'isForwarded msg) (propertize "Forwarded\n  " 'face 'deltachat-info))
              (when quoted
-               (let ((qcolor (alist-get 'authorDisplayColor quoted)))
-                 (concat
-                  "\n  "
-                  (deltachat--quote-link
-                   (concat
-                    (deltachat--tint "> " qcolor 'deltachat-quote)
-                    (when-let* ((author (alist-get 'authorDisplayName quoted)))
-                      (concat (deltachat--name author qcolor) (deltachat--tint ": " qcolor 'deltachat-quote)))
-                    (deltachat--tint (deltachat--first-line (alist-get 'text quoted) 60) qcolor 'deltachat-quote))
-                   (and (equal (alist-get 'kind quoted) "WithMessage") (alist-get 'messageId quoted))
-                   (alist-get 'chatId quoted))
-                  "\n  ")))
+               (concat "\n  "
+                       (deltachat--quote-link
+                        (deltachat--quote-text (alist-get 'authorDisplayName quoted)
+                                               (alist-get 'authorDisplayColor quoted) (alist-get 'text quoted))
+                        (and (equal (alist-get 'kind quoted) "WithMessage") (alist-get 'messageId quoted))
+                        (alist-get 'chatId quoted))
+                       "\n  "))
              (replace-regexp-in-string "\n" "\n  " body)
              (when (alist-get 'isEdited msg) (propertize " (edited)" 'face 'deltachat-time))
              (deltachat--state-mark msg (deltachat--readers msg))
              ;; on a line of their own, with no-break spaces in and between
              ;; the buttons, so that a list too long wraps between them
              (when reactions
-               (concat "\n  " (mapconcat (lambda (r) (deltachat--reaction-button id r)) reactions "\u00a0")))
-             ))))
+               (concat "\n  " (mapconcat (lambda (r) (deltachat--reaction-button (alist-get 'id msg) r))
+                                          reactions "\u00a0")))))))
     (setq out (deltachat--lock-faces (concat out "\n")))
-    (add-text-properties 0 (length out)
-                         `(deltachat-msg ,id deltachat-out ,self deltachat-file ,(alist-get 'file msg)
-                                         deltachat-call ,(equal (alist-get 'viewType msg) "Call")
-                                         deltachat-external ,(deltachat--external-p msg)
-                                         deltachat-app ,(and (equal (alist-get 'viewType msg) "Webxdc")
-                                                             (equal (alist-get 'downloadState msg) "Done")
-                                                             (alist-get 'file msg) t)
-                                         deltachat-file-name ,(alist-get 'fileName msg)
-                                         ;; an info message about another one, like an app's
-                                         deltachat-parent ,(and (alist-get 'isInfo msg) (alist-get 'parentId msg))
-                                         deltachat-parent-app ,(equal (alist-get 'systemMessageType msg)
-                                                                      "WebxdcInfoMessage")
-                                         ;; what RET anywhere on the message opens;
-                                         ;; a shared contact has its own button
-                                         deltachat-opens ,(and (not (equal (alist-get 'viewType msg) "Vcard"))
-                                                               (equal (alist-get 'downloadState msg) "Done")
-                                                               (alist-get 'file msg))
-                                         read-only t front-sticky (read-only))
-                         out)
+    (add-text-properties 0 (length out) (deltachat--message-props msg self) out)
     out))
+
+(defun deltachat--message-props (msg self)
+  "Return the text properties of the message MSG, mine if SELF."
+  (let ((done (equal (alist-get 'downloadState msg) "Done"))
+        (type (alist-get 'viewType msg)))
+    `(deltachat-msg ,(alist-get 'id msg) deltachat-out ,self deltachat-file ,(alist-get 'file msg)
+                    deltachat-call ,(equal type "Call")
+                    deltachat-external ,(deltachat--external-p msg)
+                    deltachat-app ,(and (equal type "Webxdc") done (alist-get 'file msg) t)
+                    deltachat-file-name ,(alist-get 'fileName msg)
+                    ;; an info message about another one, like an app's
+                    deltachat-parent ,(and (alist-get 'isInfo msg) (alist-get 'parentId msg))
+                    deltachat-parent-app ,(equal (alist-get 'systemMessageType msg) "WebxdcInfoMessage")
+                    ;; what RET anywhere on the message opens; a shared contact
+                    ;; has its own button
+                    deltachat-opens ,(and (not (equal type "Vcard")) done (alist-get 'file msg))
+                    read-only t front-sticky (read-only))))
 
 (defun deltachat--message-region (id)
   "Return (BEG . END) of the message ID in the current buffer, or nil."
@@ -2445,8 +2437,7 @@ of the message."
      (with-demoted-errors "Delta Chat notification: %S"
        (unless (or (null info) (alist-get 'isMuted info))
          (let* ((key (cons account chat))
-                (sender (or (alist-get 'overrideSenderName msg)
-                            (alist-get 'displayName (alist-get 'sender msg)) "?"))
+                (sender (deltachat--sender-name msg))
                 (title (if (equal (alist-get 'chatType info) "Single") sender
                          (format "%s in %s" sender (alist-get 'name info))))
                 (text (alist-get 'text msg))
