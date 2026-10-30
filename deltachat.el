@@ -1968,6 +1968,28 @@ Drawn here, the count is asked for, and the message drawn anew when it changed."
                (when (deltachat--message-region id)
                  (let ((deltachat--redrawing t)) (deltachat--put-message id msg)))))))))))
 
+(defmacro deltachat--user-errors (&rest body)
+  "Run BODY; an error, as core reports one, shows as a message, not a bug."
+  (declare (indent 0))
+  `(condition-case err (progn ,@body)
+     (error (user-error "%s" (error-message-string err)))))
+
+(defmacro deltachat--with-text-buffer (name &rest body)
+  "Show the buffer NAME with what BODY inserts, read only, from its top.
+Return the buffer."
+  (declare (indent 1))
+  (let ((buf (make-symbol "buf")))
+    `(let ((,buf (get-buffer-create ,name)))
+       (with-current-buffer ,buf
+         (let ((inhibit-read-only t))
+           (erase-buffer)
+           ,@body
+           (unless (bolp) (insert "\n")))
+         (special-mode)
+         (goto-char (point-min)))
+       (pop-to-buffer ,buf)
+       ,buf)))
+
 (defun deltachat--show-error (err)
   "Show ERR, why a message was not sent, in a buffer of its own."
   (with-current-buffer (get-buffer-create "*dc error*")
@@ -2630,26 +2652,25 @@ In a one-to-one chat, the name is the contact's."
                              (when (member (alist-get 'chatType info) '("Group" "OutBroadcast"))
                                '((?d "description")))
                              '((?t "disappearing messages") (?c "cancel")))))))
-    (condition-case err
-        (pcase what
-          (?n (let ((new (string-trim (read-string (if single "Name (empty for their own): " "Name: ")
-                                                   name))))
-                ;; for a contact the name is my alias, and an empty one takes it away
-                (when (and (string-empty-p new) (not single)) (user-error "A name cannot be empty"))
-                (if single
-                    ;; the other one, never me
-                    (deltachat-call-sync "change_contact_name" deltachat--account
-                                         (car (remq 1 (alist-get 'contactIds info))) new)
-                  (deltachat-call-sync "set_chat_name" deltachat--account deltachat--chat new))))
-          (?d (deltachat-call-sync "set_chat_description" deltachat--account deltachat--chat
-                                   (string-trim (read-string "Description: " deltachat--description))))
-          (?t (when-let* ((timer (assq (car (read-multiple-choice "Messages disappear"
-                                                                  (mapcar (lambda (timer) (list (car timer) (cadr timer)))
-                                                                          deltachat--timers)))
-                                       deltachat--timers)))
-                (deltachat-call-sync "set_chat_ephemeral_timer" deltachat--account deltachat--chat
-                                     (nth 2 timer)))))
-      (error (user-error "%s" (error-message-string err))))
+    (deltachat--user-errors
+      (pcase what
+        (?n (let ((new (string-trim (read-string (if single "Name (empty for their own): " "Name: ")
+                                                 name))))
+              ;; for a contact the name is my alias, and an empty one takes it away
+              (when (and (string-empty-p new) (not single)) (user-error "A name cannot be empty"))
+              (if single
+                  ;; the other one, never me
+                  (deltachat-call-sync "change_contact_name" deltachat--account
+                                       (car (remq 1 (alist-get 'contactIds info))) new)
+                (deltachat-call-sync "set_chat_name" deltachat--account deltachat--chat new))))
+        (?d (deltachat-call-sync "set_chat_description" deltachat--account deltachat--chat
+                                 (string-trim (read-string "Description: " deltachat--description))))
+        (?t (when-let* ((timer (assq (car (read-multiple-choice "Messages disappear"
+                                                                (mapcar (lambda (timer) (list (car timer) (cadr timer)))
+                                                                        deltachat--timers)))
+                                     deltachat--timers)))
+              (deltachat-call-sync "set_chat_ephemeral_timer" deltachat--account deltachat--chat
+                                   (nth 2 timer))))))
     (when (memq what '(?n ?d ?t))
       (deltachat--load-info)
       (deltachat--chatlist-changed))))
@@ -2835,10 +2856,9 @@ EVERYONE for all members.  Return their ids, nil if not deleted."
   (let* ((ids (deltachat--msg-targets))
          (what (if (cdr ids) (format "these %d messages" (length ids)) "this message")))
     (when (yes-or-no-p (if everyone (format "Delete %s for everyone? " what) (format "Delete %s here? " what)))
-      (condition-case err
-          (deltachat-call-sync (if everyone "delete_messages_for_all" "delete_messages")
-                               deltachat--account (vconcat ids))
-        (error (user-error "%s" (error-message-string err))))
+      (deltachat--user-errors
+        (deltachat-call-sync (if everyone "delete_messages_for_all" "delete_messages")
+                             deltachat--account (vconcat ids)))
       (deactivate-mark)
       (message "Deleted %s" what)
       ids)))
@@ -3319,6 +3339,31 @@ With thousands of lines, printing all of them again takes seconds."
     (when (derived-mode-p 'deltachat-list-mode) (deltachat--list-show-marks))
     (set-buffer-modified-p nil)))
 
+(defun deltachat--profile-name (account)
+  "The name of the profile ACCOUNT, or its number while it has none."
+  (or (alist-get account (deltachat--accounts)) (format "profile %d" account)))
+
+(defun deltachat--profile-buffer (account title mode fill)
+  "Return the buffer TITLE of ACCOUNT, its name after it, in MODE, filled by
+the command FILL."
+  (with-current-buffer (get-buffer-create (format "*dc %s: %s*" title (deltachat--profile-name account)))
+    (funcall mode)
+    (setq deltachat--account account)
+    (funcall fill)
+    (current-buffer)))
+
+(defun deltachat--relays-buffer (account)
+  "Return the buffer listing the relays of ACCOUNT, filled."
+  (deltachat--profile-buffer account "relays" #'deltachat-relays-mode #'deltachat-relays-refresh))
+
+(defun deltachat--proxies-buffer (account)
+  "Return the buffer listing the proxies of ACCOUNT, filled."
+  (deltachat--profile-buffer account "proxies" #'deltachat-proxies-mode #'deltachat-proxies-refresh))
+
+(defun deltachat--config-buffer (account)
+  "Return the buffer with the configuration of ACCOUNT, filled."
+  (deltachat--profile-buffer account "config" #'deltachat-config-mode #'deltachat-config-refresh))
+
 (defun deltachat--list-profile-at-point ()
   "Return the profile of the line in the chat list.
 Without a line, ask which."
@@ -3353,16 +3398,6 @@ Without a line, ask which."
                 "\n")))
     (goto-char (point-min))
     (forward-line (1- (min line (max 1 (length transports)))))))
-
-(defun deltachat--relays-buffer (account)
-  "Return the buffer listing the relays of ACCOUNT, filled."
-  (let* ((name (or (alist-get account (deltachat--accounts)) (format "profile %d" account)))
-         (buf (get-buffer-create (format "*dc relays: %s*" name))))
-    (with-current-buffer buf
-      (deltachat-relays-mode)
-      (setq deltachat--account account)
-      (deltachat-relays-refresh))
-    buf))
 
 ;;;; Proxies
 ;;
@@ -3420,16 +3455,6 @@ CONNECTIVITY is how the profile is connected, shown when USED."
         ((>= connectivity 2000) "Connecting…")
         (t "Not connected")))
 
-(defun deltachat--proxies-buffer (account)
-  "Return the buffer listing the proxies of ACCOUNT, filled."
-  (let* ((name (or (alist-get account (deltachat--accounts)) (format "profile %d" account)))
-         (buf (get-buffer-create (format "*dc proxies: %s*" name))))
-    (with-current-buffer buf
-      (deltachat-proxies-mode)
-      (setq deltachat--account account)
-      (deltachat-proxies-refresh))
-    buf))
-
 (defun deltachat-list-proxies ()
   "Show the proxies of the profile on this line; RET there uses one."
   (interactive)
@@ -3462,12 +3487,11 @@ CONNECTIVITY is how the profile is connected, shown when USED."
   (let* ((url (deltachat--proxy-at-point))
          (urls (deltachat--proxies deltachat--account))
          (enabled (equal (deltachat-call-sync "get_config" deltachat--account "proxy_enabled") "1")))
-    (condition-case err
-        (if (and enabled (equal url (car urls)))
-            (progn (deltachat-call-sync "set_config" deltachat--account "proxy_enabled" "0")
-                   (deltachat--restart-io deltachat--account))
-          (deltachat--use-proxy deltachat--account url))
-      (error (user-error "%s" (error-message-string err))))
+    (deltachat--user-errors
+      (if (and enabled (equal url (car urls)))
+          (progn (deltachat-call-sync "set_config" deltachat--account "proxy_enabled" "0")
+                 (deltachat--restart-io deltachat--account))
+        (deltachat--use-proxy deltachat--account url)))
     (deltachat-proxies-refresh)))
 
 (defun deltachat-proxies-add (url)
@@ -3476,8 +3500,7 @@ CONNECTIVITY is how the profile is connected, shown when USED."
   (let ((qr (deltachat-call-sync "check_qr" deltachat--account (string-trim url))))
     ;; only a proxy: another code would change something else
     (unless (equal (alist-get 'kind qr) "proxy") (user-error "That is not a proxy"))
-    (condition-case err (deltachat--use-proxy deltachat--account (string-trim url))
-      (error (user-error "%s" (error-message-string err))))
+    (deltachat--user-errors (deltachat--use-proxy deltachat--account (string-trim url)))
     (deltachat-proxies-refresh)
     (message "Using the proxy %s" (alist-get 'host qr))))
 
@@ -3516,10 +3539,9 @@ CONNECTIVITY is how the profile is connected, shown when USED."
          (qr (if (string-match-p ":" relay) relay (concat "dcaccount:" relay))))
     (when (string-empty-p relay) (user-error "No relay given"))
     (message "Adding the relay %s…" relay)
-    (condition-case err
-        (let ((deltachat-timeout (max deltachat-timeout 600)))
-          (deltachat-call-sync "add_transport_from_qr" deltachat--account qr))
-      (error (user-error "%s" (error-message-string err))))
+    (deltachat--user-errors
+      (let ((deltachat-timeout (max deltachat-timeout 600)))
+        (deltachat-call-sync "add_transport_from_qr" deltachat--account qr)))
     (message "Added the relay %s" relay)
     (deltachat-relays-refresh)))
 
@@ -3530,9 +3552,8 @@ Core keeps the last one."
   (let ((addr (or (get-text-property (line-beginning-position) 'deltachat-relay)
                   (user-error "No relay here"))))
     (when (y-or-n-p (format "Remove the relay %s (%s)? " (cadr (split-string addr "@")) addr))
-      (condition-case err
-          (deltachat-call-sync "delete_transport" deltachat--account addr)
-        (error (user-error "%s" (error-message-string err))))
+      (deltachat--user-errors
+        (deltachat-call-sync "delete_transport" deltachat--account addr))
       (message "Removed the relay %s" addr)
       (deltachat-relays-refresh))))
 
@@ -3580,16 +3601,6 @@ Core keeps the last one."
     (tabulated-list-init-header)
     (deltachat--print-keeping-place)))
 
-(defun deltachat--config-buffer (account)
-  "Return the buffer with the configuration of ACCOUNT, filled."
-  (let* ((name (or (alist-get account (deltachat--accounts)) (format "profile %d" account)))
-         (buf (get-buffer-create (format "*dc config: %s*" name))))
-    (with-current-buffer buf
-      (deltachat-config-mode)
-      (setq deltachat--account account)
-      (deltachat-config-refresh))
-    buf))
-
 (defun deltachat-list-config ()
   "Show the configuration of the profile on this line; RET there changes a value."
   (interactive)
@@ -3615,10 +3626,9 @@ Core keeps the last one."
                     (read-passwd (format "New %s (empty unsets): " key))
                   (read-string (format "%s (empty unsets): " key) current))))
     (when (or (not (string-empty-p value)) (y-or-n-p (format "Unset %s? " key)))
-      (condition-case err
-          (deltachat-call-sync "set_config" deltachat--account key
-                               (if (string-empty-p value) :null value))
-        (error (user-error "%s" (error-message-string err))))
+      (deltachat--user-errors
+        (deltachat-call-sync "set_config" deltachat--account key
+                             (if (string-empty-p value) :null value)))
       (message "%s %s" (if (string-empty-p value) "Unset" "Changed") key)
       (deltachat-config-refresh))))
 
@@ -3627,7 +3637,7 @@ Core keeps the last one."
 All its chats and messages go with it."
   (interactive)
   (let* ((account (deltachat--list-profile-at-point))
-         (name (or (alist-get account (deltachat--accounts)) (format "profile %d" account))))
+         (name (deltachat--profile-name account)))
     (when (yes-or-no-p (format "Delete the profile %s with all its chats and messages from this device?  \
 It cannot be undone. " name))
       (deltachat-call-sync "remove_account" account)
@@ -3654,7 +3664,7 @@ shows in the echo area."
   (interactive)
   (when deltachat--backup (user-error "%s %s already" (nth 3 deltachat--backup) (cadr deltachat--backup)))
   (let* ((account (deltachat--list-profile-at-point))
-         (name (or (alist-get account (deltachat--accounts)) (format "profile %d" account)))
+         (name (deltachat--profile-name account))
          (dir (file-name-as-directory (expand-file-name (read-directory-name (format "Save a backup of %s in: " name)
                                                                              nil nil t)))))
     (setq deltachat--backup (list account name nil "Backing up"))
@@ -3720,7 +3730,7 @@ TITLE names the buffer, INTRO says what to do with it."
   "Show the invite QR code of the profile on this line, to scan or to copy."
   (interactive)
   (let* ((account (deltachat--list-profile-at-point))
-         (name (or (alist-get account (deltachat--accounts)) (format "profile %d" account))))
+         (name (deltachat--profile-name account)))
     (deltachat--invite-qr account nil name
                           (format "Scan this to chat with %s, or send the invite link:" name))))
 
@@ -3749,7 +3759,7 @@ See `deltachat-add-second-device'."
 A QR code shows; on the other device choose \"Add as Second Device\" and scan
 it, or paste its text there.  The profile goes over the network, directly."
   (interactive (list (deltachat--read-account)))
-  (let* ((name (or (alist-get account (deltachat--accounts)) (format "profile %d" account)))
+  (let* ((name (deltachat--profile-name account))
          (buf (get-buffer-create (format "*dc second device: %s*" name))))
     ;; offered already: its QR code again
     (when (and (eql (car deltachat--backup) account) (equal (nth 3 deltachat--backup) "Sending"))
@@ -3867,23 +3877,17 @@ whether accepted contacts can call, showing the calls screen, or nobody."
 database, settings.  A value that looks like a password stays hidden."
   (interactive)
   (let* ((account (deltachat--list-profile-at-point))
-         (name (or (alist-get account (deltachat--accounts)) (format "profile %d" account)))
+         (name (deltachat--profile-name account))
          (info (deltachat-call-sync "get_info" account))
          (width (apply #'max 0 (mapcar (lambda (e) (length (symbol-name (car e)))) info)))
-         (buf (get-buffer-create (format "*dc info: %s*" name))))
-    (with-current-buffer buf
-      (let ((inhibit-read-only t))
-        (erase-buffer)
-        (dolist (entry info)
-          (let ((key (symbol-name (car entry))) (value (format "%s" (or (cdr entry) ""))))
-            (insert (propertize (format (format "%%-%ds" width) key) 'face 'bold) "  "
-                    (if (and (deltachat--config-secret-p key) (not (string-empty-p value)))
-                        (propertize "********" 'face 'shadow)
-                      (replace-regexp-in-string "\n" (concat "\n" (make-string (+ width 2) ?\s)) value))
-                    "\n"))))
-      (special-mode)
-      (goto-char (point-min)))
-    (pop-to-buffer buf)
+         (buf (deltachat--with-text-buffer (format "*dc info: %s*" name)
+                (dolist (entry info)
+                  (let ((key (symbol-name (car entry))) (value (format "%s" (or (cdr entry) ""))))
+                    (insert (propertize (format (format "%%-%ds" width) key) 'face 'bold) "  "
+                            (if (and (deltachat--config-secret-p key) (not (string-empty-p value)))
+                                (propertize "********" 'face 'shadow)
+                              (replace-regexp-in-string "\n" (concat "\n" (make-string (+ width 2) ?\s)) value))
+                            "\n"))))))
     ;; the storage report can take a while: it comes under the rest when ready
     (with-current-buffer buf
       (let ((inhibit-read-only t))
@@ -3911,7 +3915,7 @@ database, settings.  A value that looks like a password stays hidden."
   "Mute the profile on this line, so that it shows no notifications, or unmute it."
   (interactive)
   (let* ((account (deltachat--list-profile-at-point))
-         (name (or (alist-get account (deltachat--accounts)) (format "profile %d" account)))
+         (name (deltachat--profile-name account))
          (mute (not (equal (deltachat-call-sync "get_config" account "is_muted") "1"))))
     (deltachat-call-sync "set_config" account "is_muted" (if mute "1" "0"))
     (if (not mute) (remhash account deltachat--muted-profiles)
@@ -3995,6 +3999,22 @@ With IMAGES, its avatar shows; COLLAPSED says its chats are hidden."
             (mapcar (lambda (e) (if (equal (car e) (car entry)) entry e)) tabulated-list-entries))
       (set-buffer-modified-p nil))))
 
+(defun deltachat--profile-colors (accounts)
+  "The color of each of ACCOUNTS, as an alist, for the headers of a list."
+  (mapcar (lambda (a) (cons (car a) (alist-get 'color (gethash (car a) deltachat--account-infos)))) accounts))
+
+(defun deltachat--section-header (account header columns)
+  "The entry of the line HEADER over the section of ACCOUNT, in a list of COLUMNS."
+  (list (list :profile account) (vconcat (list header) (make-list (1- columns) ""))))
+
+(defun deltachat--sections (found filtered)
+  "The entries of the sections of a list, each its header and, unless the
+profile is hidden, its lines.  FOUND says what each profile has, as
+\(ACCOUNT . ITEMS); when FILTERED, a profile without any is left out."
+  (cl-loop for (account . items) in found
+           unless (and filtered (null items))
+           append (funcall deltachat--list-section account (memql account deltachat--list-collapsed))))
+
 (defun deltachat--profile-header (account images collapsed counts)
   "Return the header line of the profile ACCOUNT, saying COUNTS in gray.
 With IMAGES, its avatar shows; COLLAPSED says what is under it is hidden."
@@ -4068,7 +4088,7 @@ Core leaves out most others, but not when searching."
 by default."
   (deltachat--in (or buf (get-buffer "*deltachat*"))
     (setq deltachat--list-last (list accounts lists))
-    (let* ((images (and deltachat-list-avatars (deltachat--svg-p)))
+    (let* ((images (deltachat--list-images-p))
            (format (vconcat '(("New" 4 nil :right-align t))
                             (when images '(("" 2 nil)))
                             '(("Chat" 28 nil) ("Last message" 0 nil))))
@@ -4076,26 +4096,20 @@ by default."
            (filtered (or deltachat--list-query deltachat--list-archived)))
       (setq tabulated-list-format format
             tabulated-list-printer #'deltachat--list-print-entry
-            deltachat--list-colors
-            (and several (mapcar (lambda (a) (cons (car a) (alist-get 'color (gethash (car a) deltachat--account-infos))))
-                                 accounts)))
+            deltachat--list-colors (and several (deltachat--profile-colors accounts)))
       ;; with several profiles, each gets a header over its chats
       (setq deltachat--list-section
             (and several
                  (lambda (account collapsed &optional header-only)
                    (pcase-let ((`(,acc ,ids ,items) (seq-find (lambda (l) (eql (caar l) account)) lists)))
-                     (cons (list (list :profile account)
-                                 (vconcat (list (deltachat--list-header acc ids items images collapsed))
-                                          (make-list (1- (length format)) "")))
+                     (cons (deltachat--section-header account (deltachat--list-header acc ids items images collapsed)
+                                                      (length format))
                            (unless (or collapsed header-only)
                              (deltachat--chatlist-entries nil (list (list acc ids items)) images)))))))
       (setq tabulated-list-entries
             (if (not several)
                 (deltachat--chatlist-entries nil lists images)
-              (cl-loop for (account ids) in lists
-                       unless (and filtered (null ids))
-                       append (funcall deltachat--list-section (car account)
-                                       (memql (car account) deltachat--list-collapsed))))))
+              (deltachat--sections (mapcar (lambda (l) (cons (caar l) (cadr l))) lists) filtered))))
     (tabulated-list-init-header)
     (let ((gc-cons-threshold (max gc-cons-threshold 50000000)))
       (deltachat--print-keeping-place))
@@ -5617,31 +5631,24 @@ columns of the header: a card is wider or narrower than its text."
   (interactive)
   (let* ((app (deltachat--store-app-at-point))
          (bytes (and deltachat--store-icons (gethash (alist-get 'app_id app) deltachat--store-icons)))
-         (buf (get-buffer-create (format "*dc app: %s*" (alist-get 'name app)))))
-    (with-current-buffer buf
-      (let ((inhibit-read-only t)
-            (icon (and bytes (deltachat--images-p)
-                       (ignore-errors (create-image bytes nil t :height (- (* 2 (frame-char-height)) 4)
-                                                    :ascent 'center)))))
-        (erase-buffer)
-        ;; the icon as big as in the list, in front of the name
-        (when icon (insert-image icon) (insert " "))
-        (insert (propertize (or (alist-get 'name app) "?") 'face 'bold) "\n\n"
-                (or (alist-get 'description app) "") "\n\n")
-        (dolist (field `(("Version" . ,(alist-get 'tag_name app))
-                         ("Date" . ,(let ((date (alist-get 'date app)))
-                                      (if (and date (string-match "\\`\\([0-9-]+\\)T\\([0-9:]+\\)" date))
-                                          (concat (match-string 1 date) " " (match-string 2 date)) date)))
-                         ("Size" . ,(and (alist-get 'size app) (file-size-human-readable (alist-get 'size app))))
-                         ("Category" . ,(alist-get 'category app))
-                         ("Author" . ,(deltachat--store-author app))
-                         ("Source code" . ,(alist-get 'source_code_url app))))
-          (when (cdr field)
-            (insert (propertize (format "%-12s" (car field)) 'face 'shadow) (cdr field) "\n"))))
-      (special-mode)
-      (goto-char (point-min)))
-    (pop-to-buffer buf)
-    buf))
+         (icon (and bytes (deltachat--images-p)
+                    (ignore-errors (create-image bytes nil t :height (- (* 2 (frame-char-height)) 4)
+                                                 :ascent 'center)))))
+    (deltachat--with-text-buffer (format "*dc app: %s*" (alist-get 'name app))
+      ;; the icon as big as in the list, in front of the name
+      (when icon (insert-image icon) (insert " "))
+      (insert (propertize (or (alist-get 'name app) "?") 'face 'bold) "\n\n"
+              (or (alist-get 'description app) "") "\n\n")
+      (dolist (field `(("Version" . ,(alist-get 'tag_name app))
+                       ("Date" . ,(let ((date (alist-get 'date app)))
+                                    (if (and date (string-match "\\`\\([0-9-]+\\)T\\([0-9:]+\\)" date))
+                                        (concat (match-string 1 date) " " (match-string 2 date)) date)))
+                       ("Size" . ,(and (alist-get 'size app) (file-size-human-readable (alist-get 'size app))))
+                       ("Category" . ,(alist-get 'category app))
+                       ("Author" . ,(deltachat--store-author app))
+                       ("Source code" . ,(alist-get 'source_code_url app))))
+        (when (cdr field)
+          (insert (propertize (format "%-12s" (car field)) 'face 'shadow) (cdr field) "\n"))))))
 
 (defun deltachat-app-store-attach ()
   "Download the app on this line and put it into the draft of the chat."
@@ -5679,18 +5686,8 @@ columns of the header: a card is wider or narrower than its text."
   "Show what core knows of the message at point: when it was sent and
 received, its state, its ids and the relays it passed."
   (interactive)
-  (let* ((id (deltachat--msg-at-point))
-         (info (deltachat-call-sync "get_message_info" deltachat--account id))
-         (buf (get-buffer-create "*dc message info*")))
-    (with-current-buffer buf
-      (let ((inhibit-read-only t))
-        (erase-buffer)
-        (insert info)
-        (unless (bolp) (insert "\n")))
-      (special-mode)
-      (goto-char (point-min)))
-    (pop-to-buffer buf)
-    buf))
+  (let ((info (deltachat-call-sync "get_message_info" deltachat--account (deltachat--msg-at-point))))
+    (deltachat--with-text-buffer "*dc message info*" (insert info))))
 
 ;;;; Encryption info
 
@@ -5705,17 +5702,9 @@ That is the fingerprints and the relays, or for a chat its members'."
                  (deltachat-call-sync "get_contact_encryption_info" account contact)))
          (name (or (if chat (alist-get 'name (deltachat-call-sync "get_basic_chat_info" account chat))
                      (alist-get 'displayName (deltachat-call-sync "get_contact" account contact)))
-                   "?"))
-         (buf (get-buffer-create (format "*dc encryption: %s*" name))))
-    (with-current-buffer buf
-      (let ((inhibit-read-only t))
-        (erase-buffer)
-        (insert (deltachat--without-addresses info))
-        (unless (bolp) (insert "\n")))
-      (special-mode)
-      (goto-char (point-min)))
-    (pop-to-buffer buf)
-    buf))
+                   "?")))
+    (deltachat--with-text-buffer (format "*dc encryption: %s*" name)
+      (insert (deltachat--without-addresses info)))))
 
 (defun deltachat-encryption-info ()
   "Show how the messages of this chat are encrypted: in a one-to-one chat
@@ -5870,11 +5859,11 @@ showing a profile asks the server for nothing.")
 With SEVERAL profiles a header goes over them, and COLLAPSED leaves them out;
 with IMAGES, a column of contact images goes in front of the names."
   (append (when several
-            (list (list (list :profile (car account))
-                        (vconcat (list (deltachat--profile-header
-                                        account images collapsed
-                                        (deltachat--count-of (length contacts) "%d contact" "%d contacts")))
-                                 (make-list (1- columns) "")))))
+            (list (deltachat--section-header
+                   (car account)
+                   (deltachat--profile-header account images collapsed
+                                              (deltachat--count-of (length contacts) "%d contact" "%d contacts"))
+                   columns)))
           (unless (and several collapsed)
             (mapcar (lambda (contact)
                       (list (cons (car account) (alist-get 'id contact)) (deltachat--contact-cells contact images)))
@@ -5953,20 +5942,17 @@ Those are the BLOCKED ones or the others, matching QUERY."
          (gc-cons-threshold (max gc-cons-threshold 50000000)))
     (setq tabulated-list-format format
           tabulated-list-printer #'deltachat--list-print-entry
-          deltachat--list-colors
-          (and several
-               (mapcar (lambda (a) (cons (car a) (alist-get 'color (gethash (car a) deltachat--account-infos))))
-                       accounts))
+          deltachat--list-colors (and several (deltachat--profile-colors accounts))
           deltachat--list-section
           (and several
                (lambda (id collapsed)
                  (let ((loaded (seq-find (lambda (l) (eql (caar l) id)) deltachat--contacts-loaded)))
                    (deltachat--contact-section (car loaded) (cdr loaded) (length format) images t collapsed)))))
     (setq tabulated-list-entries
-          (cl-loop for (account . contacts) in deltachat--contacts-loaded
-                   unless (and several filtered (null contacts))
-                   append (deltachat--contact-section account contacts (length format) images several
-                                                      (memql (car account) deltachat--list-collapsed))))
+          (if several
+              (deltachat--sections (mapcar (lambda (l) (cons (caar l) (cdr l))) deltachat--contacts-loaded) filtered)
+            (deltachat--contact-section (caar deltachat--contacts-loaded) (cdar deltachat--contacts-loaded)
+                                        (length format) images nil nil)))
     (tabulated-list-init-header)
     (deltachat--print-keeping-place)))
 
@@ -6053,9 +6039,8 @@ On a profile header, hide or show its contacts."
          (name (deltachat--entry-column "Member")))
     (when (eql contact 1) (user-error "That is you; C-c C-q in the chat leaves it"))
     (when (y-or-n-p (format "Remove %s from this chat? " name))
-      (condition-case err
-          (deltachat-call-sync "remove_contact_from_chat" deltachat--account deltachat--chat contact)
-        (error (user-error "%s" (error-message-string err))))
+      (deltachat--user-errors
+        (deltachat-call-sync "remove_contact_from_chat" deltachat--account deltachat--chat contact))
       (message "Removed %s" name)
       (deltachat-members-refresh))))
 
@@ -6159,7 +6144,7 @@ does for a chat."
   (interactive)
   (let ((account (deltachat--list-profile-at-point)))
     (deltachat--media account nil
-                      (or (alist-get account (deltachat--accounts)) (format "profile %d" account))
+                      (deltachat--profile-name account)
                       kind)))
 
 (defvar-local deltachat--media-shown nil
