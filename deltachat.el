@@ -1544,45 +1544,72 @@ It shows the avatar, the name, and under it the subtitle and description."
 
 (defvar-local deltachat--marked nil "The ids of the marked messages of this chat.")
 
+(defun deltachat--shift-undo (entries delta)
+  "Return the undo ENTRIES with their positions moved by DELTA."
+  (if (zerop delta) entries
+    (mapcar (lambda (e)
+              (pcase e
+		((pred integerp) (+ e delta))
+		(`(,(and (pred integerp) beg) . ,(and (pred integerp) end)) (cons (+ beg delta) (+ end delta)))
+		(`(,(and (pred stringp) text) . ,(and (pred integerp) pos))
+		 (cons text (if (< pos 0) (- pos delta) (+ pos delta))))
+		(`(nil ,prop ,val ,(and (pred integerp) beg) . ,(and (pred integerp) end))
+		 `(nil ,prop ,val ,(+ beg delta) . ,(+ end delta)))
+		(_ e)))
+            entries)))
+
+(defmacro deltachat--outside-input (&rest body)
+  "Run BODY, which changes the chat buffer outside the input, without undo
+for it: undo is for what is typed.  What undo keeps of the input moves along
+with it, as the messages above it grow or shrink."
+  (declare (indent 0))
+  (let ((before (make-symbol "before")) (undo (make-symbol "undo")))
+    `(let ((,before (and deltachat--input-marker (marker-position deltachat--input-marker)))
+           (,undo buffer-undo-list))
+       (prog1 (let ((buffer-undo-list t)) ,@body)
+         (when (and ,before (consp ,undo) deltachat--input-marker)
+           (setq buffer-undo-list (deltachat--shift-undo ,undo (- deltachat--input-marker ,before))))))))
+
 (defun deltachat--fill (all ids msgs)
   "Show the messages IDS, out of ALL of the chat, from the map MSGS.
 The input stays as it is."
-  (let* ((inhibit-read-only t)
-         (input (if deltachat--input-marker
-                    (buffer-substring-no-properties deltachat--input-marker (point-max))
-                  ""))
-         ;; where point is in the input, here and in every window on the buffer
-         (offset (lambda (pos) (and deltachat--input-marker (>= pos deltachat--input-marker)
-                                    (- pos deltachat--input-marker))))
-         (here (funcall offset (point)))
-         (windows (mapcar (lambda (w) (cons w (funcall offset (window-point w))))
-                          (get-buffer-window-list (current-buffer) nil t)))
-         ;; and where windows that showed it before come back to
-         (earlier (mapcar (lambda (m) (cons m (funcall offset m))) (deltachat--earlier-points))))
-    (erase-buffer)
-    (when (> (length all) (length ids))
-      (insert (propertize (format "-- %d older messages, C-c C-p shows more --\n"
-                                  (- (length all) (length ids)))
-                          'face 'deltachat-info 'read-only t 'front-sticky '(read-only))))
-    (dolist (id ids)
-      (let ((msg (deltachat--lookup msgs id)))
-        (when (equal (alist-get 'kind msg) "message")
-          (insert (deltachat--format-message msg)))))
-    (setq deltachat--prompt-marker (point-marker)
-          deltachat--input-marker (point-marker))
-    (set-marker-insertion-type deltachat--prompt-marker t)
-    (deltachat--draw-prompt)
-    (save-excursion (goto-char (point-max)) (insert input))
-    (goto-char (if here (+ deltachat--input-marker here) (point-max)))
-    (dolist (w windows)
-      (set-window-point (car w) (if (cdr w) (+ deltachat--input-marker (cdr w)) (point-max))))
-    (pcase-dolist (`(,marker . ,off) earlier)
-      (set-marker marker (if off (+ deltachat--input-marker off) (point-max))))
-    (setq deltachat--marked (seq-filter (lambda (id) (memql id ids)) deltachat--marked))
-    (deltachat--show-msg-marks)
-    (set-buffer-modified-p nil)
-    (when deltachat--counts-wanted (deltachat--fetch-read-counts))
-    (when deltachat--webxdc-wanted (deltachat--fetch-webxdc))))
+  (deltachat--outside-input
+    (let* ((inhibit-read-only t)
+           (input (if deltachat--input-marker
+                      (buffer-substring-no-properties deltachat--input-marker (point-max))
+                    ""))
+           ;; where point is in the input, here and in every window on the buffer
+           (offset (lambda (pos) (and deltachat--input-marker (>= pos deltachat--input-marker)
+                                      (- pos deltachat--input-marker))))
+           (here (funcall offset (point)))
+           (windows (mapcar (lambda (w) (cons w (funcall offset (window-point w))))
+                            (get-buffer-window-list (current-buffer) nil t)))
+           ;; and where windows that showed it before come back to
+           (earlier (mapcar (lambda (m) (cons m (funcall offset m))) (deltachat--earlier-points))))
+      (erase-buffer)
+      (when (> (length all) (length ids))
+        (insert (propertize (format "-- %d older messages, C-c C-p shows more --\n"
+                                    (- (length all) (length ids)))
+                            'face 'deltachat-info 'read-only t 'front-sticky '(read-only))))
+      (dolist (id ids)
+        (let ((msg (deltachat--lookup msgs id)))
+          (when (equal (alist-get 'kind msg) "message")
+            (insert (deltachat--format-message msg)))))
+      (setq deltachat--prompt-marker (point-marker)
+            deltachat--input-marker (point-marker))
+      (set-marker-insertion-type deltachat--prompt-marker t)
+      (deltachat--draw-prompt)
+      (save-excursion (goto-char (point-max)) (insert input))
+      (goto-char (if here (+ deltachat--input-marker here) (point-max)))
+      (dolist (w windows)
+        (set-window-point (car w) (if (cdr w) (+ deltachat--input-marker (cdr w)) (point-max))))
+      (pcase-dolist (`(,marker . ,off) earlier)
+        (set-marker marker (if off (+ deltachat--input-marker off) (point-max))))
+      (setq deltachat--marked (seq-filter (lambda (id) (memql id ids)) deltachat--marked))
+      (deltachat--show-msg-marks)
+      (set-buffer-modified-p nil)
+      (when deltachat--counts-wanted (deltachat--fetch-read-counts))
+      (when deltachat--webxdc-wanted (deltachat--fetch-webxdc)))))
 
 (defun deltachat--earlier-points ()
   "The markers of where windows that showed this buffer before come back to.
@@ -1598,40 +1625,41 @@ Emacs keeps them; drawing the buffer anew would move them off their place."
 That is a contact request, the reply and the file waiting to be sent,
 if any, and the prompt.  Point inside it, as on a [Discard] button,
 goes to the end of the input."
-  (let* ((inhibit-read-only t)
-         (start (marker-position deltachat--prompt-marker))
-         ;; at the very start of the input counts too: the new lines would push it
-         ;; in front of them
-         (in (lambda (pos) (and (>= pos start) (<= pos deltachat--input-marker))))
-         (inside (funcall in (point)))
-         ;; and so for the other windows on it, and those that showed it before
-         (windows (seq-filter (lambda (w) (funcall in (window-point w))) (get-buffer-window-list nil nil t)))
-         (earlier (seq-filter in (deltachat--earlier-points))))
-    (save-excursion
-      (delete-region start deltachat--input-marker)
-      (goto-char start)
-      ;; a line across the window under the messages
-      (insert (propertize " " 'display '(space :align-to right) 'face 'deltachat-separator
-                          'deltachat-separator t)
-              (propertize "\n" 'deltachat-separator t))
-      (insert (deltachat--on-draft-background
-               (concat (when (alist-get 'isContactRequest deltachat--info) (deltachat--request-line))
-                       (when deltachat--quote (apply #'deltachat--reply-line deltachat--quote-info))
-                       (when deltachat--attachment
-                         (cond (deltachat--attachment-vcard
-                                (deltachat--vcard-attachment-line deltachat--attachment-vcard))
-                               (deltachat--draft-app (deltachat--app-attachment-line deltachat--draft-app))
-                               (t (deltachat--attachment-line (car deltachat--attachment)
-                                                              (cdr deltachat--attachment))))))))
-      (insert (propertize deltachat-prompt 'face 'deltachat-prompt 'font-lock-face 'deltachat-prompt
-                          'field 'prompt))
-      (add-text-properties start (point) '(read-only t front-sticky (read-only) rear-nonsticky t))
-      (set-marker deltachat--prompt-marker start)
-      (set-marker deltachat--input-marker (point)))
-    (when inside (goto-char (point-max)))
-    (dolist (w windows) (set-window-point w (point-max)))
-    (dolist (m earlier) (set-marker m (point-max)))
-    (set-buffer-modified-p nil)))
+  (deltachat--outside-input
+    (let* ((inhibit-read-only t)
+           (start (marker-position deltachat--prompt-marker))
+           ;; at the very start of the input counts too: the new lines would push it
+           ;; in front of them
+           (in (lambda (pos) (and (>= pos start) (<= pos deltachat--input-marker))))
+           (inside (funcall in (point)))
+           ;; and so for the other windows on it, and those that showed it before
+           (windows (seq-filter (lambda (w) (funcall in (window-point w))) (get-buffer-window-list nil nil t)))
+           (earlier (seq-filter in (deltachat--earlier-points))))
+      (save-excursion
+        (delete-region start deltachat--input-marker)
+        (goto-char start)
+        ;; a line across the window under the messages
+        (insert (propertize " " 'display '(space :align-to right) 'face 'deltachat-separator
+                            'deltachat-separator t)
+                (propertize "\n" 'deltachat-separator t))
+        (insert (deltachat--on-draft-background
+                 (concat (when (alist-get 'isContactRequest deltachat--info) (deltachat--request-line))
+                         (when deltachat--quote (apply #'deltachat--reply-line deltachat--quote-info))
+                         (when deltachat--attachment
+                           (cond (deltachat--attachment-vcard
+                                  (deltachat--vcard-attachment-line deltachat--attachment-vcard))
+                                 (deltachat--draft-app (deltachat--app-attachment-line deltachat--draft-app))
+                                 (t (deltachat--attachment-line (car deltachat--attachment)
+                                                                (cdr deltachat--attachment))))))))
+        (insert (propertize deltachat-prompt 'face 'deltachat-prompt 'font-lock-face 'deltachat-prompt
+                            'field 'prompt))
+        (add-text-properties start (point) '(read-only t front-sticky (read-only) rear-nonsticky t))
+        (set-marker deltachat--prompt-marker start)
+        (set-marker deltachat--input-marker (point)))
+      (when inside (goto-char (point-max)))
+      (dolist (w windows) (set-window-point w (point-max)))
+      (dolist (m earlier) (set-marker m (point-max)))
+      (set-buffer-modified-p nil))))
 
 (defun deltachat--on-draft-background (string)
   "Return STRING with the face `deltachat-draft' under its own faces.
@@ -2256,37 +2284,38 @@ It reacts the same, or takes my reaction back if it is mine."
 (defun deltachat--put-message (id msg &optional shown)
   "Show MSG, the message ID of this buffer's chat, in place; nil MSG removes it.
 SHOWN is the list of the chat's message ids, asked for when not given."
-  (let* ((inhibit-read-only t)
-         (region (deltachat--message-region id))
-         (show (and msg (equal (alist-get 'kind msg) "message")
-                    (eql (alist-get 'chatId msg) deltachat--chat)
-                    ;; core sends reactions and the like as hidden messages
-                    (or region
-                        (memql id (or shown (deltachat-call-sync "get_message_ids" deltachat--account
-                                                                 deltachat--chat :false :false)))))))
-    ;; point in a message drawn anew stays where it was in it, in every window,
-    ;; as after pressing one of its reaction buttons
-    (let* ((inside (lambda (pos) (and region (>= pos (car region)) (< pos (cdr region)) (- pos (car region)))))
-           (here (funcall inside (point)))
-           (windows (delq nil (mapcar (lambda (w) (when-let* ((off (funcall inside (window-point w)))) (cons w off)))
-                                      (get-buffer-window-list (current-buffer) nil t))))
-           end)
-      (save-excursion
-        (when region (delete-region (car region) (cdr region)))
-        (when show
-          (goto-char (if region (car region) deltachat--prompt-marker))
-          (insert (deltachat--format-message msg))
-          (setq end (point))))
-      (when (and region end)
-        (let ((back (lambda (off) (min (+ (car region) off) (1- end)))))
-          (when here (goto-char (funcall back here)))
-          (dolist (w windows) (set-window-point (car w) (funcall back (cdr w)))))))
-    (when (or deltachat--marked (overlays-in (point-min) (point-max)))
-      (unless show (setq deltachat--marked (delq id deltachat--marked)))
-      (deltachat--show-msg-marks))
-    (set-buffer-modified-p nil)
-    (when deltachat--counts-wanted (deltachat--fetch-read-counts))
-    (when deltachat--webxdc-wanted (deltachat--fetch-webxdc))))
+  (deltachat--outside-input
+    (let* ((inhibit-read-only t)
+           (region (deltachat--message-region id))
+           (show (and msg (equal (alist-get 'kind msg) "message")
+                      (eql (alist-get 'chatId msg) deltachat--chat)
+                      ;; core sends reactions and the like as hidden messages
+                      (or region
+                          (memql id (or shown (deltachat-call-sync "get_message_ids" deltachat--account
+                                                                   deltachat--chat :false :false)))))))
+      ;; point in a message drawn anew stays where it was in it, in every window,
+      ;; as after pressing one of its reaction buttons
+      (let* ((inside (lambda (pos) (and region (>= pos (car region)) (< pos (cdr region)) (- pos (car region)))))
+             (here (funcall inside (point)))
+             (windows (delq nil (mapcar (lambda (w) (when-let* ((off (funcall inside (window-point w)))) (cons w off)))
+                                        (get-buffer-window-list (current-buffer) nil t))))
+             end)
+        (save-excursion
+          (when region (delete-region (car region) (cdr region)))
+          (when show
+            (goto-char (if region (car region) deltachat--prompt-marker))
+            (insert (deltachat--format-message msg))
+            (setq end (point))))
+        (when (and region end)
+          (let ((back (lambda (off) (min (+ (car region) off) (1- end)))))
+            (when here (goto-char (funcall back here)))
+            (dolist (w windows) (set-window-point (car w) (funcall back (cdr w)))))))
+      (when (or deltachat--marked (overlays-in (point-min) (point-max)))
+        (unless show (setq deltachat--marked (delq id deltachat--marked)))
+        (deltachat--show-msg-marks))
+      (set-buffer-modified-p nil)
+      (when deltachat--counts-wanted (deltachat--fetch-read-counts))
+      (when deltachat--webxdc-wanted (deltachat--fetch-webxdc)))))
 
 (defun deltachat--fetch (account id)
   (deltachat--lookup (deltachat-call-sync "get_messages" account (vector id)) id))

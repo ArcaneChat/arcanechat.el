@@ -373,6 +373,8 @@ A message arriving in a chat that is not on screen, or while Emacs has no focus,
 shows a desktop notification, "Alice" or "Alice in Trip", with the chat's image.
 Further messages update it, "… (3 new)", a click on it opens the chat,
 and it goes away once the chat was seen. Muted chats and muted profiles stay silent.
+Undo (`C-/`) takes back what was typed in the input, never the messages that
+came, changed or went meanwhile.
 Messages and reactions arriving in a chat on screen, while Emacs has the focus,
 count as seen at once, also on the profile's other devices, which then drop
 their notifications of them.

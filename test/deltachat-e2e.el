@@ -900,6 +900,25 @@ sender and the type."
               (should (equal (substring-no-properties banner) "1/1 |   the beach"))
               (should (eq (car-safe (get-text-property 6 'display banner)) 'image)))))))))
 
+(ert-deftest deltachat-e2e-undo-is-for-the-input ()
+  "A message that comes while typing stays when undo takes the typing back."
+  (deltachat-e2e--with-dir
+    (deltachat-start)
+    (let* ((fay (deltachat-create-profile deltachat-e2e-relay "Fay"))
+           (self (deltachat-call-sync "create_chat_by_contact_id" fay 1))
+           (buf (deltachat-open-chat fay self)))
+      (with-current-buffer buf
+        (buffer-enable-undo)
+        (goto-char (point-max))
+        (insert "half typed") (undo-boundary)
+        (deltachat-call-sync "misc_send_text_message" fay self "came meanwhile")
+        (deltachat-e2e--wait "the message" (lambda () (deltachat-e2e--has buf "came meanwhile")))
+        (goto-char (point-max))
+        (setq last-command nil)
+        (undo)
+        (should (deltachat-e2e--has buf "came meanwhile"))
+        (should (equal (buffer-substring-no-properties deltachat--input-marker (point-max)) ""))))))
+
 (ert-deftest deltachat-e2e-copy-the-text ()
   (deltachat-e2e--with-dir
     (deltachat-start)

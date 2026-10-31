@@ -1606,6 +1606,36 @@ does not bring the old name back."
                 (should (equal (alist-get 'displayName (gethash 1 deltachat--account-infos)) "Faye"))))
           (let ((deltachat--process nil)) (kill-buffer list)))))))
 
+(ert-deftest deltachat-test-undo-is-for-the-input ()
+  "Undo takes back what was typed, never a message that came meanwhile, and
+the typing before and after it alike."
+  (defvar deltachat-test--msgs)
+  (let ((deltachat-test--msgs (list (deltachat-test--msg 1))))
+    (deltachat-test--with-server (deltachat-test--answers 'deltachat-test--msgs)
+      (let ((buf (deltachat--chat-buffer 1 10 t)))
+        (unwind-protect
+            (with-current-buffer buf
+              (buffer-enable-undo)
+              (goto-char (point-max))
+              (insert "hello") (undo-boundary)
+              ;; a message comes, another is edited and one goes
+              (setq deltachat-test--msgs (append deltachat-test--msgs (list (deltachat-test--msg 2 'text "incoming"))))
+              (deltachat--put-message 2 (deltachat-test--msg 2 'text "incoming"))
+              (deltachat--put-message 1 (deltachat-test--msg 1 'text "edited text"))
+              (deltachat--draw-prompt)
+              (goto-char (point-max))
+              (insert " world") (undo-boundary)
+              (let ((input (lambda () (buffer-substring-no-properties deltachat--input-marker (point-max)))))
+                (setq last-command nil)
+                (undo)
+                (should (equal (funcall input) "hello"))
+                (setq last-command 'undo)
+                (undo-more 1)
+                (should (equal (funcall input) ""))
+                (should (string-match-p "incoming" (buffer-string)))
+                (should (string-match-p "edited text" (buffer-string)))))
+          (let ((deltachat--process nil)) (kill-buffer buf)))))))
+
 (ert-deftest deltachat-test-copy-the-text ()
   (defvar deltachat-test--msgs)
   (let ((deltachat-test--msgs (list (deltachat-test--msg 1 'text "first line\nsecond line")
