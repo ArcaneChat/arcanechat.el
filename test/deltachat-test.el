@@ -816,6 +816,50 @@ the summary with them, as core writes it."
             (should-not (string-match-p "<image" (with-temp-buffer (svg-print drawn) (buffer-string))))))
       (delete-file avatar))))
 
+(ert-deftest deltachat-test-drop-a-file-into-a-chat ()
+  (defvar deltachat-test--msgs)
+  (let ((deltachat-test--msgs (list (deltachat-test--msg 1)))
+        (file (make-temp-file "dropped" nil ".txt" "dropped"))
+        (other (make-temp-file "other" nil ".txt" "other"))
+        (answer t) asked)
+    (deltachat-test--with-server (deltachat-test--answers 'deltachat-test--msgs)
+      (let ((buf (deltachat--chat-buffer 1 10 t)))
+        (unwind-protect
+            (cl-letf (((symbol-function 'y-or-n-p) (lambda (prompt) (setq asked prompt) answer)))
+              (set-window-buffer (selected-window) buf)
+              (with-current-buffer buf
+                ;; as a file manager drops it: a file URL, to the window of the chat;
+                ;; the files of one drop are taken together once it is over
+                (should (eq (dnd-handle-one-url (selected-window) 'copy (concat "file://" file)) 'copy))
+                (deltachat--take-drop buf)
+                (should (equal deltachat--attachment (cons file (file-name-nondirectory file))))
+                (should (string-match-p "to send: \\[file dropped.*\\.txt 7\\]" (buffer-string)))
+                (should-not (assoc "send_msg" calls))
+                (should-not asked)
+                (deltachat-discard-attachment)
+                ;; several files cannot wait as one attachment: after asking, each goes at once
+                (dnd-handle-one-url (selected-window) 'copy (concat "file://" file))
+                (dnd-handle-one-url (selected-window) 'copy (concat "file://" other))
+                (deltachat--take-drop buf)
+                (should (equal asked "Send 2 files to Alice? "))
+                (should (equal (mapcar (lambda (c) (alist-get 'file (nth 3 c)))
+                                       (seq-filter (lambda (c) (equal (car c) "send_msg")) (reverse calls)))
+                               (list file other)))
+                (should-not deltachat--attachment)
+                ;; newer Emacs hands them over in one go; no sends nothing
+                (when (fboundp 'dnd-handle-multiple-urls)
+                  (setq calls nil answer nil)
+                  (dnd-handle-multiple-urls (selected-window) (list (concat "file://" file) (concat "file://" other)) 'copy)
+                  (deltachat--take-drop buf)
+                  (should-not (assoc "send_msg" calls))
+                  (should-not deltachat--attachment))
+                ;; a file that is gone is refused
+                (should-error (dnd-handle-one-url (selected-window) 'copy "file:///nonexistent/x.txt")
+                              :type 'user-error)))
+          (delete-file file)
+          (delete-file other)
+          (let ((deltachat--process nil)) (kill-buffer buf)))))))
+
 (ert-deftest deltachat-test-a-file-waits-above-the-prompt ()
   (defvar deltachat-test--msgs)
   (let ((deltachat-test--msgs (list (deltachat-test--msg 1)))

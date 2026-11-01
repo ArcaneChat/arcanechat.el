@@ -188,7 +188,7 @@ In a chat:
 | C-c C-r    | reply to the message at point, quoting it             |
 | C-c M-r    | reply privately: open the chat with the sender, quoting the message |
 | C-c C-u    | cancel the reply                                      |
-| C-c C-a    | attach a file; RET sends it with the input text       |
+| C-c C-a    | attach a file; RET sends it with the input text; a file dropped into the chat from a file manager waits the same way, several dropped at once are sent right away after asking |
 | C-c M-a    | attach a contact: pick one, its vCard waits above the prompt as the contact |
 | C-c M-v    | record a voice message in a small window; Pause and Resume there, Send sends it, Cancel does not |
 | C-c M-y    | attach the image on the clipboard, a screenshot or an image copied from a web page |

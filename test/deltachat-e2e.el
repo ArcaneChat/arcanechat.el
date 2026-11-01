@@ -1245,6 +1245,38 @@ sender and the type."
             (should (string-match-p "Bob +[0-9]\\{4\\}-[0-9-]+ [0-9:]+" (buffer-string)))
             (kill-buffer)))))))
 
+(ert-deftest deltachat-e2e-drop-a-file-into-a-chat ()
+  (deltachat-e2e--with-dir
+    (deltachat-start)
+    (let* ((fay (deltachat-create-profile deltachat-e2e-relay "Fay"))
+           (self (deltachat-call-sync "create_chat_by_contact_id" fay 1))
+           (file (make-temp-file "dropped" nil ".txt" "dropped notes"))
+           (other (make-temp-file "other" nil ".txt" "other notes"))
+           (buf (deltachat-open-chat fay self)))
+      (cl-flet ((sent (f) (seq-some (lambda (id) (equal (alist-get 'fileName (deltachat-call-sync "get_message" fay id))
+                                                        (file-name-nondirectory f)))
+                                    (deltachat-call-sync "get_message_ids" fay self :false :false))))
+        (set-window-buffer (selected-window) buf)
+        (with-current-buffer buf
+          ;; one file waits in core's draft until RET sends it
+          (dnd-handle-one-url (selected-window) 'copy (concat "file://" file))
+          (deltachat-e2e--wait "the file in the draft"
+                               (lambda () (equal (alist-get 'fileName (deltachat-call-sync "get_draft" fay self))
+                                                 (file-name-nondirectory file))))
+          (goto-char (point-max))
+          (deltachat-return)
+          (deltachat-e2e--wait "the file sent" (lambda () (sent file)))
+          ;; two go at once, after asking
+          (delete-file file)
+          (setq file (make-temp-file "again" nil ".txt" "again"))
+          (cl-letf (((symbol-function 'y-or-n-p) #'always))
+            (dnd-handle-one-url (selected-window) 'copy (concat "file://" file))
+            (dnd-handle-one-url (selected-window) 'copy (concat "file://" other))
+            (deltachat-e2e--wait "both files sent" (lambda () (and (sent file) (sent other)))))
+          (should-not (deltachat-call-sync "get_draft" fay self))))
+      (delete-file file)
+      (delete-file other))))
+
 (ert-deftest deltachat-e2e-an-app-in-a-chat ()
   (deltachat-e2e--with-dir
     (deltachat-start)

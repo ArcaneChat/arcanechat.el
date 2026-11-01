@@ -35,6 +35,7 @@
 (require 'text-property-search)
 (require 'dom)
 (require 'url-util)
+(require 'dnd)
 (declare-function svg-create "svg")
 (declare-function svg-rectangle "svg")
 (declare-function svg-embed "svg")
@@ -893,6 +894,8 @@ Type after the prompt and press RET to send.
   ;; M-x yank-media pastes an image from the clipboard as the file to send
   (when (fboundp 'yank-media-handler)
     (yank-media-handler "image/.*" #'deltachat--yank-image))
+  ;; a file dropped from a file manager waits to be sent, as C-c C-a puts it
+  (setq-local dnd-protocol-alist (cons '("^file:" . deltachat--drop-file) dnd-protocol-alist))
   (add-hook 'window-buffer-change-functions #'deltachat--shown nil t)
   (add-hook 'kill-buffer-hook #'deltachat--forget nil t))
 
@@ -2665,6 +2668,37 @@ on an info message, open the app it comes from or go to the message it is about.
     (when (and (string-empty-p text) (not deltachat--attachment)) (user-error "Nothing to send"))
     (deltachat--send (unless (string-empty-p text) `((text . ,text))))
     (deltachat--take-input)))
+
+(defvar-local deltachat--dropped nil "The files of a drop, gathered until it is over.")
+
+(defun deltachat--drop-file (uris action)
+  "Take the files of URIS, one or a list, dropped into the chat; return ACTION.
+Emacs 28 hands those of one drop over one by one, so they are gathered
+and taken together once the drop is over."
+  (let ((files (mapcar (lambda (uri) (or (dnd-get-local-file-name uri t) (user-error "No file to attach at %s" uri)))
+                       (ensure-list uris))))
+    (unless deltachat--dropped (run-at-time 0 nil #'deltachat--take-drop (current-buffer)))
+    (setq deltachat--dropped (append deltachat--dropped files)))
+  action)
+
+(put 'deltachat--drop-file 'dnd-multiple-handler t)
+
+(defun deltachat--take-drop (buf)
+  "Take the files dropped into the chat BUF: one waits to be sent, as
+\\[deltachat-attach] puts it; several are sent at once, after asking."
+  (deltachat--in buf
+    (let ((files (prog1 deltachat--dropped (setq deltachat--dropped nil))))
+      (cond ((null (cdr files)) (when files (deltachat-attach (car files))))
+            ((y-or-n-p (format "Send %d files to %s? " (length files) (alist-get 'name deltachat--info)))
+             (mapc #'deltachat--send-file files)
+             (message "Sent %d files" (length files)))))))
+
+(defun deltachat--send-file (file &optional data)
+  "Send FILE with the MessageData DATA, leaving the draft as it is, and show it."
+  (let ((id (deltachat-call-sync "send_msg" deltachat--account deltachat--chat
+                                 `((file . ,file) (filename . ,(file-name-nondirectory file)) ,@data))))
+    (deltachat--put-message id (deltachat--fetch deltachat--account id))
+    id))
 
 (defun deltachat-attach (file)
   "Put FILE above the prompt, to be sent with the next message.
@@ -5834,13 +5868,12 @@ and TEST-PAUSE, (AT LENGTH) in seconds, pauses it, for tests."
     (when (member (alist-get 'op m) '("recorded" "cancelled" "error")) (setq deltachat--recording nil))
     (pcase (alist-get 'op m)
       ("recorded"
-       (let* ((file (alist-get 'file m))
-              (data `((viewtype . "Voice") (file . ,file) (filename . ,(file-name-nondirectory file))
-                      ,@(when deltachat--quote `((quotedMessageId . ,deltachat--quote)))))
-              (id (deltachat-call-sync "send_msg" deltachat--account deltachat--chat data)))
+       (progn
+         (deltachat--send-file (alist-get 'file m)
+                               `((viewtype . "Voice")
+                                 ,@(when deltachat--quote `((quotedMessageId . ,deltachat--quote)))))
          (setq deltachat--quote nil deltachat--quote-info nil)
          (deltachat--draw-prompt)
-         (deltachat--put-message id (deltachat--fetch deltachat--account id))
          (message "Sent the voice message, %d seconds" (round (/ (or (alist-get 'duration m) 0) 1000.0)))))
       ("cancelled" (message "No voice message sent"))
       ("paused" (message "Recording paused; Resume goes on"))
