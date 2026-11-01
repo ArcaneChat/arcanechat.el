@@ -1260,7 +1260,11 @@ sender and the type."
       (should (string-prefix-p "\x89PNG" (deltachat--base64-bytes
                                           (deltachat-call-sync "get_webxdc_blob" fay app "icon.png"))))
       (deltachat-call-sync "send_webxdc_status_update" fay app "{\"payload\":1,\"summary\":\"2 votes\"}" :null)
-      (deltachat-e2e--wait "its summary" (lambda () (deltachat-e2e--has buf "\n  Test App\n  2 votes"))))))
+      (deltachat-e2e--wait "its summary" (lambda () (deltachat-e2e--has buf "\n  Test App\n  2 votes")))
+      ;; a document name goes first, in the chat and in the media list
+      (deltachat-call-sync "send_webxdc_status_update" fay app "{\"payload\":2,\"document\":\"Shopping\"}" :null)
+      (deltachat-e2e--wait "its document" (lambda () (deltachat-e2e--has buf "\n  Shopping - Test App\n")))
+      (should (equal (car (deltachat--app-info fay app)) "Shopping - Test App")))))
 
 (ert-deftest deltachat-e2e-run-an-app ()
   "The test app runs in Qt WebEngine without a display, uses the API, and finds

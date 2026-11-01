@@ -246,6 +246,8 @@ so in chat buffers it takes the place of `tab-line-mode` tabs.
 An app (webxdc) shows as a card drawn two lines high like the header: its icon,
 its name in bold, and under it, smaller and gray, the summary the app gives,
 like "3 votes", or "App". In a terminal it is the two lines of text.
+When the app names the document it holds, the name reads `Shopping - Checklist`,
+there, in the media list and in the title of the app's window.
 
 RET on an app (or `C-c C-z`) runs it in a window of its own, and again brings that
 window to the front. It needs Python with PySide6, the Qt for Python with its web

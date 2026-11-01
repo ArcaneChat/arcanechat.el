@@ -3857,13 +3857,13 @@ server touches; deltachat.el keeps its own things next to it."
   (defvar deltachat-test--msgs)
   (let ((deltachat-test--msgs (list (deltachat-test--msg 1 'text "" 'viewType "Webxdc" 'file "/blobs/poll.xdc"
                                                          'fileName "poll.xdc" 'fileBytes 2048)))
-        (summary "3 votes") (images t) svgs)
+        (summary "3 votes") (images t) (doc "") svgs)
     (deltachat-test--with-server
         (let ((answers (deltachat-test--answers 'deltachat-test--msgs)))
           (lambda (method params)
             (pcase method
               ("get_webxdc_info" (should (equal params '(1 1)))
-               `((name . "Poll") (icon . "icon.png") (summary . ,summary)))
+               `((name . "Poll") (icon . "icon.png") (summary . ,summary) (document . ,doc)))
               ("get_webxdc_blob" (should (equal params '(1 1 "icon.png"))) (base64-encode-string "PNGDATA"))
               (_ (funcall answers method params)))))
       (cl-letf (((symbol-function 'display-images-p) (lambda (&rest _) images))
@@ -3902,7 +3902,13 @@ server touches; deltachat.el keeps its own things next to it."
                   (should-not (drawn))
                   (save-excursion (goto-char (point-min)) (search-forward "App")
                                   (should (memq 'deltachat-app-summary
-                                                (ensure-list (get-text-property (1- (point)) 'face)))))))
+                                                (ensure-list (get-text-property (1- (point)) 'face)))))
+                  ;; with a document name, that goes first, as in the media list
+                  (setq doc "Shopping")
+                  (deltachat--handle-event 1 '((kind . "WebxdcStatusUpdate") (msgId . 1) (statusUpdateSerial . 4)))
+                  (deltachat--flush)
+                  (should (string-match-p "Alice: \n  Shopping - Poll\n  App\n\\'" (card)))
+                  (should (equal (car (deltachat--app-info 1 1)) "Shopping - Poll"))))
             (let ((deltachat--process nil)) (kill-buffer buf))))))))
 
 (ert-deftest deltachat-test-run-an-app ()
@@ -3912,12 +3918,12 @@ server touches; deltachat.el keeps its own things next to it."
         (deltachat--apps (make-hash-table :test #'equal))
         (deltachat-webxdc-python '("/usr/bin/python3"))
         (deltachat-config-dir "/tmp/dc-accounts-for-the-test")
-        sent started)
+        (doc "Shopping") sent started)
     (deltachat-test--with-server
         (let ((answers (deltachat-test--answers 'deltachat-test--msgs)))
           (lambda (method params)
             (pcase method
-              ("get_webxdc_info" '((name . "Poll") (selfAddr . "abc@x") (document . "")))
+              ("get_webxdc_info" `((name . "Poll") (selfAddr . "abc@x") (document . ,doc)))
               ("get_config" (and (equal (nth 1 params) "displayname") "Fay"))
               ;; core puts a line break between the updates
               ("get_webxdc_status_updates"
@@ -3947,7 +3953,7 @@ server touches; deltachat.el keeps its own things next to it."
                   (let ((config (json-parse-string (nth 3 command) :object-type 'alist)))
                     (should (equal (alist-get 'selfAddr config) "abc@x"))
                     (should (equal (alist-get 'selfName config) "Fay"))
-                    (should (equal (alist-get 'title config) "Poll"))
+                    (should (equal (alist-get 'title config) "Shopping - Poll"))
                     ;; its name tells the windows of the apps apart
                     (should (equal (alist-get 'name config) "Poll"))))
                 ;; again: its window comes to the front

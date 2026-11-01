@@ -1815,7 +1815,13 @@ core; NAME stands in when core has none."
            (icon (and (alist-get 'icon info) (deltachat--images-p)
                       (ignore-errors (deltachat--base64-bytes
                                       (deltachat-call-sync "get_webxdc_blob" account id (alist-get 'icon info)))))))
-      (list (or (alist-get 'name info) name "?") (deltachat--app-summary (alist-get 'summary info)) icon))))
+      (list (deltachat--app-name info name) (deltachat--app-summary (alist-get 'summary info)) icon))))
+
+(defun deltachat--app-name (info &optional name)
+  "Return the name of the app of INFO from core, NAME if it has none,
+after the name of its document if it has one, as \"DOCUMENT - APP\"."
+  (let ((app (or (alist-get 'name info) name "?")) (doc (alist-get 'document info)))
+    (if (and doc (not (string-empty-p doc))) (concat doc " - " app) app)))
 
 (defun deltachat--app-summary (summary)
   "SUMMARY of an app, or App when it has none."
@@ -2067,7 +2073,7 @@ stands in for it."
     (unless deltachat--redrawing (push msg deltachat--webxdc-wanted))
     (if (not info)
         (deltachat--file-button msg)
-      (deltachat--app-card (or (alist-get 'name info) "?") (deltachat--app-summary (alist-get 'summary info))
+      (deltachat--app-card (deltachat--app-name info) (deltachat--app-summary (alist-get 'summary info))
                            (cdr cached) nil "\n"))))
 
 (defun deltachat--card-width (icon title subtitle)
@@ -5243,10 +5249,7 @@ An app core grants the internet, like the maps, gets it; others never."
       (let* ((data (deltachat--fetch account msg))
              (file (or (alist-get 'file data) (user-error "This message has no app")))
              (info (deltachat-call-sync "get_webxdc_info" account msg))
-             (title (string-join (delq nil (list (alist-get 'name info)
-                                                 (let ((doc (alist-get 'document info)))
-                                                   (and doc (not (string-empty-p doc)) doc))))
-                                 " - "))
+             (title (deltachat--app-name info))
              (config `((title . ,title)
                        (name . ,(or (alist-get 'name info) title))
                        (selfAddr . ,(alist-get 'selfAddr info))
