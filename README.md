@@ -52,6 +52,8 @@ keys Emacs leaves to its users:
 In every buffer of deltachat.el, `?` (`C-c ?` in a chat, where `?` is typed) shows its
 keys at the bottom of the frame, each with what it does, as magit does; the next key
 runs its command and closes them, `C-g` just closes them.
+`q` closes a buffer of deltachat.el for good, killing it, not only its window:
+lists, profiles, QR codes, media, info texts; only the chat list stays, as below.
 The chat list buffer `*deltachat*` holds the connection, as ERC's server buffer does:
 killing it asks whether to stop the running server, and so does killing Emacs.
 Either, or `M-x deltachat-quit`, stops the server cleanly;
@@ -119,7 +121,7 @@ In the chat list:
 | l         | leave the group on the line, or delete the chat |
 | *         | mark the chat on the line, or unmark it; on a profile header all its chats |
 | U         | unmark all chats                       |
-| r         | mark the chat on the line read if it has new messages, else unread |
+| r         | mark the chat on the line read if it has new messages, else unread; on a profile header, all its chats read |
 | p         | pin the chat on the line to the top, or unpin it |
 | e         | archive the chat on the line, or unarchive it    |
 | m         | mute the chat on the line for 1 hour to forever, or unmute it |
@@ -160,16 +162,20 @@ for without echo; an empty value unsets a key, after asking.
 The contact list is laid out the same way: with several profiles, a header for each
 with its image, name and "N contacts", over its contacts, each with its image or
 letter and a bar in the profile's color; RET on a header or TAB hides or shows them.
-In the contact list, and in every other list of contacts (members, those to add,
+In the contact list, and in every other list of contacts (the members in a chat's profile, those to add,
 who reacted or read), `E` shows how messages with the contact on the line are encrypted
-(fingerprints and relays; addresses show as their relay only), `b` blocks the contact on the line after asking, or unblocks it,
-and `B` shows only the blocked contacts, or the others again.
+(fingerprints and relays; addresses show as their relay only), `i` shows the
+contact's profile (also without a chat with it), `b` blocks the contact on the line after asking, or unblocks it,
+and `B` shows only the blocked contacts, or the others again;
+`q` ends a search or the blocked ones, and with all shown closes the list.
 | /         | only chats matching a search, empty for all    |
+| q         | end a search, the unread or the archived chats; with all chats shown, hide the list |
 | s         | the messages of all chats of all profiles matching a search; RET goes to one |
 | a         | accept the contact request on the line |
 | j         | open an invite link                    |
 | i         | the invite QR code of the profile on the line; there `w` copies the link, `q` closes it |
 | I         | the invite QR code of the group or channel on the line, as `i` |
+| v         | the profile of the chat on the line, as `C-c C-n` in the chat |
 | C-c C-SPC | go to the chat with new messages       |
 
 In a chat:
@@ -192,7 +198,6 @@ In a chat:
 | C-c M-i    | what core knows of the message at point: sent, received, state, ids, the relays it passed |
 | C-c M-l    | the map of this chat, `deltachat-open-map`: right click on a place sends it with a label |
 | C-c M-x    | the app store, `deltachat-webxdc-store`: RET puts an app into this chat's draft, `i` shows all about it, `/` searches |
-| C-c M-k    | how the messages of this chat are encrypted: the contact's fingerprints and relays, in a group or channel its members' (`E` in any list of contacts) |
 | C-c M-n    | a new group or channel like this one (as N in the chat list); a channel's subscribers come by its invite link |
 | C-c M-m    | the media of this chat: images, stickers, videos, audio, apps or files, asked with one key |
 | C-c C-w    | edit my message at point                              |
@@ -217,7 +222,7 @@ In a chat:
 | C-c C-j    | go to the pinned message in the banner, which then shows the next older one |
 | C-c M-o    | open the file of the pinned message the banner shows, as RET would; an app runs |
 | C-c C-b    | the pinned messages as in the chat, oldest first; RET goes to one |
-| C-c C-n    | the members of this group or channel; RET opens a chat with one, d removes one, a adds |
+| C-c C-n    | the profile of this chat: image, name, description, then the members; for a one-to-one chat the contact's profile |
 | C-c C-SPC  | go to the chat with new messages                      |
 
 The line over a chat shows its name, and under it what ArcaneChat says there:
@@ -317,9 +322,25 @@ its name, and a `[Start Chat]` button that adds the contact and opens the chat.
 Leaving asks with one key: `l` leave, `d` leave & delete, `c` cancel;
 a chat that cannot be left, like a one-to-one chat, offers only delete and cancel.
 
-The member list and the contacts to add show each contact's image in front too.
-In the member list, `a` opens the contacts not in the chat yet:
-`m` marks one, `u` unmarks it, and RET adds the marked ones, or the one at point.
+The profile of a chat (`C-c C-n`) shows on top its image, five lines high
+(or its first letter on its color), its name and the subtitle as over the chat;
+the cursor goes there too, and RET on the image opens its file as RET on an image
+in a chat does. Under it come the description of a group or channel, and then:
+
+- for a group or your own channel, its members, each with its image or letter:
+  RET opens the chat with one, `i` shows one's profile, `d` removes one, or those in the region but you, after asking, `E` shows how
+  messages with one are encrypted (elsewhere in the profile, those of the chat),
+  and `a` opens the contacts not in the chat yet:
+  `m` marks one, `u` unmarks it, and RET adds the marked ones, or the one at point;
+- for a one-to-one chat, the profile is the contact's, as `i` in a list of contacts
+  shows it, whether or not there is a chat with the contact: the contact's image,
+  name, when last seen and bio, then the chats in common, as in the chat list;
+  RET opens one.
+
+Elsewhere in a profile, `E` shows how its messages are encrypted: the contact's
+fingerprints and relays, or in a group or channel its members'.
+`I` shows the invite QR code of a group or channel, as `I` in the chat list,
+`g` loads the profile again, and `q` closes it.
 
 A contact request shows above the prompt as `Contact Request [Accept] [Block]`,
 or `[Delete]` for a group; `C-c C-y` accepts too.

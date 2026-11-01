@@ -307,15 +307,26 @@
         (with-current-buffer list
           (goto-char (point-min))
           (should (deltachat-e2e--in-list (current-buffer) "Alice" "Hiking"))
+          ;; v: its profile
+          (let ((profile (deltachat-list-chat-profile)))
+            (should (deltachat-e2e--has profile "^Hiking\n"))
+            (kill-buffer profile))
+          (set-buffer list)
           ;; its QR code, where w copies the link
           (with-current-buffer (deltachat-list-chat-invite-link)
             (deltachat-qr-copy)
-            (deltachat-qr-quit))
+            (deltachat-close))
           (set-buffer list)
           ;; a one-to-one chat has none
           (goto-char (point-min))
           (should (deltachat-e2e--in-list (current-buffer) "Alice" "Bob "))
           (should-error (deltachat-list-chat-invite-link) :type 'user-error)))
+      ;; I in the chat's profile shows the same
+      (with-current-buffer (with-current-buffer (deltachat-open-chat alice group) (deltachat-chat-profile))
+        (with-current-buffer (deltachat-chat-profile-invite-link)
+          (should (string-match-p "Scan this to join Hiking" (buffer-string)))
+          (deltachat-close))
+        (kill-buffer))
       (deltachat-join bob (car kill-ring))
       (deltachat-e2e--wait "Bob in the group"
                            (lambda () (= 2 (length (deltachat-call-sync "get_chat_contacts" alice group))))
@@ -352,28 +363,65 @@
           (should (member "Dave" (mapcar (lambda (c) (alist-get 'displayName c))
                                          (deltachat-call-sync "get_blocked_contacts" bob)))))))))
 
-(ert-deftest deltachat-e2e-remove-a-member-from-the-member-list ()
+(ert-deftest deltachat-e2e-remove-a-member-in-the-chat-profile ()
   (deltachat-e2e--with-dir
     (deltachat-start)
     (pcase-let* ((`(,alice ,bob ,alice-chat ,_) (deltachat-e2e--pair))
                  (group (deltachat-call-sync "create_group_chat" alice "Choir" :false)))
       (deltachat-call-sync "add_contact_to_chat" alice group
                            (car (deltachat-call-sync "get_chat_contacts" alice alice-chat)))
+      (deltachat-call-sync "set_chat_description" alice group "We sing on Tuesdays")
       (deltachat-call-sync "misc_send_text_message" alice group "rehearsal at 7")
       (let ((bob-group (deltachat-e2e--wait "the group at Bob"
                                             (lambda () (deltachat-e2e--chat-named bob "Choir")))))
         (cl-letf (((symbol-function 'y-or-n-p) #'always))
-          (with-current-buffer (with-current-buffer (deltachat-open-chat alice group) (deltachat-members))
+          (with-current-buffer (with-current-buffer (deltachat-open-chat alice group) (deltachat-chat-profile))
+            (should (deltachat-e2e--has (current-buffer) "^Choir\n2 members\n\nWe sing on Tuesdays\n\nMembers\n"))
             (should (deltachat-e2e--has (current-buffer) "^ *Me "))
             (should (deltachat-e2e--has (current-buffer) "^ *Bob +Seen"))
+            ;; a region over the whole profile removes every member but me
             (goto-char (point-min))
-            (re-search-forward "^ *Bob ")
-            (deltachat-members-remove)
+            (set-mark (point))
+            (goto-char (point-max))
+            (activate-mark)
+            (deltachat-chat-profile-remove)
             (should-not (deltachat-e2e--has (current-buffer) "^ *Bob "))
             (kill-buffer)))
         (deltachat-e2e--wait "Bob out of the group, at Bob"
                              (lambda () (not (alist-get 'selfInGroup
                                                         (deltachat-call-sync "get_full_chat_by_id" bob bob-group)))))))))
+
+(ert-deftest deltachat-e2e-chat-profile-of-a-contact ()
+  (deltachat-e2e--with-dir
+    (deltachat-start)
+    (pcase-let* ((`(,alice ,bob ,alice-chat ,bob-chat) (deltachat-e2e--pair))
+                 (group (deltachat-call-sync "create_group_chat" alice "Choir" :false)))
+      (deltachat-call-sync "add_contact_to_chat" alice group
+                           (car (deltachat-call-sync "get_chat_contacts" alice alice-chat)))
+      (deltachat-call-sync "misc_send_text_message" alice group "rehearsal at 7")
+      ;; the bio comes with Bob's next message
+      (deltachat-call-sync "set_config" bob "selfstatus" "Bass and tea")
+      (deltachat-call-sync "misc_send_text_message" bob bob-chat "hi")
+      (with-current-buffer (deltachat-open-chat alice alice-chat)
+        (deltachat-e2e--wait "Bob's bio at Alice"
+                             (lambda () (equal (alist-get 'status (deltachat-call-sync
+                                                                   "get_contact" alice
+                                                                   (car (alist-get 'contactIds deltachat--info))))
+                                               "Bass and tea")))
+        (with-current-buffer (deltachat-chat-profile)
+          (should (deltachat-e2e--has (current-buffer) "\\`Bob\n.*\n\nBass and tea\n\nChats in common\n"))
+          (should (deltachat-e2e--has (current-buffer) "Choir"))
+          (goto-char (point-min))
+          (re-search-forward "Choir")
+          (deltachat-chat-profile-open)
+          (should (equal (list deltachat--account deltachat--chat) (list alice group)))
+          ;; i on Bob among the members: his profile again
+          (with-current-buffer (deltachat-chat-profile)
+            (goto-char (point-min))
+            (re-search-forward "^ *Bob ")
+            (with-current-buffer (deltachat-contact-profile)
+              (should (deltachat-e2e--has (current-buffer) "\\`Bob\n.*\n\nBass and tea\n\nChats in common\n"))
+              (kill-buffer))))))))
 
 (ert-deftest deltachat-e2e-add-members-with-the-picker ()
   (deltachat-e2e--with-dir
@@ -382,8 +430,34 @@
                  (carol (deltachat-create-profile deltachat-e2e-relay "Carol"))
                  (group (deltachat-call-sync "create_group_chat" alice "Band" :false)))
       (deltachat-call-sync "import_vcard_contents" alice (deltachat-call-sync "make_vcard" carol [1]))
-      (let ((members (with-current-buffer (deltachat-open-chat alice group) (deltachat-members))))
-        (with-current-buffer (with-current-buffer members (deltachat-members-add))
+      ;; i in the contact list: Carol's profile, with no chat with her yet
+      (with-current-buffer (deltachat-contacts)
+        ;; Alice's Carol, not the profile Carol
+        (deltachat-e2e--wait "Carol among Alice's contacts"
+                             (lambda ()
+                               (goto-char (point-min))
+                               (while (not (or (eobp)
+                                               (and (eql (car-safe (tabulated-list-get-id)) alice)
+                                                    (string-search "Carol" (thing-at-point 'line)))))
+                                 (forward-line 1))
+                               (not (eobp))))
+        (with-current-buffer (deltachat-contact-profile)
+          (should (deltachat-e2e--has (current-buffer) "\\`Carol\n\\(.*\n\\)?\nNo chats in common\n"))
+          ;; q closes it for good
+          (let ((profile (current-buffer)))
+            (deltachat-close)
+            (should-not (buffer-live-p profile))))
+        ;; in the contact list, q ends a search, then closes the list
+        (let ((contacts (current-buffer)))
+          (deltachat-contacts-search "nothing like this")
+          (should (string-match-p "nothing like this" mode-name))
+          (deltachat-contacts-quit)
+          (should-not (string-match-p "nothing like this" mode-name))
+          (should (buffer-live-p contacts))
+          (deltachat-contacts-quit)
+          (should-not (buffer-live-p contacts))))
+      (let ((members (with-current-buffer (deltachat-open-chat alice group) (deltachat-chat-profile))))
+        (with-current-buffer (with-current-buffer members (deltachat-chat-profile-add))
           (goto-char (point-min))
           (while (tabulated-list-get-id) (deltachat-picker-mark))
           (deltachat-picker-add))
@@ -670,7 +744,18 @@
         (should (= (deltachat-call-sync "get_fresh_msg_cnt" alice alice-chat) 0))
         (deltachat-e2e--in-list list "Alice" "Bob")
         (deltachat-list-toggle-read)
-        (should (= (deltachat-call-sync "get_fresh_msg_cnt" alice alice-chat) 1))))))
+        (should (= (deltachat-call-sync "get_fresh_msg_cnt" alice alice-chat) 1))
+        ;; r on Alice's header marks all her chats read
+        (goto-char (point-min))
+        (re-search-forward "^▾ .*Alice")
+        (deltachat-list-toggle-read)
+        (should (= (deltachat-call-sync "get_fresh_msg_cnt" alice alice-chat) 0))
+        ;; a search with no match, which q ends, back to all chats
+        (deltachat-list-search "nothing like this")
+        (deltachat-e2e--wait "the empty search" (lambda () (not (string-search "Bob" (buffer-string)))))
+        (deltachat-list-quit)
+        (should (equal mode-name "Delta Chat"))
+        (deltachat-e2e--wait "Bob back in the list" (lambda () (deltachat-e2e--in-list list "Alice" "Bob")))))))
 
 (ert-deftest deltachat-e2e-several-chats-at-once ()
   (deltachat-e2e--with-dir
@@ -1706,7 +1791,9 @@ message pinned."
     (deltachat-start)
     (pcase-let ((`(,alice ,bob ,alice-chat ,_) (deltachat-e2e--pair)))
       (let ((bob-addr (deltachat-call-sync "get_config" bob "configured_addr")))
-        (with-current-buffer (with-current-buffer (deltachat-open-chat alice alice-chat) (deltachat-encryption-info))
+        (with-current-buffer (let ((profile (with-current-buffer (deltachat-open-chat alice alice-chat) (deltachat-chat-profile))))
+                               (prog1 (with-current-buffer profile (deltachat-chat-profile-encryption-info))
+                                 (kill-buffer profile)))
           (should (string-match-p "end-to-end encrypted" (buffer-string)))
           (should (string-match-p "^Bob (" (buffer-string)))
           ;; Bob's relay, not his address
@@ -1719,14 +1806,16 @@ message pinned."
                (group (deltachat-call-sync "create_group_chat" alice "Keys" :false)))
           (deltachat-call-sync "add_contact_to_chat" alice group bob-contact)
           (let ((chat (deltachat-open-chat alice group)))
-            (with-current-buffer (with-current-buffer chat (deltachat-encryption-info))
+            (with-current-buffer (let ((profile (with-current-buffer chat (deltachat-chat-profile))))
+                                   (prog1 (with-current-buffer profile (deltachat-chat-profile-encryption-info))
+                                     (kill-buffer profile)))
               (should (string-match-p "Bob" (buffer-string)))
               (should-not (string-search bob-addr (buffer-string)))
               (kill-buffer))
-            (with-current-buffer (with-current-buffer chat (deltachat-members))
+            (with-current-buffer (with-current-buffer chat (deltachat-chat-profile))
               (goto-char (point-min))
               (while (not (eql (tabulated-list-get-id) bob-contact)) (forward-line 1))
-              (with-current-buffer (deltachat-contacts-encryption-info)
+              (with-current-buffer (deltachat-chat-profile-encryption-info)
                 (should (string-match-p "^Bob (" (buffer-string)))
                 (should-not (string-search bob-addr (buffer-string)))
                 (kill-buffer)))))))))

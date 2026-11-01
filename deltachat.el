@@ -849,7 +849,7 @@ It shows above the prompt.")
   (define-key map (kbd "C-c C-p") #'deltachat-load-more)
   (define-key map (kbd "C-c C-y") #'deltachat-accept)
   (define-key map (kbd "C-c C-q") #'deltachat-leave-chat)
-  (define-key map (kbd "C-c C-n") #'deltachat-members)
+  (define-key map (kbd "C-c C-n") #'deltachat-chat-profile)
   (define-key map (kbd "C-c C-v") #'deltachat-chat-settings)
   (define-key map (kbd "C-c C-b") #'deltachat-pinned-list)
   (define-key map (kbd "C-c C-j") #'deltachat-pinned-next)
@@ -867,7 +867,6 @@ It shows above the prompt.")
   (define-key map (kbd "C-c M-m") #'deltachat-media)
   (define-key map (kbd "C-c M-v") #'deltachat-record-voice)
   (define-key map (kbd "C-c M-i") #'deltachat-message-info)
-  (define-key map (kbd "C-c M-k") #'deltachat-encryption-info)
   (define-key map (kbd "C-c M-x") #'deltachat-app-store)
   (define-key map (kbd "C-c M-l") #'deltachat-open-map)
   (define-key map [remap yank] #'deltachat-yank)
@@ -1071,7 +1070,7 @@ core writes; an image or an app has its thumbnail or icon before it."
           (side (- (* 2 (frame-char-height)) 4)))
       (or (gethash key deltachat--pinned-images)
           (puthash key
-                   (cond (icon (deltachat--avatar-image :data icon))
+                   (cond (icon (deltachat--avatar-image 2 :data icon))
                          ((and file (equal (alist-get 'downloadState msg) "Done")
                                (not (equal (alist-get 'viewType msg) "Webxdc")))
                           ;; the kept thumbnail of the gallery if there is one, not a whole photo
@@ -1423,12 +1422,12 @@ in white on COLOR."
 them, and SVG ones too if SVG."
   (and deltachat-show-images (if svg (deltachat--svg-p) (display-images-p))))
 
-(defun deltachat--avatar-image (&rest args)
-  "Return a string showing an avatar as high as two lines, or nil without images.
+(defun deltachat--avatar-image (lines &rest args)
+  "Return a string showing an avatar as high as LINES, or nil without images.
 ARGS are the keys of `deltachat--draw-avatar'."
   (when (deltachat--images-p t)
     (require 'svg)
-    (let* ((side (- (* 2 (frame-char-height)) 4))
+    (let* ((side (- (* lines (frame-char-height)) 4))
            (svg (svg-create side side)))
       (apply #'deltachat--draw-avatar svg 0 0 side args)
       (propertize " " 'display (svg-image svg :ascent 'center :scale 1)))))
@@ -1441,7 +1440,7 @@ ARGS are the keys of `deltachat--draw-avatar'."
          (picture (alist-get 'profileImage contact))
          (avatar (ignore-errors
                    (deltachat--avatar-image
-                    :data (and picture (base64-decode-string picture))
+                    2 :data (and picture (base64-decode-string picture))
                     :color (alist-get 'color contact) :letter (deltachat--first-letter name)))))
     (concat (when avatar (concat avatar " "))
             (propertize (or name "?") 'face 'bold)
@@ -1851,7 +1850,7 @@ to fit them.  Its width in columns is its property `deltachat-columns'."
   (let* ((name (alist-get 'displayName contact))
          (picture (alist-get 'profileImage contact))
          (avatar (ignore-errors
-                   (deltachat--avatar-image :data (and picture (base64-decode-string picture))
+                   (deltachat--avatar-image 2 :data (and picture (base64-decode-string picture))
                                             :color (alist-get 'color contact)
                                             :letter (deltachat--first-letter name)))))
     (concat (propertize "contact to send: " 'face 'deltachat-time)
@@ -1996,6 +1995,9 @@ Drawn here, the count is asked for, and the message drawn anew when it changed."
   `(condition-case err (progn ,@body)
      (error (user-error "%s" (error-message-string err)))))
 
+(define-derived-mode deltachat-text-mode special-mode "Delta Chat"
+  "A text to read, such as the info of a message; q closes it.")
+
 (defmacro deltachat--with-text-buffer (name &rest body)
   "Show the buffer NAME with what BODY inserts, read only, from its top.
 Return the buffer."
@@ -2007,7 +2009,7 @@ Return the buffer."
            (erase-buffer)
            ,@body
            (unless (bolp) (insert "\n")))
-         (special-mode)
+         (deltachat-text-mode)
          (goto-char (point-min)))
        (pop-to-buffer ,buf)
        ,buf)))
@@ -2018,7 +2020,7 @@ Return the buffer."
     (let ((inhibit-read-only t))
       (erase-buffer)
       (insert (propertize "Not sent:" 'face 'deltachat-failed) "\n\n" err "\n"))
-    (special-mode)
+    (deltachat-text-mode)
     (goto-char (point-min))
     (display-buffer (current-buffer))
     (current-buffer)))
@@ -3026,6 +3028,8 @@ name already taken."
   (define-key map (kbd "N") #'deltachat-clone-chat)
   (define-key map (kbd "U") #'deltachat-list-unmark-all)
   (define-key map (kbd "I") #'deltachat-list-chat-invite-link)
+  (define-key map (kbd "v") #'deltachat-list-chat-profile)
+  (define-key map (kbd "q") #'deltachat-list-quit)
   (define-key map (kbd "/") #'deltachat-list-search)
   (define-key map (kbd "C-c C-SPC") #'deltachat-next-unread))
 
@@ -3072,6 +3076,14 @@ name already taken."
     (force-mode-line-update)
     (deltachat-list-refresh)))
 
+(defun deltachat-list-quit ()
+  "End a search, the unread or the archived chats, back to all chats; with
+all shown, hide the chat list, which stays for the connection it holds."
+  (interactive)
+  (if (or deltachat--list-query deltachat--list-archived)
+      (deltachat--set-list-query nil)
+    (quit-window)))
+
 (defun deltachat-list-toggle-archived ()
   "Show only the archived chats, or the other chats again."
   (interactive)
@@ -3095,7 +3107,7 @@ A new group then offers the contacts to add."
                 (message "Channel %s made; I in the chat list copies its invite link" name)
               ;; members right away, as other clients ask for them
               (condition-case nil
-                  (with-current-buffer (deltachat-members) (deltachat-members-add))
+                  (with-current-buffer (deltachat-chat-profile) (deltachat-chat-profile-add))
                 (user-error (message "Group %s made; C-c C-n, then a, adds members" name))))))))))
 
 (defun deltachat-clone-chat ()
@@ -3134,9 +3146,19 @@ the subscribers of a channel come only by its invite link."
 (defun deltachat-list-chat-invite-link ()
   "Show the invite QR code of the group or channel on this line."
   (interactive)
-  (pcase-let* ((`(,account . ,chat) (deltachat--list-chat-at-point))
-               (full (deltachat-call-sync "get_full_chat_by_id" account chat))
-               (name (alist-get 'name full)))
+  (pcase-let ((`(,account . ,chat) (deltachat--list-chat-at-point)))
+    (deltachat--chat-invite account chat)))
+
+(defun deltachat-list-chat-profile ()
+  "Show the profile of the chat on this line, as C-c C-n in the chat."
+  (interactive)
+  (pcase-let ((`(,account . ,chat) (deltachat--list-chat-at-point)))
+    (deltachat--show-profile account chat nil (deltachat--list-name (list (cons account chat))))))
+
+(defun deltachat--chat-invite (account chat)
+  "Show the invite QR code of the group or channel CHAT of ACCOUNT."
+  (let* ((full (deltachat-call-sync "get_full_chat_by_id" account chat))
+         (name (alist-get 'name full)))
     ;; core still makes a link for a group I left, which could let nobody in
     (when (and (equal (alist-get 'chatType full) "Group") (not (alist-get 'selfInGroup full)))
       (user-error "You left %s, so you cannot invite to it" name))
@@ -3196,10 +3218,31 @@ When all are pinned, they are unpinned."
   (interactive)
   (deltachat--list-set-visibility 'pinned "Pinned" "Pinned" "Unpinned"))
 
+(defvar-local deltachat--list-marks nil "The marked chats, each (ACCOUNT . CHAT).")
+
 (defun deltachat-list-toggle-read ()
   "Mark the marked chats, or the chat on this line, read if one has
-new messages, else unread."
+new messages, else unread.  On a profile header, mark all its chats read."
   (interactive)
+  (let ((id (tabulated-list-get-id)))
+    (if (and (keywordp (car-safe id)) (not deltachat--list-marks) (not (use-region-p)))
+        (deltachat--profile-read (cadr id))
+      (deltachat--toggle-read))))
+
+(defun deltachat--profile-read (account)
+  "Mark all chats of ACCOUNT read, and close their notifications."
+  (deltachat-call-sync "marknoticed_all_chats" account)
+  (dolist (entry deltachat--activity)
+    (when (eql (caar entry) account) (deltachat--close-notification account (cdar entry))))
+  (setq deltachat--activity (seq-remove (lambda (entry) (eql (caar entry) account)) deltachat--activity))
+  (maphash (lambda (key _) (when (eql (car key) account) (deltachat--close-notification account (cdr key))))
+           deltachat--notifications)
+  (force-mode-line-update t)
+  (message "Marked all chats of %s read" (deltachat--profile-name account))
+  (deltachat-list-refresh))
+
+(defun deltachat--toggle-read ()
+  "Mark the marked chats, or the chat on this line, read or unread."
   (let* ((targets (deltachat--list-targets))
          (fresh (seq-some (lambda (c) (> (or (deltachat-call-sync "get_fresh_msg_cnt" (car c) (cdr c)) 0) 0))
                           targets)))
@@ -3219,18 +3262,21 @@ When all are archived, they are unarchived."
   (interactive)
   (deltachat--list-set-visibility 'archived "Archived" "Archived" "Unarchived"))
 
-(defvar-local deltachat--list-marks nil "The marked chats, each (ACCOUNT . CHAT).")
-
 (defun deltachat--list-chats-in (beg end)
-  "Return the chats on the lines from BEG to END."
+  "Return the ids on the lines from BEG to END, but those of headers."
   (save-excursion
     (goto-char beg)
     (let (ids)
       (while (< (point) end)
         (let ((id (tabulated-list-get-id)))
-          (when (and id (not (keywordp (car id)))) (push id ids)))
+          (when (and id (not (keywordp (car-safe id)))) (push id ids)))
         (forward-line 1))
       (nreverse ids))))
+
+(defun deltachat--region-ids ()
+  "Return the ids on the lines of the region, but those of headers."
+  (deltachat--list-chats-in (save-excursion (goto-char (region-beginning)) (line-beginning-position))
+                            (region-end)))
 
 (defun deltachat--list-targets ()
   "Return the chats a command in the chat list acts on.
@@ -3238,9 +3284,7 @@ That is the marked chats, else those in the active region, else the chat
 on this line."
   (cond (deltachat--list-marks (reverse deltachat--list-marks))
         ((use-region-p)
-         (or (deltachat--list-chats-in (save-excursion (goto-char (region-beginning)) (line-beginning-position))
-                                       (region-end))
-             (user-error "No chat in the region")))
+         (or (deltachat--region-ids) (user-error "No chat in the region")))
         (t (list (deltachat--list-chat-at-point)))))
 
 (defun deltachat-list-mark ()
@@ -3250,10 +3294,7 @@ with an active region, for the chats in it."
   (interactive)
   (let* ((id (or (tabulated-list-get-id) (user-error "No chat here")))
          (ids (cond ((use-region-p)
-                     (prog1 (deltachat--list-chats-in (save-excursion (goto-char (region-beginning))
-                                                                      (line-beginning-position))
-                                                      (region-end))
-                       (deactivate-mark)))
+                     (prog1 (deltachat--region-ids) (deactivate-mark)))
                     ((keywordp (car id))
                      (seq-filter (lambda (i) (eql (car i) (cadr id)))
                                  (deltachat--list-chats-in (point-min) (point-max))))
@@ -3700,8 +3741,7 @@ shows in the echo area."
 (defvar deltachat-qr-mode-map (make-sparse-keymap) "Keymap of `deltachat-qr-mode'.")
 
 (let ((map deltachat-qr-mode-map))
-  (define-key map (kbd "w") #'deltachat-qr-copy)
-  (define-key map (kbd "q") #'deltachat-qr-quit))
+  (define-key map (kbd "w") #'deltachat-qr-copy))
 
 (define-derived-mode deltachat-qr-mode special-mode "Delta Chat QR"
   "A QR code to scan with another device; w copies its text, q closes it.
@@ -3731,8 +3771,8 @@ before OUTRO, which say what to do with it."
   (kill-new deltachat--qr-text)
   (message "Copied: %s" deltachat--qr-text))
 
-(defun deltachat-qr-quit ()
-  "Close the QR code."
+(defun deltachat-close ()
+  "Close this buffer and its window, as q does in a QR code or a profile."
   (interactive)
   (quit-window t))
 
@@ -3953,14 +3993,15 @@ database, settings.  A value that looks like a password stays hidden."
     (deltachat-list-open)))
 
 (defun deltachat--list-print-entry (id cols)
-  "Print the chat list line ID with COLS.
-That is a profile header, or a chat with its profile's bar in front."
-  (if (keywordp (car id))
+  "Print the list line ID with COLS.
+A line whose id starts with a keyword is text, such as a profile header;
+a chat gets its profile's bar in front."
+  (if (keywordp (car-safe id))
       (let ((start (point)))
         (insert (aref cols 0) "\n")
         (add-text-properties start (point) `(tabulated-list-id ,id tabulated-list-entry ,cols)))
     (let ((start (point))
-          (color (alist-get (car id) deltachat--list-colors)))
+          (color (alist-get (car-safe id) deltachat--list-colors)))
       (tabulated-list-print-entry id cols)
       (when color
         (save-excursion
@@ -4103,15 +4144,17 @@ Core leaves out most others, but not when searching."
                       (and (equal (alist-get 'chatType item) "Group") (not (alist-get 'isSelfInGroup item))))))
               ids))
 
+(defun deltachat--chatlist-format (images)
+  "Return the columns of a list of chats, with a column of chat IMAGES."
+  (vconcat '(("New" 4 nil :right-align t)) (when images '(("" 2 nil))) '(("Chat" 28 nil) ("Last message" 0 nil))))
+
 (defun deltachat--print-list (accounts lists &optional buf)
   "Show the chat LISTS, each (ACCOUNT IDS ITEMS), of ACCOUNTS in BUF, the chat list
 by default."
   (deltachat--in (or buf (get-buffer "*deltachat*"))
     (setq deltachat--list-last (list accounts lists))
     (let* ((images (deltachat--list-images-p))
-           (format (vconcat '(("New" 4 nil :right-align t))
-                            (when images '(("" 2 nil)))
-                            '(("Chat" 28 nil) ("Last message" 0 nil))))
+           (format (deltachat--chatlist-format images))
            (several (cdr accounts))
            (filtered (or deltachat--list-query deltachat--list-archived)))
       (setq tabulated-list-format format
@@ -5729,26 +5772,13 @@ That is the fingerprints and the relays, or for a chat its members'."
     (deltachat--with-text-buffer (format "*dc encryption: %s*" name)
       (insert (deltachat--without-addresses info)))))
 
-(defun deltachat-encryption-info ()
-  "Show how the messages of this chat are encrypted: in a one-to-one chat
-the contact's fingerprints, in others those of all members."
-  (interactive)
-  (let ((contact (and (equal (alist-get 'chatType deltachat--info) "Single")
-                      (car (remq 1 (alist-get 'contactIds deltachat--info))))))
-    (if contact
-        (deltachat--show-encryption-info deltachat--account contact)
-      (deltachat--show-encryption-info deltachat--account nil deltachat--chat))))
-
 (defun deltachat-contacts-encryption-info ()
   "Show how the messages with the contact on this line are encrypted.
 That works in every list of contacts: the contacts, the members of a
 chat, those to add, who reacted or read."
   (interactive)
-  (let ((id (or (tabulated-list-get-id) (user-error "No contact here"))))
-    (when (keywordp (car-safe id)) (user-error "That is a profile, not a contact"))
-    (if (consp id)
-        (deltachat--show-encryption-info (car id) (cdr id))
-      (deltachat--show-encryption-info deltachat--account id))))
+  (pcase-let ((`(,account . ,contact) (deltachat--contact-at-point)))
+    (deltachat--show-encryption-info account contact)))
 
 ;;;; Voice messages
 
@@ -5862,7 +5892,9 @@ and TEST-PAUSE, (AT LENGTH) in seconds, pauses it, for tests."
   (define-key map (kbd "/") #'deltachat-contacts-search)
   (define-key map (kbd "B") #'deltachat-contacts-toggle-blocked)
   (define-key map (kbd "b") #'deltachat-contacts-block)
-  (define-key map (kbd "E") #'deltachat-contacts-encryption-info))
+  (define-key map (kbd "E") #'deltachat-contacts-encryption-info)
+  (define-key map (kbd "i") #'deltachat-contact-profile)
+  (define-key map (kbd "q") #'deltachat-contacts-quit))
 
 (defvar-local deltachat--contacts-query nil "What the contact list is narrowed to.")
 (defvar-local deltachat--contacts-blocked nil "Whether the contact list shows the blocked ones.")
@@ -5893,10 +5925,13 @@ with IMAGES, a column of contact images goes in front of the names."
                     contacts))))
 
 (defun deltachat--contact-at-point ()
-  "Return (ACCOUNT . CONTACT) of this line; a profile header is refused."
+  "Return (ACCOUNT . CONTACT) of this line; a profile header is refused.
+Only the contact list has both in its lines, the others the contact."
   (let ((id (or (tabulated-list-get-id) (user-error "No contact here"))))
-    (when (keywordp (car id)) (user-error "That is a profile, not a contact"))
-    id))
+    (cond ((integerp id) (cons deltachat--account id))
+          ((not (derived-mode-p 'deltachat-contacts-mode)) (user-error "No contact here"))
+          ((keywordp (car id)) (user-error "That is a profile, not a contact"))
+          (t id))))
 
 (defun deltachat--contacts-of (account query blocked k)
   "Call K with the contacts of ACCOUNT that the list shows.
@@ -5997,6 +6032,16 @@ Those are the BLOCKED ones or the others, matching QUERY."
   (deltachat--contacts-mode-name)
   (deltachat-contacts-refresh))
 
+(defun deltachat-contacts-quit ()
+  "End a search or the blocked contacts, back to all; with all shown, close
+the contact list."
+  (interactive)
+  (if (not (or deltachat--contacts-query deltachat--contacts-blocked))
+      (deltachat-close)
+    (setq deltachat--contacts-query nil deltachat--contacts-blocked nil)
+    (deltachat--contacts-mode-name)
+    (deltachat-contacts-refresh)))
+
 (defun deltachat-contacts-open ()
   "Open the chat with the contact on this line, making it if needed.
 On a profile header, hide or show its contacts."
@@ -6006,66 +6051,170 @@ On a profile header, hide or show its contacts."
     (pcase-let ((`(,account . ,contact) (deltachat--contact-at-point)))
       (deltachat-open-chat account (deltachat-call-sync "create_chat_by_contact_id" account contact)))))
 
-;;;; The member list of a group or channel
+;;;; The profile of a chat or a contact
 
-(defvar deltachat-members-mode-map (make-sparse-keymap) "Keymap of `deltachat-members-mode'.")
+(defvar deltachat-chat-profile-mode-map (make-sparse-keymap) "Keymap of `deltachat-chat-profile-mode'.")
 
-(let ((map deltachat-members-mode-map))
+(let ((map deltachat-chat-profile-mode-map))
   (set-keymap-parent map tabulated-list-mode-map)
-  (define-key map (kbd "E") #'deltachat-contacts-encryption-info)
-  (define-key map (kbd "RET") #'deltachat-members-open)
-  (define-key map (kbd "d") #'deltachat-members-remove)
-  (define-key map (kbd "a") #'deltachat-members-add)
-  (define-key map (kbd "g") #'deltachat-members-refresh))
+  (define-key map (kbd "E") #'deltachat-chat-profile-encryption-info)
+  (define-key map (kbd "RET") #'deltachat-chat-profile-open)
+  (define-key map (kbd "i") #'deltachat-contact-profile)
+  (define-key map (kbd "I") #'deltachat-chat-profile-invite-link)
+  (define-key map (kbd "d") #'deltachat-chat-profile-remove)
+  (define-key map (kbd "a") #'deltachat-chat-profile-add)
+  (define-key map (kbd "g") #'deltachat-chat-profile-refresh))
 
-(define-derived-mode deltachat-members-mode tabulated-list-mode "Delta Chat members"
-  "The members of a group or channel; RET opens the chat with one, d removes one.
-\\{deltachat-members-mode-map}"
-  (setq tabulated-list-padding 1)
-  (setq-local revert-buffer-function (lambda (&rest _) (deltachat-members-refresh))))
+(define-derived-mode deltachat-chat-profile-mode tabulated-list-mode "Delta Chat profile"
+  "The profile of a group or channel: its image, name and description, then
+its members.  For a contact, or a one-to-one chat, it is the contact's:
+image, name, bio and the chats in common.  RET on the image opens it, on
+a member or chat that chat; i shows the profile of a member.
+\\{deltachat-chat-profile-mode-map}"
+  (setq tabulated-list-padding 1
+        tabulated-list-printer #'deltachat--list-print-entry)
+  (setq-local revert-buffer-function (lambda (&rest _) (deltachat-chat-profile-refresh))))
 
-(defun deltachat-members ()
-  "Show the members of this group or channel."
-  (interactive)
-  (unless (member (alist-get 'chatType deltachat--info) '("Group" "OutBroadcast"))
-    (user-error "Only groups and your own channels have a member list"))
-  (let ((account deltachat--account) (chat deltachat--chat)
-        (buf (get-buffer-create (format "*dc members: %s*" (alist-get 'name deltachat--info)))))
+(defvar-local deltachat--profile-contact nil "The contact whose profile this is, if it is one's.")
+
+(defun deltachat--show-profile (account chat contact name)
+  "Show the profile NAME of CHAT of ACCOUNT, or of its CONTACT."
+  (let ((buf (get-buffer-create (format "*dc profile: %s*" name))))
     (with-current-buffer buf
-      (deltachat-members-mode)
-      (setq deltachat--account account deltachat--chat chat)
-      (deltachat-members-refresh))
+      (deltachat-chat-profile-mode)
+      (setq deltachat--account account deltachat--chat chat deltachat--profile-contact contact)
+      (deltachat-chat-profile-refresh))
     (pop-to-buffer buf)
     buf))
 
-(defun deltachat-members-refresh ()
-  "Load the member list again."
+(defun deltachat-chat-profile ()
+  "Show the profile of this chat, with the members of a group or channel;
+for a one-to-one chat that is the contact's."
   (interactive)
-  (let* ((full (deltachat-call-sync "get_full_chat_by_id" deltachat--account deltachat--chat))
+  (deltachat--show-profile deltachat--account deltachat--chat nil (alist-get 'name deltachat--info)))
+
+(defun deltachat-contact-profile ()
+  "Show the profile of the contact on this line: its image, name, bio and the
+chats in common, whether or not there is a chat with it."
+  (interactive)
+  (pcase-let ((`(,account . ,contact) (deltachat--contact-at-point)))
+    (when (eql contact 1) (user-error "That is you"))
+    (deltachat--show-profile account nil contact
+                             (alist-get 'displayName (deltachat-call-sync "get_contact" account contact)))))
+
+(defun deltachat--chat-profile-top (name file color subtitle about section)
+  "Return the lines over the list in a profile: the image FILE, or the first
+letter of NAME on COLOR, NAME, SUBTITLE and the text ABOUT it, then the
+title SECTION of the list."
+  (let* ((name (or name ""))
+         (letter (deltachat--first-letter name))
+         (avatar (or (and (or file letter)
+                          (ignore-errors (deltachat--avatar-image 5 :file file :letter letter :color color)))
+                     (and file "[image]"))))
+    (cl-flet ((line (kind text) (list (list :top kind) (vector text))))
+      (append (when avatar (list (line 'avatar avatar)))
+              (list (line 'name (propertize name 'face 'bold)))
+              (when subtitle (list (line 'subtitle (propertize subtitle 'face 'deltachat-header-detail))))
+              (unless (string-empty-p (or about ""))
+                (list (line 'gap "")
+                      ;; each line filled on its own, so that the lines of it stay
+                      (line 'about (mapconcat (lambda (text)
+                                                (with-temp-buffer
+                                                  (insert text)
+                                                  (let ((fill-column (max 20 (- (window-width) 2))))
+                                                    (fill-region (point-min) (point-max)))
+                                                  (buffer-string)))
+                                              (split-string about "\n") "\n"))))
+              (when section (list (line 'gap "") (line 'section (propertize section 'face 'bold))))))))
+
+(defun deltachat-chat-profile-refresh ()
+  "Load the profile again."
+  (interactive)
+  (let* ((account deltachat--account) (chat deltachat--chat)
+         (full (and chat (deltachat-call-sync "get_full_chat_by_id" account chat)))
+         (type (alist-get 'chatType full))
          (ids (alist-get 'contactIds full))
-         (contacts (and ids (deltachat-call-sync "get_contacts_by_ids" deltachat--account (vconcat ids)))))
-    (deltachat--fill-contacts "Member" (mapcar (lambda (id) (deltachat--lookup contacts id)) ids))
+         (id (or deltachat--profile-contact
+                 (and (equal type "Single") (not (alist-get 'isSelfTalk full))
+                      (not (alist-get 'isDeviceChat full)) (car (remq 1 ids)))))
+         (contact (and id (deltachat-call-sync "get_contact" account id))))
+    (setq deltachat--info full deltachat--profile-contact id)
+    (if contact
+        (let* ((images (deltachat--list-images-p))
+               (chats (deltachat-call-sync "get_chatlist_entries" account :null :null id))
+               (items (and chats (deltachat-call-sync "get_chatlist_items_by_entries" account (vconcat chats)))))
+          (setq tabulated-list-format (deltachat--chatlist-format images)
+                tabulated-list-entries
+                (append (deltachat--chat-profile-top
+                         (alist-get 'displayName contact) (alist-get 'profileImage contact) (alist-get 'color contact)
+                         (deltachat--subtitle (or full '((chatType . "Single") (canSend . t))) contact)
+                         (alist-get 'status contact) (if chats "Chats in common" "No chats in common"))
+                        (deltachat--chatlist-entries nil (list (list (list account) chats items)) images))
+                deltachat--avatar (alist-get 'profileImage contact)))
+      (if (member type '("Group" "OutBroadcast"))
+          (let ((contacts (and ids (deltachat-call-sync "get_contacts_by_ids" account (vconcat ids)))))
+            (deltachat--fill-contacts "Member" (mapcar (lambda (id) (deltachat--lookup contacts id)) ids)))
+        (setq tabulated-list-format [("" 0 nil)] tabulated-list-entries nil))
+      (setq tabulated-list-entries
+            (append (deltachat--chat-profile-top
+                     (alist-get 'name full) (alist-get 'profileImage full) (alist-get 'color full)
+                     (deltachat--subtitle full nil)
+                     (and (deltachat--described-p full) (deltachat-call-sync "get_chat_description" account chat))
+                     (pcase type ("Group" "Members") ("OutBroadcast" "Subscribers")))
+                    tabulated-list-entries)
+            deltachat--avatar (alist-get 'profileImage full)))
+    (setq header-line-format nil)
     (deltachat--print-keeping-place)))
 
-(defun deltachat-members-open ()
-  "Open the chat with the member on this line."
+(defun deltachat-chat-profile-open ()
+  "Open what is on this line: the chat image as a file, the chat with a
+member, or a chat in common."
   (interactive)
-  (let ((contact (or (tabulated-list-get-id) (user-error "No member here"))))
-    (when (eql contact 1) (user-error "That is you"))
-    (deltachat-open-chat deltachat--account
-                         (deltachat-call-sync "create_chat_by_contact_id" deltachat--account contact))))
+  (let ((id (tabulated-list-get-id)))
+    (cond ((equal id '(:top avatar))
+           (funcall deltachat-open-file-function (or deltachat--avatar (user-error "No image to open"))))
+          ((keywordp (car-safe id)))
+          ((consp id) (deltachat-open-chat (car id) (cdr id)))
+          ((eql id 1) (user-error "That is you"))
+          (id (deltachat-open-chat deltachat--account
+                                   (deltachat-call-sync "create_chat_by_contact_id" deltachat--account id))))))
 
-(defun deltachat-members-remove ()
-  "Remove the member on this line from the group or channel, after asking."
+(defun deltachat-chat-profile-remove ()
+  "Remove the member on this line, or those in the region but me, from the
+group or channel, after asking."
   (interactive)
-  (let* ((contact (or (tabulated-list-get-id) (user-error "No member here")))
-         (name (deltachat--entry-column "Member")))
-    (when (eql contact 1) (user-error "That is you; C-c C-q in the chat leaves it"))
-    (when (y-or-n-p (format "Remove %s from this chat? " name))
+  (let* ((ids (if (use-region-p)
+                  (or (remq 1 (seq-filter #'integerp (deltachat--region-ids)))
+                      (user-error "No member in the region but you"))
+                (let ((contact (tabulated-list-get-id)))
+                  (unless (integerp contact) (user-error "No member here"))
+                  (when (eql contact 1) (user-error "That is you; C-c C-q in the chat leaves it"))
+                  (list contact))))
+         (names (string-join (mapcar (lambda (id) (deltachat--entry-column "Member" (cadr (assq id tabulated-list-entries))))
+                                     ids)
+                             ", ")))
+    (when (y-or-n-p (format "Remove %s from this chat? " names))
+      (deactivate-mark)
       (deltachat--user-errors
-        (deltachat-call-sync "remove_contact_from_chat" deltachat--account deltachat--chat contact))
-      (message "Removed %s" name)
-      (deltachat-members-refresh))))
+        (dolist (id ids)
+          (deltachat-call-sync "remove_contact_from_chat" deltachat--account deltachat--chat id)))
+      (message "Removed %s" names)
+      (deltachat-chat-profile-refresh))))
+
+(defun deltachat-chat-profile-invite-link ()
+  "Show the invite QR code of the group or channel of this profile."
+  (interactive)
+  (deltachat--chat-invite deltachat--account
+                          (or deltachat--chat (user-error "Only groups and your own channels have an invite link"))))
+
+(defun deltachat-chat-profile-encryption-info ()
+  "Show how the messages with the member on this line are encrypted, or
+elsewhere those with the contact of the profile: its fingerprints and
+relays, or in its group or channel, those of all members."
+  (interactive)
+  (cond ((integerp (tabulated-list-get-id)) (deltachat-contacts-encryption-info))
+        (deltachat--profile-contact (deltachat--show-encryption-info deltachat--account deltachat--profile-contact))
+        (t (deltachat--show-encryption-info deltachat--account nil deltachat--chat))))
 
 (defun deltachat--list-images-p ()
   "Whether the lists show small images in front of the names."
@@ -6697,26 +6846,30 @@ m marks, u unmarks, RET adds the marked ones or the one at point.
   (setq tabulated-list-padding 2))
 
 (defvar-local deltachat--picker-marked nil "The contact ids marked in the picker.")
-(defvar-local deltachat--picker-members nil "The member list buffer the picker adds to.")
+(defvar-local deltachat--picker-profile nil "The chat profile buffer the picker adds to.")
 
-(defun deltachat-members-add ()
+(defun deltachat-chat-profile-add ()
   "Pick contacts to add to this group or channel, several at once with m."
   (interactive)
-  (let* ((account deltachat--account) (chat deltachat--chat) (members-buf (current-buffer))
-         (members (mapcar #'car tabulated-list-entries))
-         (candidates (seq-remove (lambda (c) (memql (alist-get 'id c) members))
-                                 (deltachat-call-sync "get_contacts" account 0 :null)))
-         (name (alist-get 'name (deltachat-call-sync "get_full_chat_by_id" account chat))))
-    (unless candidates (user-error "All your contacts are in this chat already"))
-    (let ((buf (get-buffer-create (format "*dc add to: %s*" name))))
-      (with-current-buffer buf
-        (deltachat-picker-mode)
-        (setq deltachat--account account deltachat--chat chat deltachat--picker-members members-buf)
-        (deltachat--fill-contacts "Contact" candidates)
-        (tabulated-list-print))
-      (pop-to-buffer buf)
-      (message "m marks, u unmarks, RET adds")
-      buf)))
+  (let* ((account deltachat--account) (chat deltachat--chat)
+         (profile (and (derived-mode-p 'deltachat-chat-profile-mode) (current-buffer)))
+         (full (deltachat-call-sync "get_full_chat_by_id" account chat))
+         (members (alist-get 'contactIds full))
+         (name (alist-get 'name full)))
+    (unless (member (alist-get 'chatType full) '("Group" "OutBroadcast"))
+      (user-error "Only groups and your own channels take members"))
+    (let ((candidates (seq-remove (lambda (c) (memql (alist-get 'id c) members))
+                                  (deltachat-call-sync "get_contacts" account 0 :null))))
+      (unless candidates (user-error "All your contacts are in this chat already"))
+      (let ((buf (get-buffer-create (format "*dc add to: %s*" name))))
+        (with-current-buffer buf
+          (deltachat-picker-mode)
+          (setq deltachat--account account deltachat--chat chat deltachat--picker-profile profile)
+          (deltachat--fill-contacts "Contact" candidates)
+          (tabulated-list-print))
+        (pop-to-buffer buf)
+        (message "m marks, u unmarks, RET adds")
+        buf))))
 
 (defun deltachat-picker-mark ()
   "Mark the contact on this line to be added, and go to the next."
@@ -6739,15 +6892,15 @@ m marks, u unmarks, RET adds the marked ones or the one at point.
                   (list (or (tabulated-list-get-id) (user-error "No contact here")))))
          (names (mapcar (lambda (id) (deltachat--entry-column "Contact" (cadr (assq id tabulated-list-entries))))
                         ids))
-         (account deltachat--account) (chat deltachat--chat) (members deltachat--picker-members)
+         (account deltachat--account) (chat deltachat--chat) (profile deltachat--picker-profile)
          failed)
     (dolist (id ids)
       (condition-case err
           (deltachat-call-sync "add_contact_to_chat" account chat id)
         (error (push (error-message-string err) failed))))
     (quit-window t)
-    (when (buffer-live-p members)
-      (with-current-buffer members (deltachat-members-refresh)))
+    (when (buffer-live-p profile)
+      (with-current-buffer profile (deltachat-chat-profile-refresh)))
     (if failed
         (message "Not all added: %s" (string-join failed "; "))
       (message "Added %s" (string-join names ", ")))))
@@ -6942,6 +7095,15 @@ its command, \\[keyboard-quit] closes them."
 </html>
 "
   "The calls web app of Delta Chat, one HTML file.")
+
+;; q closes these buffers for good, not only their windows; the chat list
+;; stays, as it holds the connection
+(dolist (map (list deltachat-text-mode-map deltachat-pinned-mode-map deltachat-found-mode-map
+                   deltachat-relays-mode-map deltachat-proxies-mode-map deltachat-config-mode-map
+                   deltachat-qr-mode-map deltachat-app-store-mode-map deltachat-contact-pick-mode-map
+                   deltachat-chat-profile-mode-map deltachat-media-mode-map
+                   deltachat-reactions-mode-map deltachat-picker-mode-map))
+  (define-key map (kbd "q") #'deltachat-close))
 
 (provide 'deltachat)
 ;;; deltachat.el ends here

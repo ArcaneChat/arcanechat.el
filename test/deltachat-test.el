@@ -948,14 +948,25 @@ the summary with them, as core writes it."
     (should-not (member "delete_chat" calls))
     (should after)))
 
-(ert-deftest deltachat-test-member-list ()
-  (let ((members '(1 11 12)) (type "Group") (answer t) opened)
+(ert-deftest deltachat-test-chat-profile ()
+  (let ((members '(1 11 12)) (type "Group") (answer t) (image "/blobs/trip.png") opened files asked)
     (deltachat-test--with-server
         (lambda (method params)
           (pcase method
-            ("get_full_chat_by_id" `((name . "Trip") (id . 10) (chatType . ,type) (selfInGroup . t)
-                                     (contactIds . ,members)))
+            ("get_full_chat_by_id"
+             (if (equal type "Group")
+                 `((name . "Trip") (id . 10) (chatType . "Group") (selfInGroup . t) (color . "#aa3300")
+                   (profileImage . ,image) (contactIds . ,members))
+               '((name . "Alice") (id . 10) (chatType . "Single") (color . "#aa3300") (canSend . t)
+                 (contactIds . (11)))))
             ("get_message_ids" nil)
+            ("get_chat_description" "Two days in the hills,\nback on Sunday")
+            ("get_contact" '((id . 11) (displayName . "Alice") (status . "Hiking and tea")
+                             (freshness . "RecentlySeen")))
+            ("get_chatlist_entries" (and (eql (nth 3 params) 11) '(10 30)))
+            ("get_chatlist_items_by_entries"
+             '((\10 . ((kind . "ChatListItem") (id . 10) (name . "Alice") (summaryText2 . "hi")))
+               (\30 . ((kind . "ChatListItem") (id . 30) (name . "Choir") (summaryText2 . "la la")))))
             ("get_contacts_by_ids"
              (cl-loop for id across (nth 1 params)
                       collect (cons (intern (number-to-string id))
@@ -966,40 +977,135 @@ the summary with them, as core writes it."
                                       (12 '((id . 12) (displayName . "Robo") (color . "#0033aa") (isKeyContact . t)
                                             (isBot . t)))))))
             ("remove_contact_from_chat" (setq members (delete (nth 2 params) members)) nil)
-            ("create_chat_by_contact_id" 44)))
-      (cl-letf (((symbol-function 'y-or-n-p) (lambda (_) answer))
-                ((symbol-function 'deltachat-open-chat) (lambda (a c) (setq opened (list a c)))))
+            ("create_chat_by_contact_id" 44)
+            ("get_chat_securejoin_qr_code"
+             (if (equal type "Group") "https://i.delta.chat/#trip" (error "Can't generate SecureJoin QR code")))
+            ("get_chat_securejoin_qr_code_svg"
+             '("https://i.delta.chat/#trip" "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"10\" height=\"10\"/>"))))
+      (cl-letf (((symbol-function 'y-or-n-p) (lambda (prompt) (setq asked prompt) answer))
+                ((symbol-function 'deltachat-open-chat) (lambda (a c) (setq opened (list a c))))
+                (deltachat-open-file-function (lambda (file) (push file files))))
         (let ((chat (deltachat--chat-buffer 1 10 t)))
           (unwind-protect
               (progn
-                (should (eq (lookup-key deltachat-chat-mode-map (kbd "C-c C-n")) #'deltachat-members))
-                (let ((buf (with-current-buffer chat (deltachat-members))))
+                (should (eq (lookup-key deltachat-chat-mode-map (kbd "C-c C-n")) #'deltachat-chat-profile))
+                (should-not (fboundp 'deltachat-members))
+                (let ((buf (with-current-buffer chat (deltachat-chat-profile))))
                   (with-current-buffer buf
-                    (should (equal (buffer-name) "*dc members: Trip*"))
-                    (should (equal (mapcar #'car tabulated-list-entries) '(1 11 12)))
-                    (should (string-match-p "Me" (buffer-string)))
+                    (should (equal (buffer-name) "*dc profile: Trip*"))
+                    ;; the image, name, subtitle and description, then the members
+                    (should (string-match-p
+                             "\\`\\[image\\]\nTrip\n3 members\n\nTwo days in the hills,\nback on Sunday\n\nMembers\n"
+                             (buffer-string)))
                     (should (string-match-p "Alice +Seen today" (buffer-string)))
                     (should (string-match-p "Robo +bot" (buffer-string)))
-                    ;; RET opens the chat with the member
+                    ;; the cursor goes onto the lines over the members, RET on the image opens it
                     (goto-char (point-min))
+                    (should (equal (tabulated-list-get-id) '(:top avatar)))
+                    (deltachat-chat-profile-open)
+                    (should (equal files '("/blobs/trip.png")))
+                    (forward-line 1)
+                    (should (tabulated-list-get-id))
+                    (should-error (deltachat-chat-profile-remove) :type 'user-error)
+                    ;; i shows a member's profile, RET opens the chat with the member
                     (search-forward "Alice")
-                    (deltachat-members-open)
+                    (should (eq (lookup-key deltachat-chat-profile-mode-map "i") #'deltachat-contact-profile))
+                    (with-current-buffer (deltachat-contact-profile)
+                      (should (equal (buffer-name) "*dc profile: Alice*"))
+                      (should (string-match-p "\\`Alice\nSeen recently\n\nHiking and tea\n" (buffer-string)))
+                      (kill-buffer))
+                    (set-buffer buf)
+                    (deltachat-chat-profile-open)
                     (should (equal opened '(1 44)))
                     ;; d removes, after asking, and the list follows
                     (goto-char (point-min))
                     (search-forward "Robo")
-                    (deltachat-members-remove)
+                    (deltachat-chat-profile-remove)
                     (should (equal (nthcdr 1 (assoc "remove_contact_from_chat" calls)) '(1 10 12)))
-                    (should (equal (mapcar #'car tabulated-list-entries) '(1 11)))
+                    (should (string-match-p "2 members" (buffer-string)))
+                    (should-not (string-match-p "Robo" (buffer-string)))
                     ;; not myself: that is leaving
                     (goto-char (point-min))
-                    (should-error (deltachat-members-remove) :type 'user-error)
+                    (search-forward "Me  ")
+                    (should (eql (tabulated-list-get-id) 1))
+                    (should-error (deltachat-chat-profile-remove) :type 'user-error)
+                    ;; d on a region removes its members, all after one question, but me
+                    (setq members (list 1 11 12) calls nil)
+                    (deltachat-chat-profile-refresh)
+                    (goto-char (point-min))
+                    (search-forward "Me  ")
+                    (set-mark (point))
+                    (search-forward "Robo")
+                    (activate-mark)
+                    (deltachat-chat-profile-remove)
+                    (should (equal asked "Remove Alice, Robo from this chat? "))
+                    (should (equal (seq-filter (lambda (c) (equal (car c) "remove_contact_from_chat")) (reverse calls))
+                                   '(("remove_contact_from_chat" 1 10 11) ("remove_contact_from_chat" 1 10 12))))
+                    (should-not (use-region-p))
+                    (should (equal (seq-filter #'integerp (mapcar #'car tabulated-list-entries)) '(1)))
+                    ;; a region of only me removes nobody
+                    (goto-char (point-min))
+                    (search-forward "Me  ")
+                    (set-mark (line-beginning-position))
+                    (activate-mark)
+                    (should-error (deltachat-chat-profile-remove) :type 'user-error)
+                    (deactivate-mark)
+                    ;; without an image and a display for one, the name is on top
+                    (setq image nil)
+                    (deltachat-chat-profile-refresh)
+                    (should (string-match-p "\\`Trip\n" (buffer-string)))
+                    (goto-char (point-min))
+                    (deltachat-chat-profile-open)
+                    (should (equal files '("/blobs/trip.png")))
+                    ;; I shows the invite QR code
+                    (should (eq (lookup-key deltachat-chat-profile-mode-map "I") #'deltachat-chat-profile-invite-link))
+                    (with-current-buffer (deltachat-chat-profile-invite-link)
+                      (should (equal (buffer-name) "*dc invite: Trip*"))
+                      (should (string-match-p "Scan this to join Trip" (buffer-string)))
+                      (kill-buffer))
                     (kill-buffer)))
-                ;; a one-to-one chat has no member list
+                ;; a one-to-one chat: the contact's bio, then the chats in common
                 (setq type "Single")
-                (with-current-buffer chat (deltachat--load-info)
-                  (should-error (deltachat-members) :type 'user-error)))
+                (with-current-buffer chat
+                  (deltachat--load-info)
+                  (with-current-buffer (deltachat-chat-profile)
+                    (should (string-match-p
+                             "\\`Alice\nSeen recently\n\nHiking and tea\n\nChats in common\n.*Alice +hi\n.*Choir +la la\n\\'"
+                             (buffer-string)))
+                    (should-error (deltachat-chat-profile-remove) :type 'user-error)
+                    (should-error (deltachat-chat-profile-add) :type 'user-error)
+                    (should-error (deltachat-chat-profile-invite-link) :type 'user-error)
+                    (goto-char (point-min))
+                    (search-forward "Choir")
+                    (should-error (deltachat-contact-profile) :type 'user-error)
+                    (deltachat-chat-profile-open)
+                    (should (equal opened '(1 30)))
+                    ;; q closes the profile, not only its window
+                    (should (eq (lookup-key deltachat-chat-profile-mode-map "q") #'deltachat-close))
+                    (let ((profile (current-buffer)))
+                      (deltachat-close)
+                      (should-not (buffer-live-p profile))))))
             (let ((deltachat--process nil)) (kill-buffer chat))))))))
+
+(ert-deftest deltachat-test-q-closes-the-buffer ()
+  ;; every buffer but the chat list, which holds the connection, and the chats
+  (dolist (map (list deltachat-pinned-mode-map deltachat-found-mode-map
+                     deltachat-relays-mode-map deltachat-proxies-mode-map deltachat-config-mode-map
+                     deltachat-qr-mode-map deltachat-app-store-mode-map deltachat-contact-pick-mode-map
+                     deltachat-chat-profile-mode-map deltachat-media-mode-map
+                     deltachat-reactions-mode-map deltachat-picker-mode-map))
+    (should (eq (lookup-key map "q") #'deltachat-close)))
+  ;; the search inherits it from the pinned messages
+  (with-temp-buffer (deltachat-search-mode) (should (eq (key-binding "q") #'deltachat-close)))
+  (should-not (eq (lookup-key deltachat-list-mode-map "q") #'deltachat-close))
+  (let ((buf (deltachat--with-text-buffer "*dc test text*" (insert "hi"))))
+    (with-current-buffer buf
+      (should (eq (key-binding "q") #'deltachat-close))
+      (deltachat-close))
+    (should-not (buffer-live-p buf)))
+  (let ((buf (deltachat--show-error "no network")))
+    (should (eq (with-current-buffer buf (key-binding "q")) #'deltachat-close))
+    (kill-buffer buf)))
 
 (ert-deftest deltachat-test-add-members-with-a-picker ()
   (let ((members '(1 11)))
@@ -1021,10 +1127,10 @@ the summary with them, as core writes it."
               ("add_contact_to_chat" (setq members (append members (list (nth 2 params)))) nil))))
       (let ((chat (deltachat--chat-buffer 1 10 t)))
         (unwind-protect
-            (let ((members-buf (with-current-buffer chat (deltachat-members))))
-              (with-current-buffer members-buf
-                (should (eq (lookup-key deltachat-members-mode-map "a") #'deltachat-members-add))
-                (let ((picker (deltachat-members-add)))
+            (let ((profile (with-current-buffer chat (deltachat-chat-profile))))
+              (with-current-buffer profile
+                (should (eq (lookup-key deltachat-chat-profile-mode-map "a") #'deltachat-chat-profile-add))
+                (let ((picker (deltachat-chat-profile-add)))
                   (with-current-buffer picker
                     (should (equal (buffer-name) "*dc add to: Choir*"))
                     ;; only contacts not in the chat yet
@@ -1044,9 +1150,9 @@ the summary with them, as core writes it."
                   (should-not (buffer-live-p picker)))
                 (should (equal (cl-remove-if-not (lambda (c) (equal (car c) "add_contact_to_chat")) (reverse calls))
                                '(("add_contact_to_chat" 1 10 12) ("add_contact_to_chat" 1 10 13))))
-                (should (equal (mapcar #'car tabulated-list-entries) '(1 11 12 13)))
-                ;; without marks, RET adds the contact at point; nobody left means no picker
-                (should-error (deltachat-members-add) :type 'user-error)
+                (should (equal (seq-filter #'integerp (mapcar #'car tabulated-list-entries)) '(1 11 12 13)))
+                ;; nobody left means no picker
+                (should-error (deltachat-chat-profile-add) :type 'user-error)
                 (kill-buffer)))
           (let ((deltachat--process nil)) (kill-buffer chat)))))))
 
@@ -1861,7 +1967,18 @@ the typing before and after it alike."
             (should (string-match-p "Bo" mode-name))
             (deltachat-list-search "")
             (should (equal (mapcar #'car tabulated-list-entries) '((1 . 10) (1 . 11))))
-            (should (eq (nth 3 (assoc "get_chatlist_entries" calls)) :null)))
+            (should (eq (nth 3 (assoc "get_chatlist_entries" calls)) :null))
+            ;; q ends a search and stays in the list; only then it hides the list
+            (should (eq (lookup-key deltachat-list-mode-map "q") #'deltachat-list-quit))
+            (deltachat-list-search "Bo")
+            (set-window-buffer (selected-window) buf)
+            (deltachat-list-quit)
+            (should (equal (mapcar #'car tabulated-list-entries) '((1 . 10) (1 . 11))))
+            (should-not (string-match-p "Bo" mode-name))
+            (should (eq (window-buffer) buf))
+            (deltachat-list-quit)
+            (should-not (eq (window-buffer) buf))
+            (should (buffer-live-p buf)))
         (kill-buffer buf)))))
 
 (ert-deftest deltachat-test-archived-chats ()
@@ -1936,7 +2053,10 @@ the typing before and after it alike."
                      ;; core puts me last with DC_GCL_ADD_SELF
                      (when (and (eql (nth 1 params) 2) (eq (nth 2 params) :null))
                        '(((id . 1) (displayName . "Me") (color . "#123456") (address . "me@x")))))))
-          ("create_chat_by_contact_id" (should (equal params '(1 11))) 33)))
+          ("create_chat_by_contact_id" (should (equal params '(1 11))) 33)
+          ("get_contact" '((id . 11) (displayName . "Alice") (status . "Hiking and tea")
+                           (freshness . "RecentlySeen")))
+          ("get_chatlist_entries" nil)))
     (let (opened)
       (cl-letf (((symbol-function 'deltachat-start) #'ignore)
                 ((symbol-function 'deltachat-open-chat) (lambda (a c) (setq opened (list a c)))))
@@ -1959,13 +2079,30 @@ the typing before and after it alike."
                 (goto-char (point-min))
                 (search-forward "Alice")
                 (should (equal (plist-get (get-text-property (1- (point)) 'face) :foreground) "#aa3300"))
+                ;; i shows the contact's profile, without a chat with it
+                (should (eq (lookup-key deltachat-contacts-mode-map "i") #'deltachat-contact-profile))
+                (with-current-buffer (deltachat-contact-profile)
+                  (should (equal (buffer-name) "*dc profile: Alice*"))
+                  (should (string-match-p "\\`Alice\nSeen recently\n\nHiking and tea\n\nNo chats in common\n\\'"
+                                          (buffer-string)))
+                  (should (equal (cdr (assoc "get_chatlist_entries" calls)) '(1 :null :null 11)))
+                  (should-not (assoc "create_chat_by_contact_id" calls))
+                  (kill-buffer))
                 ;; RET opens the chat with the contact
                 (deltachat-contacts-open)
                 (should (equal opened '(1 33)))
                 ;; / searches
                 (deltachat-contacts-search "rob")
                 (should (equal (mapcar #'car tabulated-list-entries) '((1 . 12))))
-                (should (string-match-p "rob" mode-name)))
+                (should (string-match-p "rob" mode-name))
+                ;; q ends the search, and with all shown closes the list
+                (should (eq (lookup-key deltachat-contacts-mode-map "q") #'deltachat-contacts-quit))
+                (deltachat-contacts-quit)
+                (should (equal (mapcar #'car tabulated-list-entries) '((1 . 11) (1 . 12) (1 . 1))))
+                (should-not (string-match-p "rob" mode-name))
+                (should (buffer-live-p buf))
+                (deltachat-contacts-quit)
+                (should-not (buffer-live-p buf)))
             (kill-buffer buf)))))))
 
 (ert-deftest deltachat-test-blocked-contacts ()
@@ -2121,6 +2258,7 @@ the typing before and after it alike."
                                     `((kind . "ChatListItem") (id . ,id) (freshMessageCounter . 0)
                                       ,@(alist-get id chats)))))
             ("get_full_chat_by_id" (alist-get (nth 1 params) chats))
+            ("get_basic_chat_info" (alist-get (nth 1 params) chats))
             ("get_chat_securejoin_qr_code"
              ;; core refuses chats that have no invite, like one-to-one chats
              (if (equal (alist-get 'chatType (alist-get (nth 1 params) chats)) "Group")
@@ -2146,8 +2284,17 @@ the typing before and after it alike."
                   (should (eq (lookup-key (current-local-map) "w") #'deltachat-qr-copy))
                   (deltachat-qr-copy)
                   (should (equal (car kill-ring) "https://i.delta.chat/#chat10"))
-                  (deltachat-qr-quit))
+                  (deltachat-close))
                 (should-not (buffer-live-p qr)))
+              (set-buffer buf)
+              ;; v: the chat's profile
+              (should (eq (lookup-key deltachat-list-mode-map "v") #'deltachat-list-chat-profile))
+              (goto-char (point-min))
+              (with-current-buffer (deltachat-list-chat-profile)
+                (should (equal (buffer-name) "*dc profile: Trip*"))
+                (should (string-match-p "^Trip$" (buffer-string)))
+                (should (equal (list deltachat--account deltachat--chat) '(1 10)))
+                (kill-buffer))
               (set-buffer buf)
               ;; i: the profile's own
               (should (eq (lookup-key deltachat-list-mode-map "i") #'deltachat-list-invite))
@@ -2221,8 +2368,8 @@ the typing before and after it alike."
       (cl-letf (((symbol-function 'read-multiple-choice) (lambda (_p choices &rest _) (assq answer choices)))
                 ((symbol-function 'read-string) (lambda (&rest _) name))
                 ((symbol-function 'deltachat-open-chat) (lambda (a c) (setq opened (list a c)) (current-buffer)))
-                ((symbol-function 'deltachat-members) (lambda () (current-buffer)))
-                ((symbol-function 'deltachat-members-add) (lambda () (setq picked t))))
+                ((symbol-function 'deltachat-chat-profile) (lambda () (current-buffer)))
+                ((symbol-function 'deltachat-chat-profile-add) (lambda () (setq picked t))))
         (should (eq (lookup-key deltachat-list-mode-map "n") #'deltachat-new-chat))
         ;; a group, then the picker to add members
         (setq answer ?g name "  Book club ")
@@ -2345,6 +2492,7 @@ the typing before and after it alike."
         (delete-file file)))))
 
 (ert-deftest deltachat-test-chat-list-grouped-by-profile ()
+  (let ((fresh 2) closed)
   (deltachat-test--with-server
       (lambda (method params)
         (pcase method
@@ -2357,7 +2505,9 @@ the typing before and after it alike."
            (cl-loop for id across (nth 1 params)
                     collect (cons (intern (number-to-string id))
                                   `((kind . "ChatListItem") (id . ,id) (name . ,(format "chat %d" id))
-                                    (freshMessageCounter . ,(if (eql id 11) 2 0))))))))
+                                    (freshMessageCounter . ,(if (eql id 11) fresh 0))))))
+          ("marknoticed_all_chats" (setq fresh 0) nil)))
+    (cl-letf (((symbol-function 'notifications-close-notification) (lambda (id) (push id closed))))
     (let ((buf (get-buffer-create "*deltachat*")))
       (unwind-protect
           (with-current-buffer buf
@@ -2404,8 +2554,22 @@ the typing before and after it alike."
             (deltachat-list-toggle-all-profiles)
             (should (string-match-p "\\`▾ Work.*\n.*chat 10.*\n.*chat 11.*\n▾ Home.*\n.*chat 20" (buffer-string)))
             ;; the same in the contact list
-            (should (eq (lookup-key deltachat-contacts-mode-map (kbd "<backtab>")) #'deltachat-list-toggle-all-profiles)))
-        (kill-buffer buf)))))
+            (should (eq (lookup-key deltachat-contacts-mode-map (kbd "<backtab>")) #'deltachat-list-toggle-all-profiles))
+            ;; r on a header marks all chats of its profile read, with their notifications
+            (let ((deltachat--dbus t))
+              (puthash '(1 . 11) 7 deltachat--notifications)
+              (puthash '(2 . 20) 8 deltachat--notifications)
+              (setq deltachat--activity (list (cons '(1 . 11) (cons "chat 11" 2)) (cons '(2 . 20) (cons "chat 20" 1))))
+              (goto-char (point-min))
+              (deltachat-list-toggle-read)
+              (should (equal (cdr (assoc "marknoticed_all_chats" calls)) '(1)))
+              (should (equal closed '(7)))
+              (should (equal (mapcar #'car deltachat--activity) '((2 . 20))))
+              (should (string-match-p "\\`▾ Work +2 chats\n" (buffer-string)))
+              (should (equal (tabulated-list-get-id) '(:profile 1)))
+              (clrhash deltachat--notifications)
+              (setq deltachat--activity nil)))
+        (kill-buffer buf)))))))
 
 (ert-deftest deltachat-test-profile-relays-and-deletion ()
   (let ((accounts '(1 2)) answer asked)
@@ -3282,6 +3446,8 @@ server touches; deltachat.el keeps its own things next to it."
       (cl-letf (((symbol-function 'display-images-p) #'always)
                 ((symbol-function 'image-type-available-p) #'always)
                 ;; a terminal Emacs draws no images
+                ((symbol-function 'deltachat--avatar-image)
+                 (lambda (lines &rest args) (propertize "  " 'display `(image :type svg :lines ,lines ,@args))))
                 ((symbol-function 'deltachat--list-avatar)
                  (lambda (item) (propertize "  " 'display `(image :type svg :file ,(alist-get 'avatarPath item)
                                                                  :name ,(alist-get 'name item)))))
@@ -3295,17 +3461,24 @@ server touches; deltachat.el keeps its own things next to it."
                         (let ((image (text-property-search-forward 'display nil (lambda (_ v) (eq (car-safe v) 'image)))))
                           (and image (< (prop-match-end image) end) (cdr (prop-match-value image)))))))
             (unwind-protect
-                (let ((members (with-current-buffer chat (deltachat-members))))
+                (let ((members (with-current-buffer chat (deltachat-chat-profile))))
                   (with-current-buffer members
+                    ;; the chat's letter on its color, five lines high, over the members
+                    (goto-char (point-min))
+                    (should (equal (tabulated-list-get-id) '(:top avatar)))
+                    (should (equal (plist-get (cdr (get-text-property (point) 'display)) :letter) "T"))
+                    (should (equal (plist-get (cdr (get-text-property (point) 'display)) :lines) 5))
+                    ;; a drawn letter is no file to open
+                    (should-error (deltachat-chat-profile-open) :type 'user-error)
                     (should (equal (car (aref tabulated-list-format 0)) ""))
                     (should (equal (plist-get (avatar-before "Alice") :file) "/blobs/alice.png"))
-                    (should (equal (plist-get (avatar-before "Me") :name) "Me"))
+                    (should (equal (plist-get (avatar-before "Me  ") :name) "Me"))
                     ;; d still names the member, past the image column
                     (goto-char (point-min))
                     (search-forward "Alice")
-                    (deltachat-members-remove)
+                    (deltachat-chat-profile-remove)
                     (should (string-match-p "Remove Alice from" asked))
-                    (with-current-buffer (deltachat-members-add)
+                    (with-current-buffer (deltachat-chat-profile-add)
                       (should (equal (plist-get (avatar-before "Bob") :name) "Bob"))
                       ;; added, Bob is named, not his image
                       (goto-char (point-min))
@@ -4833,9 +5006,13 @@ core has them ready."
       (let ((buf (deltachat--chat-buffer 1 10 t)))
         (unwind-protect
             (with-current-buffer buf
-              (should (eq (lookup-key deltachat-chat-mode-map (kbd "C-c M-k")) #'deltachat-encryption-info))
+              ;; E in the chat's profile, no longer a key of the chat
+              (should-not (lookup-key deltachat-chat-mode-map (kbd "C-c M-k")))
+              (should (eq (lookup-key deltachat-chat-profile-mode-map "E") #'deltachat-chat-profile-encryption-info))
               (should (eq (lookup-key deltachat-contacts-mode-map "E") #'deltachat-contacts-encryption-info))
-              (with-current-buffer (deltachat-encryption-info)
+              (with-current-buffer (let ((profile (deltachat-chat-profile)))
+                                     (prog1 (with-current-buffer profile (deltachat-chat-profile-encryption-info))
+                                       (kill-buffer profile)))
                 (should (equal (buffer-name) "*dc encryption: Bob*"))
                 (should (string-match-p "AAAA BBBB" (buffer-string)))
                 ;; the relay, never the address
@@ -4846,21 +5023,24 @@ core has them ready."
               ;; in a group, its members', addresses cut to their relays
               (setq type "Group")
               (deltachat--load-info)
-              (with-current-buffer (deltachat-encryption-info)
+              (with-current-buffer (let ((profile (deltachat-chat-profile)))
+                                     (prog1 (with-current-buffer profile (deltachat-chat-profile-encryption-info))
+                                       (kill-buffer profile)))
                 (should (string-match-p "^Carol (other.example):\nCCCC DDDD" (buffer-string)))
                 (should-not (string-match-p "carol9\\|bob123" (buffer-string)))
                 (kill-buffer))
               ;; E in every list of contacts: the members here
-              (dolist (map (list deltachat-members-mode-map deltachat-picker-mode-map
+              (dolist (map (list deltachat-picker-mode-map
                                  deltachat-contact-pick-mode-map deltachat-reactions-mode-map))
                 (should (eq (lookup-key map "E") #'deltachat-contacts-encryption-info)))
+              (should (eq (lookup-key deltachat-chat-profile-mode-map "E") #'deltachat-chat-profile-encryption-info))
               (with-temp-buffer
-                (deltachat-members-mode)
+                (deltachat-chat-profile-mode)
                 (setq deltachat--account 1)
                 (setq tabulated-list-format [("Member" 10 nil)] tabulated-list-entries '((11 ["Bob"])))
                 (tabulated-list-init-header) (tabulated-list-print)
                 (goto-char (point-min))
-                (with-current-buffer (deltachat-contacts-encryption-info)
+                (with-current-buffer (deltachat-chat-profile-encryption-info)
                   (should (string-match-p "AAAA BBBB" (buffer-string)))
                   (kill-buffer))))
           (let ((deltachat--process nil)) (kill-buffer buf)))))))
