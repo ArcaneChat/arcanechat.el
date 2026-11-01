@@ -816,6 +816,13 @@ the summary with them, as core writes it."
             (should-not (string-match-p "<image" (with-temp-buffer (svg-print drawn) (buffer-string))))))
       (delete-file avatar))))
 
+(ert-deftest deltachat-test-the-files-that-come-with-it ()
+  ;; the helper, the calls app and the map lie next to deltachat.el
+  (dolist (name '("deltachat-webxdc.py" "deltachat-call.html" "maps.xdc"))
+    (should (equal (deltachat--file name) (expand-file-name name deltachat--dir))))
+  (let ((err (should-error (deltachat--file "nothing-like-this.py") :type 'user-error)))
+    (should (string-match-p "not next to deltachat.el" (error-message-string err)))))
+
 (ert-deftest deltachat-test-drop-a-file-into-a-chat ()
   (defvar deltachat-test--msgs)
   (let ((deltachat-test--msgs (list (deltachat-test--msg 1)))
@@ -3991,8 +3998,10 @@ server touches; deltachat.el keeps its own things next to it."
                 (should (processp app))
                 (let ((command (plist-get started :command)))
                   (should (equal (car command) "/usr/bin/python3"))
-                  (should (equal (with-temp-buffer (insert-file-contents (nth 1 command)) (buffer-string))
-                                 deltachat--webxdc-helper))
+                  ;; the helper that comes with deltachat.el, next to it
+                  (should (equal (nth 1 command) (expand-file-name "deltachat-webxdc.py" deltachat--dir)))
+                  (should (file-equal-p (file-name-directory (nth 1 command))
+                                        (file-name-directory (locate-library "deltachat"))))
                   (should (equal (nth 2 command) "/blobs/poll.xdc"))
                   (let ((config (json-parse-string (nth 3 command) :object-type 'alist)))
                     (should (equal (alist-get 'selfAddr config) "abc@x"))
@@ -4076,7 +4085,8 @@ server touches; deltachat.el keeps its own things next to it."
                 (deltachat-start-call nil)
                 (pcase-let ((`(,name ,file ,config ,on-line ,_ ,proc) (car windows)))
                   (should (equal name "dc-call Alice"))
-                  (should (equal (with-temp-buffer (insert-file-contents file) (buffer-string)) deltachat--calls-app))
+                  (should (equal file (expand-file-name "deltachat-call.html" deltachat--dir)))
+                  (should (string-match-p "version: v0.12.1" (with-temp-buffer (insert-file-contents file) (buffer-string))))
                   (should (equal (alist-get 'mode config) "call"))
                   ;; a call keeps nothing: no storage, no folder for it
                   (should-not (assq 'storage config))
@@ -5273,7 +5283,7 @@ core has them ready."
               (with-current-buffer buf
                 (should (eq (lookup-key deltachat-chat-mode-map (kbd "C-c M-l")) #'deltachat-open-map))
                 (deltachat-open-map)
-                ;; the embedded maps app becomes the profile's map, once
+                ;; maps.xdc, next to deltachat.el, becomes the profile's map, once
                 (should (string-prefix-p "PK" integration))
                 (should (equal version deltachat--maps-version))
                 (should (equal (cdr (assoc "init_webxdc_integration" calls)) '(1 10)))

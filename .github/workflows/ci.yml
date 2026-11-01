@@ -19,6 +19,7 @@ jobs:
         with:
           version: ${{ matrix.emacs }}
       - run: make compile test
+      - run: make clean package-test
 
   e2e:
     name: end-to-end tests, Emacs ${{ matrix.emacs }}

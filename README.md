@@ -4,7 +4,10 @@
 It starts `deltachat-rpc-server` from [chatmail/core](https://github.com/chatmail/core)
 as a subprocess on an accounts directory, shows the chats of its profiles in a list,
 and opens one buffer per chat: type after the prompt, RET sends.
-It is one file and needs no other Emacs packages.
+It needs no other Emacs packages. Besides `deltachat.el` it has three files that
+must lie next to it: `deltachat-webxdc.py`, the Python program that runs apps, calls
+and voice recording in windows of their own; `deltachat-call.html`, the calls web app
+of Delta Chat; and `maps.xdc`, the maps app. Every way of installing below keeps them.
 
 
 ## Install
@@ -16,11 +19,7 @@ It is one file and needs no other Emacs packages.
     or take a binary from the [core releases](https://github.com/chatmail/core/releases).
     It needs deltachat-rpc-server 2.65.0 or later.
 
-2.  Install the package from the file:
-
-        M-x package-install-file RET /path/to/deltachat.el RET
-
-    or put the file on the `load-path` and `(require 'deltachat)`.
+2.  Install the package in one of the ways under "Ways to install" below.
 
 3.  Nothing more is needed when `deltachat-rpc-server` is on the `PATH`
     (the `exec-path` of Emacs): the first `M-x deltachat` asks for the directory
@@ -40,6 +39,51 @@ It is one file and needs no other Emacs packages.
     `thumbnails`, and what apps store (`webxdc`). Calls keep nothing.
     An accounts directory can be open in one process only,
     so Emacs needs one of its own, not the one Delta Chat Desktop uses.
+
+### Ways to install
+
+Replace `URL` with the address of this repository.
+
+Straight from the repository, without cloning by hand:
+
+- Emacs 29 or later:
+
+      M-x package-vc-install RET URL RET
+
+  `M-x package-vc-upgrade` updates it later.
+- Emacs 30 or later, in the init file:
+
+  ```elisp
+  (use-package deltachat :vc (:url "URL"))
+  ```
+- With straight.el or elpaca, naming the files that go with it:
+
+  ```elisp
+  (straight-use-package
+   '(deltachat :type git :repo "URL" :files ("*.el" "*.py" "*.html" "*.xdc")))
+  (elpaca (deltachat :repo "URL" :files ("*.el" "*.py" "*.html" "*.xdc")))
+  ```
+
+From a clone (`git clone URL ~/src/deltachat-emacs`):
+
+- Emacs 29 or later, as a package that the clone stays the source of; `git pull`
+  there updates it:
+
+      C-u M-x package-vc-install-from-checkout RET ~/src/deltachat-emacs RET deltachat RET
+
+  `C-u` lets it be named `deltachat`, not after the directory. In Emacs 31 this
+  command is marked obsolete in favour of its user Lisp directory, and still works.
+- Emacs 31 or later: `M-x package-install-file RET ~/src/deltachat-emacs/ RET`.
+  (Emacs 28 to 30 copy only the .el files of a directory, so not there.)
+- Any Emacs, as a package file: `make package` in the clone makes
+  `deltachat-0.1.0.tar`, which `M-x package-install-file` installs with all its files.
+  That .tar can also be handed to others, who need no clone.
+- Any Emacs, without the package manager, in the init file:
+
+  ```elisp
+  (add-to-list 'load-path "~/src/deltachat-emacs")
+  (require 'deltachat)
+  ```
 
 `M-x deltachat` starts the server and shows the chat list. To get to the chat list
 from anywhere, a key of its own in the init file helps; `C-c` and a letter are the
@@ -278,7 +322,7 @@ its text, as in a chat, so `C-s` finds an app by its name or the first line of i
 description.
 
 The map (`C-c M-l`) is the maps app of https://github.com/deltachat/maps
-(MPL-2.0), commit a1d6d76, built into deltachat.el and handed to core as its webxdc integration,
+(MPL-2.0), commit a1d6d76, shipped as `maps.xdc` next to deltachat.el and handed to core as its webxdc integration,
 so it shows the locations shared in the chat; a place picked on it (right click,
 a label, Send) goes to the chat as a location message. Unlike any other app it
 gets the internet, for the OpenStreetMap tiles, since core marks it so.
@@ -291,7 +335,7 @@ window shows how long it runs, Pause leaves out what comes until Resume, Send se
 to, if any), Cancel or closing the window throws it away.
 
 `C-c M-c` in a chat calls its contact, with the camera or audio only, in a window of
-the same kind, running the calls web app of Delta Chat (embedded, v0.12.1), the
+the same kind, running the calls web app of Delta Chat (`deltachat-call.html`, v0.12.1), the
 same screens other clients show. An incoming call in a chat and a profile that are
 not muted opens its window, ringing, to answer or decline; `deltachat-call-windows`
 set to nil leaves that to RET on the call message, which answers a ringing call.
