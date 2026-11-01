@@ -32,7 +32,7 @@ jobs:
     env:
       # a chatmail relay that makes profiles for anyone, as core's CI uses;
       # a second one, for the tests of several relays, is left out
-      RELAY: ${{ vars.DELTACHAT_TEST_RELAY || 'ci-chatmail.testrun.org' }}
+      RELAY: ${{ vars.ARCANECHAT_TEST_RELAY || 'ci-chatmail.testrun.org' }}
     steps:
       - uses: actions/checkout@v7
       - uses: purcell/setup-emacs@v8.0

@@ -3,13 +3,13 @@
 ;;; Commentary:
 
 ;; Run in a D-Bus session of its own, as `make notify' does.  It logs every
-;; notification to the file in $DELTACHAT_NOTIFY_LOG and clicks the first one.
+;; notification to the file in $ARCANECHAT_NOTIFY_LOG and clicks the first one.
 
 ;;; Code:
 
 (require 'dbus)
 
-(defvar notify-service-log (getenv "DELTACHAT_NOTIFY_LOG"))
+(defvar notify-service-log (getenv "ARCANECHAT_NOTIFY_LOG"))
 (defvar notify-service-next-id 0)
 (defvar notify-service-clicked nil)
 

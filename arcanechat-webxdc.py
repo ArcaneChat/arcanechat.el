@@ -1,10 +1,10 @@
-# deltachat-webxdc.py -- runs one webxdc app or call of deltachat.el in a window.
+# arcanechat-webxdc.py -- runs one webxdc app or call of arcanechat.el in a window.
 #
-# Started by Emacs as: python deltachat-webxdc.py FILE CONFIG-JSON
+# Started by Emacs as: python arcanechat-webxdc.py FILE CONFIG-JSON
 # FILE is the app, a .xdc, or with mode call in CONFIG the calls web app,
 # one .html file, which gets WebRTC, the camera and the microphone; with
 # mode record, FILE is where a voice message is recorded to, as AAC in .m4a,
-# which every Delta Chat plays; with mode thumbs, it reads lines with a
+# which every Delta Chat client plays; with mode thumbs, it reads lines with a
 # src and a dst from stdin and writes a square thumbnail of each image src
 # to dst.
 # It shows the app in a sandboxed Qt WebEngine view: the files come from
@@ -632,7 +632,7 @@ def main():
     # all of them as one python3 (WM_CLASS on X11, the app id on Wayland)
     name = config.get('name') or config['title']
     QApplication.setApplicationName(name)
-    app_id = 'deltachat-' + ''.join(c if c.isalnum() else '-' for c in name.lower())
+    app_id = 'arcanechat-' + ''.join(c if c.isalnum() else '-' for c in name.lower())
     QApplication.setDesktopFileName(app_id)
     # the Chromium switches go on the command line, where Qt WebEngine reads
     # them; the first word is the program, the first part of WM_CLASS

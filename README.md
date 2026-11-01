@@ -1,12 +1,13 @@
-# deltachat.el: Delta Chat in Emacs
+# arcanechat.el: ArcaneChat in Emacs
 
-`deltachat.el` is a [Delta Chat](https://delta.chat) client for Emacs 28.1 or later.
+`arcanechat.el` is an [ArcaneChat](https://arcanechat.me) client for Emacs 28.1 or later;
+like ArcaneChat it chats with every Delta Chat client.
 It starts `deltachat-rpc-server` from [chatmail/core](https://github.com/chatmail/core)
 as a subprocess on an accounts directory, shows the chats of its profiles in a list,
 and opens one buffer per chat: type after the prompt, RET sends.
-It needs no other Emacs packages. Besides `deltachat.el` it has three files that
-must lie next to it: `deltachat-webxdc.py`, the Python program that runs apps, calls
-and voice recording in windows of their own; `deltachat-call.html`, the calls web app
+It needs no other Emacs packages. Besides `arcanechat.el` it has three files that
+must lie next to it: `arcanechat-webxdc.py`, the Python program that runs apps, calls
+and voice recording in windows of their own; `arcanechat-call.html`, the calls web app
 of Delta Chat; and `maps.xdc`, the maps app. Every way of installing below keeps them.
 
 
@@ -22,20 +23,20 @@ of Delta Chat; and `maps.xdc`, the maps app. Every way of installing below keeps
 2.  Install the package in one of the ways under "Ways to install" below.
 
 3.  Nothing more is needed when `deltachat-rpc-server` is on the `PATH`
-    (the `exec-path` of Emacs): the first `M-x deltachat` asks for the directory
-    of deltachat.el, `deltachat-config-dir`, suggesting `~/.emacs.d/deltachat`,
+    (the `exec-path` of Emacs): the first `M-x arcanechat` asks for the directory
+    of arcanechat.el, `arcanechat-config-dir`, suggesting `~/.emacs.d/arcanechat`,
     and offers to save the answer
     (`y` saves, RET or `n` does not). Without the server on the `PATH`, or when
     `deltachat-rpc-server --version` fails there, it first asks where it is.
     To set either beforehand:
 
     ```elisp
-    (setq deltachat-rpc-server "~/.local/bin/deltachat-rpc-server"
-          deltachat-config-dir "~/.local/share/deltachat-emacs")
+    (setq arcanechat-rpc-server "~/.local/bin/deltachat-rpc-server"
+          arcanechat-config-dir "~/.local/share/arcanechat-emacs")
     ```
 
     The profiles go into `accounts` in it, which deltachat-rpc-server opens and
-    nothing else touches; deltachat.el keeps its own files next to it:
+    nothing else touches; arcanechat.el keeps its own files next to it:
     `thumbnails`, and what apps store (`webxdc`). Calls keep nothing.
     An accounts directory can be open in one process only,
     so Emacs needs one of its own, not the one Delta Chat Desktop uses.
@@ -54,84 +55,87 @@ Straight from the repository, without cloning by hand:
 - Emacs 30 or later, in the init file:
 
   ```elisp
-  (use-package deltachat :vc (:url "URL"))
+  (use-package arcanechat :vc (:url "URL"))
   ```
 - With straight.el or elpaca, naming the files that go with it:
 
   ```elisp
   (straight-use-package
-   '(deltachat :type git :repo "URL" :files ("*.el" "*.py" "*.html" "*.xdc")))
-  (elpaca (deltachat :repo "URL" :files ("*.el" "*.py" "*.html" "*.xdc")))
+   '(arcanechat :type git :repo "URL" :files ("*.el" "*.py" "*.html" "*.xdc")))
+  (elpaca (arcanechat :repo "URL" :files ("*.el" "*.py" "*.html" "*.xdc")))
   ```
 
-From a clone (`git clone URL ~/src/deltachat-emacs`):
+From a clone (`git clone URL ~/src/arcanechat.el`):
 
 - Emacs 29 or later, as a package that the clone stays the source of; `git pull`
   there updates it:
 
-      C-u M-x package-vc-install-from-checkout RET ~/src/deltachat-emacs RET deltachat RET
+      C-u M-x package-vc-install-from-checkout RET ~/src/arcanechat.el RET arcanechat RET
 
-  `C-u` lets it be named `deltachat`, not after the directory. In Emacs 31 this
+  `C-u` lets it be named `arcanechat`, not after the directory. In Emacs 31 this
   command is marked obsolete in favour of its user Lisp directory, and still works.
-- Emacs 31 or later: `M-x package-install-file RET ~/src/deltachat-emacs/ RET`.
+- Emacs 31 or later: `M-x package-install-file RET ~/src/arcanechat.el/ RET`.
   (Emacs 28 to 30 copy only the .el files of a directory, so not there.)
 - Any Emacs, as a package file: `make package` in the clone makes
-  `deltachat-0.1.0.tar`, which `M-x package-install-file` installs with all its files.
+  `arcanechat-0.1.0.tar`, which `M-x package-install-file` installs with all its files.
   That .tar can also be handed to others, who need no clone.
 - Any Emacs, without the package manager, in the init file:
 
   ```elisp
-  (add-to-list 'load-path "~/src/deltachat-emacs")
-  (require 'deltachat)
+  (add-to-list 'load-path "~/src/arcanechat.el")
+  (autoload 'arcanechat "arcanechat" "Start ArcaneChat." t)
   ```
 
-`M-x deltachat` starts the server and shows the chat list. To get to the chat list
+  The autoload loads arcanechat.el only on the first `M-x arcanechat`, so Emacs
+  starts as fast as without it; the package managers above set that up themselves.
+
+`M-x arcanechat` starts the server and shows the chat list. To get to the chat list
 from anywhere, a key of its own in the init file helps; `C-c` and a letter are the
 keys Emacs leaves to its users:
 
 ```elisp
-(global-set-key (kbd "C-c d") #'deltachat)
+(global-set-key (kbd "C-c a") #'arcanechat)
 ```
 
-In every buffer of deltachat.el, `?` (`C-c ?` in a chat, where `?` is typed) shows its
+In every buffer of arcanechat.el, `?` (`C-c ?` in a chat, where `?` is typed) shows its
 keys at the bottom of the frame, each with what it does, as magit does; the next key
 runs its command and closes them, `C-g` just closes them.
-`q` closes a buffer of deltachat.el for good, killing it, not only its window:
+`q` closes a buffer of arcanechat.el for good, killing it, not only its window:
 lists, profiles, QR codes, media, info texts; only the chat list stays, as below.
-The chat list buffer `*deltachat*` holds the connection, as ERC's server buffer does:
+The chat list buffer `*arcanechat*` holds the connection, as ERC's server buffer does:
 killing it asks whether to stop the running server, and so does killing Emacs.
-Either, or `M-x deltachat-quit`, stops the server cleanly;
-the chat list then says `stopped` in its mode line, and `M-x deltachat` starts it again.
-`C-u M-x deltachat` asks for deltachat-rpc-server and the directory of deltachat.el,
+Either, or `M-x arcanechat-quit`, stops the server cleanly;
+the chat list then says `stopped` in its mode line, and `M-x arcanechat` starts it again.
+`C-u M-x arcanechat` asks for deltachat-rpc-server and the directory of arcanechat.el,
 offering the ones set, and uses them for this session only, saving nothing: a way to
-open other profiles for a while. Delta Chat running on another directory is
+open other profiles for a while. ArcaneChat running on another directory is
 closed first, with its chats and apps, after asking.
 
 
 ## Updating
 
-`M-x package-install-file` on a newer `deltachat.el` replaces the running code in place:
-Delta Chat keeps running, open chats stay, and new commands and keys work at once.
+`M-x package-install-file` on a newer `arcanechat.el` replaces the running code in place:
+ArcaneChat keeps running, open chats stay, and new commands and keys work at once.
 `M-x revert-buffer` in a chat draws it anew with the new code, keeping what is typed;
 new chats are drawn with it anyway.
 
 ## After sleep
 
-When the machine wakes up, Delta Chat notices the gap in its 30 second timer
+When the machine wakes up, ArcaneChat notices the gap in its 30 second timer
 and tells core that the network may have changed, so it reconnects at once;
-`g` in the chat list and `M-x deltachat` do the same.
+`g` in the chat list and `M-x arcanechat` do the same.
 
 ## A profile for Emacs
 
-Emacs works with the profiles already in `accounts` in `deltachat-config-dir`.
+Emacs works with the profiles already in `accounts` in `arcanechat-config-dir`.
 To put one there:
 
-- `M-x deltachat-import-backup`: a backup file exported on another device
+- `M-x arcanechat-import-backup`: a backup file exported on another device
   (Settings, Chats, Export Backup). Emacs becomes a second device of that profile,
   and messages show on both.
-- `M-x deltachat-add-as-second-device`: the text of the QR code that
+- `M-x arcanechat-add-as-second-device`: the text of the QR code that
   "Add Second Device" on another device shows; the profile comes over the network.
-- `+` in the chat list, or `M-x deltachat-add-profile`: a new profile.
+- `+` in the chat list, or `M-x arcanechat-add-profile`: a new profile.
   It asks for an invite link or a relay code like `dcaccount:nine.testrun.org`
   (empty lets core take the chatmail relay that answers fastest), a name and an image.
 
@@ -190,7 +194,7 @@ has new messages, else all unread. `l` asks once for all: leave the groups among
 them, leave them and delete all, or cancel. Marks stay until `U` or until the chats leave the list.
 The chat list shows the names in the chat's color, and in a graphical Emacs
 the chat's image, or its letter on its color, one line high in front of it;
-`deltachat-list-avatars` set to nil leaves the images out.
+`arcanechat-list-avatars` set to nil leaves the images out.
 
 The proxies are the lines of `proxy_url`, the first the one in use when
 `proxy_enabled` is 1, marked `*` with how the profile is connected beside it
@@ -240,8 +244,8 @@ In a chat:
 | C-c M-e    | who reacted to the message at point, with what; RET opens the chat with one |
 | C-c M-s    | who read my message at point, and when, the first reader first |
 | C-c M-i    | what core knows of the message at point: sent, received, state, ids, the relays it passed |
-| C-c M-l    | the map of this chat, `deltachat-open-map`: right click on a place sends it with a label |
-| C-c M-x    | the app store, `deltachat-webxdc-store`: RET puts an app into this chat's draft, `i` shows all about it, `/` searches |
+| C-c M-l    | the map of this chat, `arcanechat-open-map`: right click on a place sends it with a label |
+| C-c M-x    | the app store, `arcanechat-webxdc-store`: RET puts an app into this chat's draft, `i` shows all about it, `/` searches |
 | C-c M-n    | a new group or channel like this one (as N in the chat list); a channel's subscribers come by its invite link |
 | C-c M-m    | the media of this chat: images, stickers, videos, audio, apps or files, asked with one key |
 | C-c C-w    | edit my message at point                              |
@@ -296,7 +300,7 @@ there, in the media list and in the title of the app's window.
 RET on an app (or `C-c C-z`) runs it in a window of its own, and again brings that
 window to the front. It needs Python with PySide6, the Qt for Python with its web
 engine: `pip install PySide6` (about 200 MB to download, 670 MB installed), or have
-`uv`, which fetches it the first time; `deltachat-webxdc-python` names another Python.
+`uv`, which fetches it the first time; `arcanechat-webxdc-python` names another Python.
 The app is a sandboxed web page, the same on Linux, Windows and macOS: it sees only
 its own files under a `webxdc:` address, every other request is blocked (by the web
 engine and by a Content-Security-Policy), and WebRTC, which could reach the
@@ -307,12 +311,12 @@ reach the chat and come back from the others; `sendToChat` offers the chats as s
 does, and puts what the app sends into the draft of the one chosen; `s` there saves the
 app's file instead.
 Its files come from `webxdc://app/` as from a web server, so module scripts and
-`fetch()` work, as for WebAssembly. What the app logs goes to `*deltachat-log*`.
+`fetch()` work, as for WebAssembly. What the app logs goes to `*arcanechat-log*`.
 Each app's window has the app's icon and a name of its own, so the task bar shows the
-apps apart (WM_CLASS `deltachat-NAME` on X11, the same app id on Wayland, where some
+apps apart (WM_CLASS `arcanechat-NAME` on X11, the same app id on Wayland, where some
 desktops show an icon only for an app id that has a .desktop file).
 
-The app store (`C-c M-x`) lists the apps of `deltachat-webxdc-store`
+The app store (`C-c M-x`) lists the apps of `arcanechat-webxdc-store`
 (https://apps.testrun.org/xdcget-lock.json): each with its icon, name and the first
 line of its description drawn as in a chat, then its author and category. Its index,
 icons and apps come through core, which caches them. RET downloads the app on the
@@ -322,7 +326,7 @@ its text, as in a chat, so `C-s` finds an app by its name or the first line of i
 description.
 
 The map (`C-c M-l`) is the maps app of https://github.com/deltachat/maps
-(MPL-2.0), commit a1d6d76, shipped as `maps.xdc` next to deltachat.el and handed to core as its webxdc integration,
+(MPL-2.0), commit a1d6d76, shipped as `maps.xdc` next to arcanechat.el and handed to core as its webxdc integration,
 so it shows the locations shared in the chat; a place picked on it (right click,
 a label, Send) goes to the chat as a location message. Unlike any other app it
 gets the internet, for the OpenStreetMap tiles, since core marks it so.
@@ -330,23 +334,23 @@ gets the internet, for the OpenStreetMap tiles, since core marks it so.
 which core tells what chat it shows, so opened for another chat it starts again.
 
 A voice message (`C-c M-v`) is recorded by the same Python with PySide6, from the
-default microphone, as AAC in an .m4a file, which every Delta Chat plays; the small
+default microphone, as AAC in an .m4a file, which every Delta Chat client plays; the small
 window shows how long it runs, Pause leaves out what comes until Resume, Send sends it (answering the message being replied
 to, if any), Cancel or closing the window throws it away.
 
 `C-c M-c` in a chat calls its contact, with the camera or audio only, in a window of
-the same kind, running the calls web app of Delta Chat (`deltachat-call.html`, v0.12.1), the
+the same kind, running the calls web app of Delta Chat (`arcanechat-call.html`, v0.12.1), the
 same screens other clients show. An incoming call in a chat and a profile that are
-not muted opens its window, ringing, to answer or decline; `deltachat-call-windows`
+not muted opens its window, ringing, to answer or decline; `arcanechat-call-windows`
 set to nil leaves that to RET on the call message, which answers a ringing call.
-An incoming call rings in its window, with the sound file `deltachat-ringtone`
+An incoming call rings in its window, with the sound file `arcanechat-ringtone`
 names, looped, or else, and when that file cannot be played, with a tone
 (440 and 480 Hz, 2 seconds on, 4 off); a click or a key in the window, answering,
 declining or the window going stops it. The window ends the call when it is closed, and closes when the other side hangs up
 or the call is answered on another device. The camera and the microphone are the
 only permissions the call window gets.
 The media of a chat (`C-c M-m`), the newest first, are, for images (with GIFs) and stickers, each in a list of its own, square thumbnails as many on a
-line as fit (`deltachat-thumbnail-size`, 120 pixels), for apps their cards with the
+line as fit (`arcanechat-thumbnail-size`, 120 pixels), for apps their cards with the
 time sent at the right edge of the window, name and summary cut with "…" to fit, and
 for videos, audio and files the name and size of each, with the time sent at the end
 of the line, in a column. When the window gets wider or narrower, the list is drawn
@@ -354,10 +358,10 @@ anew for it. Gray headings group them by when they were sent: Today, Yesterday, 
 This month, Last month, then by month, like August, 2026. RET opens one, a video or
 audio in its application (in the chat too), or runs an app; `C-c C-x` opens it in its application, `j` goes to its message in the chat,
 `n` and `p` to the next and previous. The thumbnails are made once, small square
-files in `thumbnails` in `deltachat-config-dir`, by the Python with PySide6 the apps
+files in `thumbnails` in `arcanechat-config-dir`, by the Python with PySide6 the apps
 use; a gray square stands in until its thumbnail is made, the newest first, and
 the newest 300 show before core has the others ready. Without that Python, or with
-`deltachat-thumbnails` set to nil, each thumbnail is drawn from the whole image,
+`arcanechat-thumbnails` set to nil, each thumbnail is drawn from the whole image,
 which is slow for many big photos. The image at point has a blue frame, an app or
 file at point its line highlighted, and those in the region are tinted blue;
 `s` (or `C-c C-s`) saves the file at point or those in the region, into a directory
@@ -399,7 +403,7 @@ text as ever. `C-c M-y` always takes the image, for an image copied together wit
 and on Emacs 29 and later `M-x yank-media` does the same.
 A line under the messages sets off what is being written, and the reply, the file
 and a contact request above the prompt stand on a background of their own
-(the faces `deltachat-separator` and `deltachat-draft`).
+(the faces `arcanechat-separator` and `arcanechat-draft`).
 An attached file waits above the prompt, an image with a small preview,
 until RET sends it with the text; its `[Discard]` button takes it back.
 A reply or a file goes into the chat's draft in core at once, with what is typed,
@@ -407,7 +411,7 @@ and shows above the prompt as core has it: the quote as core sums the message up
 the file as core's copy, an app as an app.
 Closing a chat keeps what was typed, the file and the reply as the chat's draft in core,
 as other Delta Chat clients do, and opening the chat brings them back;
-stopping Delta Chat or Emacs keeps the drafts of the open chats too.
+stopping ArcaneChat or Emacs keeps the drafts of the open chats too.
 
 `C-c C-f` opens the chat list of all profiles as for forwarding: chats that cannot
 be written to, like the device chat, contact requests and groups left, are not in it.
@@ -434,7 +438,7 @@ Outgoing messages end in `…` while sending, `✓` once delivered,
 how many have read it. Reactions show on a line of their own under the message.
 Names and message text show in the color core gives each contact, as in other
 Delta Chat clients, and a quote in the color of its author;
-`deltachat-color-text` set to nil keeps the text in the default color.
+`arcanechat-color-text` set to nil keeps the text in the default color.
 Chats with new messages not on screen show in the mode line as `dc[Alice:2]`.
 
 A message arriving in a chat that is not on screen, or while Emacs has no focus,
@@ -447,29 +451,29 @@ Messages and reactions arriving in a chat on screen, while Emacs has the focus,
 count as seen at once, also on the profile's other devices, which then drop
 their notifications of them.
 It needs a notification service on D-Bus, as desktops have; without one,
-the message shows in the echo area. `deltachat-notify` set to nil turns it off,
-`deltachat-notify-sound` asks for a sound, like "message-new-instant",
-and `deltachat-incoming-message-functions` runs for every arriving message.
+the message shows in the echo area. `arcanechat-notify` set to nil turns it off,
+`arcanechat-notify-sound` asks for a sound, like "message-new-instant",
+and `arcanechat-incoming-message-functions` runs for every arriving message.
 `C-c C-x` uses `xdg-open` (on macOS `open`, on Windows the shell),
-`deltachat-external-open-command` changes it.
-`deltachat-enter-sends` set to nil makes RET in the input a new line,
+`arcanechat-external-open-command` changes it.
+`arcanechat-enter-sends` set to nil makes RET in the input a new line,
 so that only C-RET sends.
-Images in messages are at most `deltachat-image-max-width` (320) by
-`deltachat-image-max-height` (250) pixels, shown without a file button: a click on
+Images in messages are at most `arcanechat-image-max-width` (320) by
+`arcanechat-image-max-height` (250) pixels, shown without a file button: a click on
 one, or RET on its message, opens it. In a terminal the file button stands in.
-`M-x customize-group RET deltachat` lists all options.
+`M-x customize-group RET arcanechat` lists all options.
 
 
 ## How it works
 
 `deltachat-rpc-server` speaks JSON-RPC 2.0 on stdin and stdout, one object per line.
-`deltachat-call` sends a request with a callback, `deltachat-call-sync` waits for the answer.
+`arcanechat-call` sends a request with a callback, `arcanechat-call-sync` waits for the answer.
 One `get_next_event_batch` request is always waiting. Events only note what changed;
 50 ms after a burst of them, one batch of requests fetches the changed messages,
 and their answers update the buffers as they come, so Emacs never waits for the
 server while messages arrive and typing stays responsive.
 The chat list loads again only while it is on screen, or when it shows next.
-The server's stderr goes to the buffer ` *deltachat-stderr*`, notes to `*deltachat-log*`.
+The server's stderr goes to the buffer ` *arcanechat-stderr*`, notes to `*arcanechat-log*`.
 
 
 ## Tests
@@ -480,7 +484,7 @@ The server's stderr goes to the buffer ` *deltachat-stderr*`, notes to `*deltach
 
 `.github/workflows/ci.yml` runs both on GitHub for Emacs 28.1, 29.4, 30.2 and 31.1,
 the end-to-end tests against ci-chatmail.testrun.org (or the repository variable
-`DELTACHAT_TEST_RELAY`) with deltachat-rpc-server and PySide6 from PyPI; the tests
+`ARCANECHAT_TEST_RELAY`) with deltachat-rpc-server and PySide6 from PyPI; the tests
 of a second relay and of desktop notifications are left out there.
 
 The end-to-end tests make two fresh profiles on the relay and let them chat
