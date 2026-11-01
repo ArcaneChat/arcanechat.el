@@ -170,7 +170,7 @@ and `B` shows only the blocked contacts, or the others again;
 `q` ends a search or the blocked ones, and with all shown closes the list.
 | /         | only chats matching a search, empty for all    |
 | q         | end a search, the unread or the archived chats; with all chats shown, hide the list |
-| s         | the messages of all chats of all profiles matching a search; RET goes to one |
+| C-c /     | the messages of all chats of all profiles matching a search; RET goes to one; with `C-u` only those of the profile of the line |
 | a         | accept the contact request on the line |
 | j         | open an invite link                    |
 | i         | the invite QR code of the profile on the line; there `w` copies the link, `q` closes it |
@@ -225,7 +225,8 @@ In a chat:
 | C-c C-n    | the profile of this chat: image, name, description, then the members; for a one-to-one chat the contact's profile |
 | C-c C-SPC  | go to the chat with new messages                      |
 
-The line over a chat shows its name, and under it what ArcaneChat says there:
+The line over a chat shows its name, with `[auto-delete: 2 hours]` after it when
+its messages disappear (so does the name in its profile), and under it what ArcaneChat says there:
 "N members" for a group, "Channel" or "N subscribers" for a channel,
 and for a one-to-one chat when the contact was seen, or "bot", never the address;
 for groups and channels the description follows, as in "3 members | the description",

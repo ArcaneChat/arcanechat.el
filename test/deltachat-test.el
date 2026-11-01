@@ -1107,6 +1107,34 @@ the summary with them, as core writes it."
     (should (eq (with-current-buffer buf (key-binding "q")) #'deltachat-close))
     (kill-buffer buf)))
 
+(ert-deftest deltachat-test-disappearing-timer-in-the-title ()
+  (let ((timer 3600))
+    (deltachat-test--with-server
+        (lambda (method _params)
+          (pcase method
+            ("get_full_chat_by_id" `((name . "Trip") (id . 10) (chatType . "Group") (selfInGroup . t)
+                                     (contactIds . (1 11)) (ephemeralTimer . ,timer)))
+            ("get_message_ids" nil)))
+      (let ((chat (deltachat--chat-buffer 1 10 t)))
+        (unwind-protect
+            (with-current-buffer chat
+              (should (string-prefix-p "Trip [auto-delete: 1 hour]  2 members" (deltachat--header-line 200)))
+              (with-current-buffer (deltachat-chat-profile)
+                (should (string-match-p "^Trip \\[auto-delete: 1 hour\\]\n2 members\n" (buffer-string)))
+                (kill-buffer))
+              ;; any other time in its largest whole unit, and off shows nothing
+              (setq timer 7200)
+              (deltachat--load-info)
+              (should (string-prefix-p "Trip [auto-delete: 2 hours]" (deltachat--header-line 200)))
+              (setq timer 90)
+              (deltachat--load-info)
+              (should (string-prefix-p "Trip [auto-delete: 90 seconds]" (deltachat--header-line 200)))
+              (setq timer 0)
+              (deltachat--load-info)
+              (should (string-prefix-p "Trip  2 members" (deltachat--header-line 200)))
+              (should (equal (deltachat--timer-label 3024000) "after 5 weeks")))
+          (let ((deltachat--process nil)) (kill-buffer chat)))))))
+
 (ert-deftest deltachat-test-add-members-with-a-picker ()
   (let ((members '(1 11)))
     (deltachat-test--with-server
@@ -3550,7 +3578,9 @@ server touches; deltachat.el keeps its own things next to it."
       (cl-letf (((symbol-function 'deltachat-open-chat)
                  (lambda (a c) (setq opened (list a c)) (pop-to-buffer-same-window (deltachat--chat-buffer a c t))))
                 ((symbol-function 'deltachat--goto-message) (lambda (id) (setq opened (append opened (list id))))))
-        (should (eq (lookup-key deltachat-list-mode-map "s") #'deltachat-list-search-messages))
+        (should (eq (lookup-key deltachat-list-mode-map (kbd "C-c /")) #'deltachat-list-search-messages))
+        (should-not (lookup-key deltachat-list-mode-map "s"))
+        (should (eq (lookup-key deltachat-found-mode-map (kbd "C-c /")) #'deltachat-list-search-messages))
         (let ((found (deltachat-list-search-messages "milk")))
           (unwind-protect
               (with-current-buffer found
@@ -3574,7 +3604,17 @@ server touches; deltachat.el keeps its own things next to it."
                 (search-forward "[👍")
                 (should-not (button-at (1- (point))))
                 (deltachat-found-goto)
-                (should (equal opened '(1 10 3))))
+                (should (equal opened '(1 10 3)))
+                (set-buffer found)
+                ;; C-u C-c /: only the profile at point, here that of the line
+                (goto-char (point-min))
+                (search-forward "milk for Home")
+                (let ((current-prefix-arg '(4)) asked)
+                  (cl-letf (((symbol-function 'read-string) (lambda (prompt &rest _) (setq asked prompt) "milk")))
+                    (call-interactively #'deltachat-list-search-messages))
+                  (should (equal asked "Search the messages of Home: ")))
+                (should (string-match-p "\\`chat 20\n.*milk for Home\n\\'" (buffer-substring-no-properties (point-min) (point-max))))
+                (should (equal (cdr (assoc "search_messages" calls)) '(2 "milk" :null))))
             (kill-buffer found)
             (dolist (b (buffer-list)) (when (string-prefix-p "*dc: chat" (buffer-name b))
                                         (let ((deltachat--process nil)) (kill-buffer b))))))))))

@@ -423,6 +423,22 @@
               (should (deltachat-e2e--has (current-buffer) "\\`Bob\n.*\n\nBass and tea\n\nChats in common\n"))
               (kill-buffer))))))))
 
+(ert-deftest deltachat-e2e-disappearing-timer-in-the-title ()
+  (deltachat-e2e--with-dir
+    (deltachat-start)
+    (let* ((fay (deltachat-create-profile deltachat-e2e-relay "Fay"))
+           (group (deltachat-call-sync "create_group_chat" fay "Notes" :false))
+           (buf (deltachat-open-chat fay group)))
+      (with-current-buffer buf
+        (should-not (string-search "auto-delete" (deltachat--header-line 200)))
+        ;; set elsewhere, the event brings it to the open chat
+        (deltachat-call-sync "set_chat_ephemeral_timer" fay group 7200)
+        (deltachat-e2e--wait "the timer in the title"
+                             (lambda () (string-prefix-p "Notes [auto-delete: 2 hours]" (deltachat--header-line 200))))
+        (let ((profile (deltachat-chat-profile)))
+          (should (deltachat-e2e--has profile "^Notes \\[auto-delete: 2 hours\\]$"))
+          (kill-buffer profile))))))
+
 (ert-deftest deltachat-e2e-add-members-with-the-picker ()
   (deltachat-e2e--with-dir
     (deltachat-start)
@@ -1135,7 +1151,12 @@ sender and the type."
           (deltachat-found-goto))
         (should (eq (window-buffer) (deltachat--chat-buffer gus group)))
         (with-current-buffer (window-buffer)
-          (should (eql (get-text-property (point) 'deltachat-msg) wanted)))))))
+          (should (eql (get-text-property (point) 'deltachat-msg) wanted))))
+      ;; only Gus's
+      (with-current-buffer (deltachat-list-search-messages "milk" gus)
+        (should (string-match-p "\\`Kitchen\n.*milk is in the fridge" (buffer-string)))
+        (should-not (string-match-p "oat milk" (buffer-string)))
+        (kill-buffer)))))
 
 (ert-deftest deltachat-e2e-share-a-message-across-profiles ()
   (deltachat-e2e--with-dir

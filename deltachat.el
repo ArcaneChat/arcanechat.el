@@ -456,7 +456,7 @@ Both would leave the buffers as they are until `revert-buffer'."
                     (deltachat--dirty-message account (cdr key) msg)
                     (deltachat--schedule)))
                 deltachat--buffers))
-      ("ChatModified"
+      ((or "ChatModified" "ChatEphemeralTimerModified")
        (cl-pushnew (cons account chat) deltachat--dirty-info :test #'equal)
        (setq deltachat--list-stale t)
        (deltachat--schedule))
@@ -1211,7 +1211,7 @@ RET on one goes to it in the chat, / searches again."
 (let ((map deltachat-found-mode-map))
   (define-key map (kbd "RET") #'deltachat-found-goto)
   (define-key map (kbd "/") #'deltachat-list-search-messages)
-  (define-key map (kbd "s") #'deltachat-list-search-messages))
+  (define-key map (kbd "C-c /") #'deltachat-list-search-messages))
 
 (define-derived-mode deltachat-found-mode special-mode "Delta Chat found"
   "The messages of all chats of all profiles matching a search.
@@ -1220,13 +1220,21 @@ RET goes to one in its chat, / searches again.
   (visual-line-mode 1)
   (setq-local nobreak-char-display nil))
 
-(defun deltachat-list-search-messages (query)
-  "Show the messages of all chats of all profiles matching QUERY.
+(defun deltachat-list-search-messages (query &optional account)
+  "Show the messages of all chats of all profiles matching QUERY, or with
+a prefix argument only those of ACCOUNT, the profile of the line.
 They come by profile, then by chat, the chat with the newest match first;
 RET on one goes to it in its chat."
-  (interactive (list (read-string "Search all messages: ")))
+  (interactive
+   (let ((account (and current-prefix-arg
+                       (or (car (get-text-property (point) 'deltachat-found))
+                           (if (derived-mode-p 'deltachat-list-mode) (deltachat--list-profile-at-point)
+                             (deltachat--read-account))))))
+     (list (read-string (if account (format "Search the messages of %s: " (deltachat--profile-name account))
+                          "Search all messages: "))
+           account)))
   (let* ((query (if (string-empty-p (string-trim query)) (user-error "Nothing to search for") (string-trim query)))
-         (accounts (deltachat--accounts))
+         (accounts (if account (list (assq account (deltachat--accounts))) (deltachat--accounts)))
          (results (mapcar (lambda (account)
                             (let ((ids (deltachat-call-sync "search_messages" (car account) query :null)))
                               (list account (length ids)
@@ -1294,6 +1302,19 @@ RET on one goes to it in its chat."
 (defun deltachat--count-of (n one other)
   (format (if (= n 1) one other) n))
 
+(defun deltachat--duration (seconds)
+  "Say SECONDS in the largest unit that divides them, as \"2 hours\"."
+  (cl-loop for (unit . n) in '(("year" . 31536000) ("week" . 604800) ("day" . 86400)
+                               ("hour" . 3600) ("minute" . 60) ("second" . 1))
+           when (zerop (% seconds n))
+           return (deltachat--count-of (/ seconds n) (concat "%d " unit) (concat "%d " unit "s"))))
+
+(defun deltachat--title (info)
+  "Return the name of the chat INFO, with when its messages disappear."
+  (let ((seconds (alist-get 'ephemeralTimer info)))
+    (concat (or (alist-get 'name info) "")
+            (unless (memql seconds '(0 nil)) (format " [auto-delete: %s]" (deltachat--duration seconds))))))
+
 (defun deltachat--last-seen (seen &optional now)
   "Say when a contact was last SEEN, in seconds since the epoch, as of NOW."
   (let* ((now (or now (float-time)))
@@ -1342,7 +1363,7 @@ CONTACT is the other side of a one-to-one chat, NOW the time to count from."
   "Return the one line over a chat, cut to fit WIDTH.
 It holds the chat's name, the subtitle and the description of a group
 or channel.  WIDTH is the window's width by default."
-  (let* ((head (propertize (or (alist-get 'name deltachat--info) "") 'face 'bold))
+  (let* ((head (propertize (deltachat--title deltachat--info) 'face 'bold))
          (room (- (or width (window-width)) (string-width head) 2))
          (rest (string-join (seq-remove #'string-empty-p
                                         (delq nil (list deltachat--subtitle
@@ -1466,13 +1487,14 @@ It shows the avatar, the name, and under it the subtitle and description."
          (width (window-pixel-width))
          (avatar (and deltachat--avatar (file-readable-p deltachat--avatar) deltachat--avatar))
          (name (or (alist-get 'name deltachat--info) ""))
+         (full-title (deltachat--title deltachat--info))
          ;; without an image, the first letter on the chat's color, as other clients do
          (color (and (not avatar) (not (string-empty-p name)) (alist-get 'color deltachat--info)))
          (letter (and color (deltachat--first-letter name)))
          (side (- height 4))
          (left (if (or avatar letter) (+ height 6) 4))
          (room (max 4 (/ (- width left 4) char)))
-         (title (deltachat--fit name room))
+         (title (deltachat--fit full-title room))
          ;; "3 members | the description", cut to the line
          (subtitle (let ((parts (seq-remove #'string-empty-p
                                             (delq nil (list deltachat--subtitle
@@ -2656,9 +2678,7 @@ RET sends it with the text typed; its [Discard] button takes it back."
   "The disappearing message timers offered, as (KEY LABEL SECONDS).")
 
 (defun deltachat--timer-label (seconds)
-  (if (memql seconds '(0 nil)) "off"
-    (format "after %s" (or (cadr (seq-find (lambda (timer) (eql (nth 2 timer) seconds)) deltachat--timers))
-                           (format "%d seconds" seconds)))))
+  (if (memql seconds '(0 nil)) "off" (format "after %s" (deltachat--duration seconds))))
 
 (defun deltachat-chat-settings ()
   "Change the name, the description or the disappearing messages of this chat.
@@ -3024,7 +3044,7 @@ name already taken."
   (define-key map (kbd "p") #'deltachat-list-pin)
   (define-key map (kbd "r") #'deltachat-list-toggle-read)
   (define-key map (kbd "*") #'deltachat-list-mark)
-  (define-key map (kbd "s") #'deltachat-list-search-messages)
+  (define-key map (kbd "C-c /") #'deltachat-list-search-messages)
   (define-key map (kbd "N") #'deltachat-clone-chat)
   (define-key map (kbd "U") #'deltachat-list-unmark-all)
   (define-key map (kbd "I") #'deltachat-list-chat-invite-link)
@@ -6102,10 +6122,10 @@ chats in common, whether or not there is a chat with it."
     (deltachat--show-profile account nil contact
                              (alist-get 'displayName (deltachat-call-sync "get_contact" account contact)))))
 
-(defun deltachat--chat-profile-top (name file color subtitle about section)
+(defun deltachat--chat-profile-top (name file color subtitle about section &optional title)
   "Return the lines over the list in a profile: the image FILE, or the first
-letter of NAME on COLOR, NAME, SUBTITLE and the text ABOUT it, then the
-title SECTION of the list."
+letter of NAME on COLOR, TITLE or NAME, SUBTITLE and the text ABOUT it,
+then the title SECTION of the list."
   (let* ((name (or name ""))
          (letter (deltachat--first-letter name))
          (avatar (or (and (or file letter)
@@ -6113,7 +6133,7 @@ title SECTION of the list."
                      (and file "[image]"))))
     (cl-flet ((line (kind text) (list (list :top kind) (vector text))))
       (append (when avatar (list (line 'avatar avatar)))
-              (list (line 'name (propertize name 'face 'bold)))
+              (list (line 'name (propertize (or title name) 'face 'bold)))
               (when subtitle (list (line 'subtitle (propertize subtitle 'face 'deltachat-header-detail))))
               (unless (string-empty-p (or about ""))
                 (list (line 'gap "")
@@ -6148,7 +6168,8 @@ title SECTION of the list."
                 (append (deltachat--chat-profile-top
                          (alist-get 'displayName contact) (alist-get 'profileImage contact) (alist-get 'color contact)
                          (deltachat--subtitle (or full '((chatType . "Single") (canSend . t))) contact)
-                         (alist-get 'status contact) (if chats "Chats in common" "No chats in common"))
+                         (alist-get 'status contact) (if chats "Chats in common" "No chats in common")
+                         (and full (deltachat--title (cons (cons 'name (alist-get 'displayName contact)) full))))
                         (deltachat--chatlist-entries nil (list (list (list account) chats items)) images))
                 deltachat--avatar (alist-get 'profileImage contact)))
       (if (member type '("Group" "OutBroadcast"))
@@ -6160,7 +6181,8 @@ title SECTION of the list."
                      (alist-get 'name full) (alist-get 'profileImage full) (alist-get 'color full)
                      (deltachat--subtitle full nil)
                      (and (deltachat--described-p full) (deltachat-call-sync "get_chat_description" account chat))
-                     (pcase type ("Group" "Members") ("OutBroadcast" "Subscribers")))
+                     (pcase type ("Group" "Members") ("OutBroadcast" "Subscribers"))
+                     (deltachat--title full))
                     tabulated-list-entries)
             deltachat--avatar (alist-get 'profileImage full)))
     (setq header-line-format nil)
