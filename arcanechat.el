@@ -854,6 +854,7 @@ It shows above the prompt.")
   (define-key map (kbd "C-c C-e") #'arcanechat-react)
   (define-key map (kbd "C-c C-w") #'arcanechat-edit)
   (define-key map (kbd "C-c M-w") #'arcanechat-copy-text)
+  (define-key map (kbd "C-c M-W") #'arcanechat-copy-image)
   (define-key map (kbd "C-c C-k") #'arcanechat-delete)
   (define-key map (kbd "C-c C-o") #'arcanechat-open-attachment)
   (define-key map (kbd "C-c M-o") #'arcanechat-pinned-open)
@@ -2968,6 +2969,27 @@ in the region, to the kill ring and the clipboard; several apart by a line."
     (kill-new (string-join texts "\n\n"))
     (deactivate-mark)
     (message "Copied the text of %s" (arcanechat--count-of (length texts) "%d message" "%d messages"))))
+
+(defun arcanechat-copy-image ()
+  "Copy the image of the message at point to the clipboard, to paste into
+other programs: with wl-copy on Wayland, with xclip on X11."
+  (interactive)
+  (let* ((msg (arcanechat--fetch arcanechat--account (arcanechat--msg-at-point)))
+         (file (alist-get 'file msg)))
+    (unless (and file (member (alist-get 'viewType msg) '("Image" "Gif" "Sticker")))
+      (user-error "This message has no image"))
+    (arcanechat--copy-image file)))
+
+(defun arcanechat--copy-image (file)
+  "Put the image FILE on the clipboard, with wl-copy or xclip."
+  (let ((mime (arcanechat--mime file))
+        (wl-copy (and (getenv "WAYLAND_DISPLAY") (executable-find "wl-copy")))
+        (xclip (and (getenv "DISPLAY") (executable-find "xclip"))))
+    ;; both keep the image on the clipboard after they return
+    (cond (wl-copy (call-process wl-copy file 0 nil "--type" mime))
+          (xclip (call-process xclip nil 0 nil "-selection" "clipboard" "-t" mime "-i" file))
+          (t (user-error "Copying an image needs wl-copy (Wayland) or xclip (X11)")))
+    (message "Copied the image")))
 
 (defun arcanechat-edit (text)
   "Replace the text of my message at point with TEXT, for everyone."
@@ -5698,7 +5720,9 @@ LAST-OF says for a contact.  Each line's id is the contact's."
   (define-key map (kbd "C-c C-s") #'arcanechat-save-attachment)
   (define-key map (kbd "s") #'arcanechat-save-attachment)
   (define-key map (kbd "C-c C-k") #'arcanechat-media-delete)
-  (define-key map (kbd "d") #'arcanechat-media-delete))
+  (define-key map (kbd "d") #'arcanechat-media-delete)
+  (define-key map (kbd "C-c M-W") #'arcanechat-media-copy-image)
+  (define-key map (kbd "w") #'arcanechat-media-copy-image))
 
 (define-derived-mode arcanechat-media-mode special-mode "ArcaneChat media"
   "The images, stickers, videos, audio, apps or files of a chat.
@@ -6140,6 +6164,13 @@ means none could be made, and FILE itself is drawn."
         ((get-text-property (point) 'arcanechat-file)
          (funcall arcanechat-open-file-function (get-text-property (point) 'arcanechat-file)))
         (t (user-error "Nothing here"))))
+
+(defun arcanechat-media-copy-image ()
+  "Copy the image at point to the clipboard, as \\[arcanechat-copy-image] in a chat."
+  (interactive)
+  (let ((file (get-text-property (point) 'arcanechat-file)))
+    (unless (and file (arcanechat--image-file-p file)) (user-error "No image here"))
+    (arcanechat--copy-image file)))
 
 (defun arcanechat-media-goto-message ()
   "Go to the message of the file at point in its chat."

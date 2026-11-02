@@ -273,6 +273,7 @@ In a chat:
 | C-c C-t    | pin the message at point, or unpin it                 |
 | C-c M-t    | attach the text last copied (clipboard or kill ring) as the file paste.txt |
 | C-c M-w    | copy the text of the message at point, or of those in the region, to the kill ring |
+| C-c M-W    | copy the image of the message at point to the clipboard, to paste into other programs; needs `wl-copy` on Wayland or `xclip` on X11 |
 | C-c C-f    | forward the message at point, or those in the region, to a chat of any profile |
 | C-c M-f    | share the message at point: its text and file become the draft of a chat of any profile |
 | C-c M-h    | show the full message at point, from its HTML part, as its `[Show Full Message]` button does |
@@ -387,7 +388,8 @@ the newest 300 show before core has the others ready. Without that Python, or wi
 which is slow for many big photos. The image at point has a blue frame, an app or
 file at point its line highlighted, and those in the region are tinted blue;
 `s` (or `C-c C-s`) saves the file at point or those in the region, into a directory
-for several, and `d` (or `C-c C-k`) deletes their messages, for everyone with `C-u`.
+for several, `d` (or `C-c C-k`) deletes their messages, for everyone with `C-u`,
+and `w` (or `C-c M-W`) copies the image at point to the clipboard, as in a chat.
 
 A shared contact (vCard) shows with its picture, or its first letter on its color,
 its name, and a `[Start Chat]` button that adds the contact and opens the chat.

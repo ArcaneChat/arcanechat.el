@@ -1415,6 +1415,54 @@ chat keeps sending, and revert-buffer draws it with the new code."
         (fmakunbound 'arcanechat--tried)
         (delete-directory copy t)))))
 
+(ert-deftest arcanechat-e2e-copy-an-image ()
+  "An image message copied, in the chat or in its list of images, goes to the
+X11 clipboard as an image; it needs a DISPLAY without Wayland, and xclip."
+  (skip-unless (and (getenv "DISPLAY") (not (getenv "WAYLAND_DISPLAY")) (executable-find "xclip")))
+  (arcanechat-e2e--with-dir
+    (arcanechat-start)
+    (let* ((fay (arcanechat-create-profile arcanechat-e2e-relay "Fay"))
+           (self (arcanechat-call-sync "create_chat_by_contact_id" fay 1))
+           (dir (make-temp-file "arcanechat-copy-" t))
+           (png (expand-file-name "icon.png" dir))
+           (buf (arcanechat-open-chat fay self))
+           (bytes (lambda (&rest command)
+                    (with-temp-buffer
+                      (set-buffer-multibyte nil)
+                      (let ((coding-system-for-read 'no-conversion))
+                        (if command (apply #'call-process (car command) nil t nil (cdr command))
+                          (insert-file-contents-literally
+                           (alist-get 'file (arcanechat-call-sync
+                                             "get_message" fay
+                                             (car (last (arcanechat-call-sync "get_message_ids" fay self :false :false))))))))
+                      (buffer-string))))
+           (clipped (lambda () (equal (funcall bytes "xclip" "-selection" "clipboard" "-t" "image/png" "-o")
+                                      (funcall bytes)))))
+      (call-process "unzip" nil nil nil "-o" "-d" dir
+                    (expand-file-name "test-app.xdc" (file-name-directory (locate-library "arcanechat-e2e")))
+                    "icon.png")
+      (unwind-protect
+          (progn
+            (arcanechat-call-sync "send_msg" fay self `((file . ,png) (filename . "icon.png") (viewtype . "Image")))
+            (arcanechat-e2e--wait "the image" (lambda () (arcanechat-e2e--has buf "me:")))
+            (with-current-buffer buf
+              (arcanechat-e2e--goto buf "me:")
+              (arcanechat-copy-image))
+            (arcanechat-e2e--wait "the image on the clipboard" clipped)
+            ;; again from the list of the chat's images, with w
+            (with-temp-buffer
+              (insert "text")
+              (call-process-region (point-min) (point-max) "xclip" nil 0 nil "-selection" "clipboard"))
+            (arcanechat-e2e--wait "the clipboard emptied" (lambda () (not (funcall clipped))))
+            (let ((media (cl-letf (((symbol-function 'read-multiple-choice) (lambda (&rest _) '(?i "images"))))
+                           (with-current-buffer buf (arcanechat-media)))))
+              (with-current-buffer media
+                (goto-char (or (text-property-not-all (point-min) (point-max) 'arcanechat-file nil) (point-min)))
+                (arcanechat-media-copy-image)
+                (kill-buffer)))
+            (arcanechat-e2e--wait "the image on the clipboard again" clipped))
+        (delete-directory dir t)))))
+
 (ert-deftest arcanechat-e2e-take-a-photo ()
   "The camera window, with a made up picture for the camera, attaches the
 photo, which goes as an image.  It needs ARCANECHAT_TEST_WEBXDC_PYTHON."

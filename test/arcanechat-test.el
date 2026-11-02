@@ -4060,6 +4060,39 @@ server touches; arcanechat.el keeps its own things next to it."
                 (should-error (arcanechat-show-full-message) :type 'user-error))
             (let ((arcanechat--process nil)) (kill-buffer buf))))))))
 
+(ert-deftest arcanechat-test-copy-an-image ()
+  (defvar arcanechat-test--msgs)
+  (let ((arcanechat-test--msgs (list (arcanechat-test--msg 1 'text "" 'viewType "Image" 'file "/blobs/beach.jpg"
+                                                         'fileName "beach.jpg")
+                                     (arcanechat-test--msg 2)))
+        (wayland "wayland-0") (tools '("wl-copy" "xclip")) ran)
+    (arcanechat-test--with-server (arcanechat-test--answers 'arcanechat-test--msgs)
+      (cl-letf (((symbol-function 'getenv) (lambda (name &rest _) (pcase name ("WAYLAND_DISPLAY" wayland) ("DISPLAY" ":0"))))
+                ((symbol-function 'executable-find) (lambda (name &rest _) (and (member name tools) (concat "/usr/bin/" name))))
+                ((symbol-function 'call-process) (lambda (&rest args) (setq ran args) 0)))
+        (let ((buf (arcanechat--chat-buffer 1 10 t)))
+          (unwind-protect
+              (with-current-buffer buf
+                (should (eq (lookup-key arcanechat-chat-mode-map (kbd "C-c M-W")) #'arcanechat-copy-image))
+                (goto-char (point-min))
+                (search-forward "Alice")
+                ;; on Wayland, wl-copy, given the image, without waiting for it
+                (arcanechat-copy-image)
+                (should (equal ran '("/usr/bin/wl-copy" "/blobs/beach.jpg" 0 nil "--type" "image/jpeg")))
+                ;; on X11, xclip
+                (setq wayland nil)
+                (arcanechat-copy-image)
+                (should (equal ran '("/usr/bin/xclip" nil 0 nil "-selection" "clipboard" "-t" "image/jpeg"
+                                     "-i" "/blobs/beach.jpg")))
+                ;; without either, it says what is missing
+                (setq tools nil)
+                (should-error (arcanechat-copy-image) :type 'user-error)
+                ;; a message without an image has none to copy
+                (setq tools '("xclip"))
+                (search-forward "message 2")
+                (should-error (arcanechat-copy-image) :type 'user-error))
+            (let ((arcanechat--process nil)) (kill-buffer buf))))))))
+
 (ert-deftest arcanechat-test-take-a-photo ()
   (defvar arcanechat-test--msgs)
   (let ((arcanechat-test--msgs (list (arcanechat-test--msg 1)))
@@ -4478,6 +4511,7 @@ server touches; arcanechat.el keeps its own things next to it."
                                          (arcanechat--time 1791381820) "\n")))
                   ;; it starts on the file, not the heading
                   (should (eql (get-text-property (point) 'arcanechat-msg) 2))
+                  (should-error (arcanechat-media-copy-image) :type 'user-error)
                   (should (eq (lookup-key (current-local-map) (kbd "C-c C-x")) #'arcanechat-open-attachment-externally))
                   (arcanechat-media-open)
                   (should (equal opened "/blobs/b.pdf"))
@@ -4497,7 +4531,16 @@ server touches; arcanechat.el keeps its own things next to it."
                     ;; the newest first: the gif, then the photo
                     (goto-char (car thumbs))
                     (arcanechat-media-open)
-                    (should (equal opened "/blobs/d.gif")))
+                    (should (equal opened "/blobs/d.gif"))
+                    ;; w copies the image at point to the clipboard
+                    (should (eq (lookup-key arcanechat-media-mode-map "w") #'arcanechat-media-copy-image))
+                    (let (ran)
+                      (cl-letf (((symbol-function 'getenv) (lambda (name &rest _) (and (equal name "DISPLAY") ":0")))
+                                ((symbol-function 'executable-find) (lambda (name &rest _) (concat "/usr/bin/" name)))
+                                ((symbol-function 'call-process) (lambda (&rest args) (setq ran args) 0)))
+                        (arcanechat-media-copy-image))
+                      (should (equal ran '("/usr/bin/xclip" nil 0 nil "-selection" "clipboard" "-t" "image/gif"
+                                           "-i" "/blobs/d.gif")))))
                   (kill-buffer))
                 ;; stickers on their own, the same way
                 (setq kind ?s)
