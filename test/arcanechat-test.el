@@ -3962,6 +3962,58 @@ server touches; arcanechat.el keeps its own things next to it."
                   (should (equal (car (arcanechat--app-info 1 1)) "Shopping - Poll"))))
             (let ((arcanechat--process nil)) (kill-buffer buf))))))))
 
+(ert-deftest arcanechat-test-show-the-full-message ()
+  (defvar arcanechat-test--msgs)
+  (let ((arcanechat-test--msgs (list (arcanechat-test--msg 1 'text "Newsletter" 'hasHtml t)
+                                     (arcanechat-test--msg 2)))
+        (arcanechat-webxdc-python '("/usr/bin/python3"))
+        started html-file browsed proc)
+    (arcanechat-test--with-server
+        (let ((answers (arcanechat-test--answers 'arcanechat-test--msgs)))
+          (lambda (method params)
+            (pcase method
+              ("get_message_html" (and (eql (nth 1 params) 1) "<p style=color:red>Hello</p>"))
+              (_ (funcall answers method params)))))
+      (cl-letf (((symbol-function 'make-process)
+                 (lambda (&rest args)
+                   (setq started args html-file (nth 2 (plist-get args :command))
+                         proc (make-pipe-process :name "fake-html" :noquery t :filter (plist-get args :filter)
+                                                 :sentinel (plist-get args :sentinel)))))
+                ((symbol-function 'y-or-n-p) (lambda (_) t))
+                ((symbol-function 'browse-url) (lambda (url &rest _) (setq browsed url))))
+        (let ((buf (arcanechat--chat-buffer 1 10 t)))
+          (unwind-protect
+              (with-current-buffer buf
+                ;; a message with an HTML part has the button, others not
+                (should (string-match-p "Newsletter.*\n  \\[Show Full Message\\]\n" (buffer-string)))
+                (should (= (how-many "Show Full Message" (point-min) (point-max)) 1))
+                (should (eq (lookup-key arcanechat-chat-mode-map (kbd "C-c M-h")) #'arcanechat-show-full-message))
+                ;; the button, or the key on the message, opens the HTML, alone, without scripts
+                (goto-char (point-min))
+                (search-forward "Show Full Message")
+                (push-button (1- (point)))
+                (should (equal (cdr (assoc "get_message_html" calls)) '(1 1)))
+                (let ((config (json-parse-string (nth 3 (plist-get started :command)) :object-type 'alist)))
+                  (should (equal (alist-get 'mode config) "html"))
+                  (should (equal (alist-get 'title config) "Newsletter - Alice"))
+                  (should-not (alist-get 'internet config)))
+                (should (equal (with-temp-buffer (insert-file-contents html-file) (buffer-string))
+                               "<p style=color:red>Hello</p>"))
+                ;; a link clicked in it opens in the browser, after asking
+                (funcall (process-filter proc) proc
+                         "{\"op\":\"link\",\"url\":\"https://example.org/a\"}\n")
+                (should (equal browsed "https://example.org/a"))
+                ;; once the window is gone, so is the file
+                (delete-process proc)
+                (cl-letf (((symbol-function 'process-live-p) #'ignore))
+                  (funcall (process-sentinel proc) proc "deleted\n"))
+                (should-not (file-exists-p html-file))
+                ;; a message without HTML says so
+                (goto-char (point-min))
+                (search-forward "message 2")
+                (should-error (arcanechat-show-full-message) :type 'user-error))
+            (let ((arcanechat--process nil)) (kill-buffer buf))))))))
+
 (ert-deftest arcanechat-test-run-an-app ()
   (defvar arcanechat-test--msgs)
   (let ((arcanechat-test--msgs (list (arcanechat-test--msg 5 'text "" 'viewType "Webxdc" 'file "/blobs/poll.xdc"

@@ -6,16 +6,15 @@
 # mode record, FILE is where a voice message is recorded to, as AAC in .m4a,
 # which every Delta Chat client plays; with mode thumbs, it reads lines with a
 # src and a dst from stdin and writes a square thumbnail of each image src
-# to dst.
+# to dst; with mode html, FILE is the HTML part of a message, shown as a
+# static page: no scripts, nothing from the internet, a link clicked goes
+# to Emacs to open in the browser.
 # It shows the app in a sandboxed Qt WebEngine view: the files come from
 # the zip under the webxdc: scheme, every other request is blocked, and
 # WebRTC has no way out.  The webxdc API is a script in the page that
 # talks to this program over a web channel, and this program to Emacs over
 # stdin and stdout, one JSON object per line; Emacs talks to core.
 #
-# Written without double quotes and backslashes, so that it can live in
-# an Emacs Lisp string.
-
 import base64, json, mimetypes, os, sys, threading, zipfile
 
 NL = chr(10)
@@ -38,12 +37,26 @@ ALLOWED = ('webxdc', 'data', 'blob')
 # a second wall after the interceptor; Q is the single quote CSP needs
 Q = bytes([39])
 CSP = b'default-src webxdc: data: blob: ' + Q + b'unsafe-inline' + Q + b' ' + Q + b'unsafe-eval' + Q
+# a message shows with its styles and its images, and runs nothing
+HTML_CSP = (b'default-src webxdc: data: ' + Q + b'unsafe-inline' + Q + b'; script-src ' + Q + b'none' + Q
+            + b'; object-src ' + Q + b'none' + Q + b'; frame-src ' + Q + b'none' + Q)
 
 
 class Page(QWebEnginePage):
+    # links clicked in a message go to Emacs, which opens them in the browser
+    links = False
+
     # what the app logs goes to Emacs, for its log and for tests
     def javaScriptConsoleMessage(self, level, text, line, source):
         emit({'op': 'console', 'text': text})
+
+    def acceptNavigationRequest(self, url, kind, main_frame):
+        if self.links and url.scheme() != 'webxdc':
+            if (kind == QWebEnginePage.NavigationType.NavigationTypeLinkClicked
+                    and url.scheme() in ('http', 'https', 'mailto')):
+                emit({'op': 'link', 'url': url.toString()})
+            return False
+        return super().acceptNavigationRequest(url, kind, main_frame)
 
 # WebRTC could reach the internet past everything else, so it goes, in every frame
 NO_WEBRTC = '''
@@ -289,9 +302,10 @@ def emit(message):
 
 class Files(QWebEngineUrlSchemeHandler):
     # the files of the app, from its zip
-    def __init__(self, path, parent, single=False, internet=False):
+    def __init__(self, path, parent, single=False, internet=False, csp=CSP):
         super().__init__(parent)
         self.internet = internet
+        self.csp = csp
         if single:
             with open(path, 'rb') as f:
                 self.zip = {'index.html': f.read()}
@@ -317,7 +331,7 @@ class Files(QWebEngineUrlSchemeHandler):
             mime = mimetypes.guess_type(name)[0] or 'application/octet-stream'
         # inherited by frames without a document of their own, like about:blank
         if not self.internet:
-            job.setAdditionalResponseHeaders({QByteArray(b'Content-Security-Policy'): [QByteArray(CSP)]})
+            job.setAdditionalResponseHeaders({QByteArray(b'Content-Security-Policy'): [QByteArray(self.csp)]})
         buffer = QBuffer(job)
         buffer.setData(QByteArray(data))
         buffer.open(QIODevice.OpenModeFlag.ReadOnly)
@@ -621,7 +635,8 @@ def main():
     if config.get('mode') == 'thumbs':
         sys.exit(main_thumbs(config))
     calling = config.get('mode') == 'call'
-    internet = bool(config.get('internet'))
+    html = config.get('mode') == 'html'
+    internet = bool(config.get('internet')) and not html
     scheme = QWebEngineUrlScheme(b'webxdc')
     scheme.setSyntax(QWebEngineUrlScheme.Syntax.Host)
     # like a web server: fetch(), as for WebAssembly, and module scripts work
@@ -650,7 +665,7 @@ def main():
     profile.setHttpCacheType(QWebEngineProfile.HttpCacheType.NoCache)
     sandbox = Sandbox(profile, internet)
     profile.setUrlRequestInterceptor(sandbox)
-    files = Files(path, profile, single=calling, internet=internet)
+    files = Files(path, profile, single=calling or html, internet=internet, csp=HTML_CSP if html else CSP)
     profile.installUrlSchemeHandler(b'webxdc', files)
 
     qwebchannel = QFile(':/qtwebchannel/qwebchannel.js')
@@ -671,20 +686,21 @@ def main():
                                                             'ringtone': urls.get('ringtone'),
                                                             'ringing': bool(config.get('ringing'))}))
     else:
-        api = SHIM.replace('CONFIG_JSON', json.dumps({'selfAddr': config['selfAddr'],
-                                                     'selfName': config['selfName']}))
+        api = SHIM.replace('CONFIG_JSON', json.dumps({'selfAddr': config.get('selfAddr'),
+                                                     'selfName': config.get('selfName')}))
     script.setSourceCode(bytes(qwebchannel.readAll()).decode() + api)
     script.setInjectionPoint(QWebEngineScript.InjectionPoint.DocumentCreation)
     script.setWorldId(QWebEngineScript.ScriptWorldId.MainWorld)
     script.setRunsOnSubFrames(False)
-    profile.scripts().insert(script)
+    if not html:
+        profile.scripts().insert(script)
     guard = QWebEngineScript()
     guard.setName('no-webrtc')
     guard.setSourceCode(NO_WEBRTC)
     guard.setInjectionPoint(QWebEngineScript.InjectionPoint.DocumentCreation)
     guard.setWorldId(QWebEngineScript.ScriptWorldId.MainWorld)
     guard.setRunsOnSubFrames(True)
-    if not calling:
+    if not calling and not html:
         profile.scripts().insert(guard)
 
     window = Window()
@@ -695,7 +711,7 @@ def main():
         app.setWindowIcon(icon)
         window.setWindowIcon(icon)
     emit({'op': 'console', 'text': 'window ' + app_id + (' with its icon' if icon else ' without an icon')})
-    window.resize(480, 720)
+    window.resize(*((800, 900) if html else (480, 720)))
     view = QWebEngineView(window)
     page = Page(profile, view)
     settings = page.settings()
@@ -703,6 +719,12 @@ def main():
     settings.setAttribute(QWebEngineSettings.WebAttribute.LocalContentCanAccessFileUrls, False)
     settings.setAttribute(QWebEngineSettings.WebAttribute.PluginsEnabled, False)
     settings.setAttribute(QWebEngineSettings.WebAttribute.DnsPrefetchEnabled, False)
+    if html:
+        # a static page: no scripts, nothing kept
+        settings.setAttribute(QWebEngineSettings.WebAttribute.JavascriptEnabled, False)
+        settings.setAttribute(QWebEngineSettings.WebAttribute.JavascriptCanOpenWindows, False)
+        settings.setAttribute(QWebEngineSettings.WebAttribute.LocalStorageEnabled, False)
+        page.links = True
     if calling:
         # the ringing and the other side are heard without a click first
         settings.setAttribute(QWebEngineSettings.WebAttribute.PlaybackRequiresUserGesture, False)

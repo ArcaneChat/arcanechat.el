@@ -870,6 +870,7 @@ It shows above the prompt.")
   (define-key map (kbd "C-c C-t") #'arcanechat-pin)
   (define-key map (kbd "C-c C-f") #'arcanechat-forward)
   (define-key map (kbd "C-c M-f") #'arcanechat-share)
+  (define-key map (kbd "C-c M-h") #'arcanechat-show-full-message)
   (define-key map (kbd "C-c M-y") #'arcanechat-paste-image)
   (define-key map (kbd "C-c M-t") #'arcanechat-paste-text-file)
   (define-key map (kbd "C-c M-a") #'arcanechat-attach-contact)
@@ -2294,6 +2295,10 @@ It reacts the same, or takes my reaction back if it is mine."
              (replace-regexp-in-string "\n" "\n  " body)
              (when (alist-get 'isEdited msg) (propertize " (edited)" 'face 'arcanechat-time))
              (arcanechat--state-mark msg (arcanechat--readers msg))
+             ;; a mail with an HTML part, which the text is only taken from
+             (when (alist-get 'hasHtml msg)
+               (concat "\n  " (arcanechat--button "Show Full Message"
+                                                  'action (lambda (_) (arcanechat-show-full-message)))))
              ;; on a line of their own, with no-break spaces in and between
              ;; the buttons, so that a list too long wraps between them
              (when reactions
@@ -2620,6 +2625,40 @@ message at point."
   (or (get-text-property (point) 'arcanechat-msg)
       (and (> (point) (point-min)) (get-text-property (1- (point)) 'arcanechat-msg))
       (user-error "No message here")))
+
+(defun arcanechat-show-full-message ()
+  "Show the message at point as its sender wrote it, from its HTML part, in a
+window of its own: a static page with its styles and images, which runs no
+scripts and gets nothing from the internet; a link clicked there opens in
+the browser, after asking."
+  (interactive)
+  (let* ((account arcanechat--account)
+         (id (arcanechat--msg-at-point))
+         (html (arcanechat-call-sync "get_message_html" account id)))
+    (unless (stringp html) (user-error "This message has nothing more to show"))
+    (let* ((msg (arcanechat--fetch account id))
+           (about (seq-find (lambda (s) (and (stringp s) (not (string-empty-p s))))
+                            (list (alist-get 'subject msg) (alist-get 'text msg))))
+           (title (string-join (delq nil (list (and about (truncate-string-to-width
+                                                           (arcanechat--one-line about) 60 nil nil "…"))
+                                               (arcanechat--sender-name msg)))
+                               " - "))
+           (dir (make-temp-file "arcanechat-html-" t))
+           (file (expand-file-name "message.html" dir)))
+      (let ((coding-system-for-write 'utf-8)) (write-region html nil file nil 'silent))
+      (arcanechat--start-window (format "ac-html %s" title) file `((mode . "html") (title . ,title))
+                                (lambda (_proc line) (arcanechat--html-message line))
+                                (lambda (_proc) (delete-directory dir t))))))
+
+(defun arcanechat--html-message (line)
+  "Act on LINE from a window showing a message: open a link clicked there,
+log the rest."
+  (let ((m (ignore-errors (json-parse-string line :object-type 'alist))))
+    (if (not (equal (alist-get 'op m) "link"))
+        (arcanechat--log "html: %s" line)
+      (let ((url (alist-get 'url m)))
+        (when (y-or-n-p (format "Open %s in the browser? " url))
+          (browse-url url))))))
 
 (defun arcanechat--send (data)
   "Send the MessageData alist DATA to this buffer's chat and show it.

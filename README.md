@@ -89,6 +89,9 @@ From a clone (`git clone URL ~/src/arcanechat.el`):
   The autoload loads arcanechat.el only on the first `M-x arcanechat`, so Emacs
   starts as fast as without it; the package managers above set that up themselves.
 
+  This is the way for working on arcanechat.el: Emacs loads the clone as it is,
+  and "Updating" below brings a change into the running Emacs.
+
 `M-x arcanechat` starts the server and shows the chat list. To get to the chat list
 from anywhere, a key of its own in the init file helps; `C-c` and a letter are the
 keys Emacs leaves to its users:
@@ -114,10 +117,16 @@ closed first, with its chats and apps, after asking.
 
 ## Updating
 
-`M-x package-install-file` on a newer `arcanechat.el` replaces the running code in place:
-ArcaneChat keeps running, open chats stay, and new commands and keys work at once.
-`M-x revert-buffer` in a chat draws it anew with the new code, keeping what is typed;
-new chats are drawn with it anyway.
+A changed `arcanechat.el`, committed or not, comes into the running Emacs with
+`M-x load-file RET ~/src/arcanechat.el/arcanechat.el RET`, from whichever folder it
+is in; the files next to it are then taken from there too. ArcaneChat keeps running,
+open chats stay, and new commands and keys work at once. Messages already drawn
+stay as they were drawn: `M-x revert-buffer` in a chat draws it anew with the new
+code, keeping what is typed, and chats opened later are drawn with it anyway.
+
+With the clone on the `load-path`, an `arcanechat.elc` left in it from a
+`M-x byte-compile-file` is what the next start of Emacs loads, even when the .el
+is newer, unless `load-prefer-newer` is t; without an .elc, Emacs loads the .el.
 
 ## After sleep
 
@@ -265,6 +274,7 @@ In a chat:
 | C-c M-w    | copy the text of the message at point, or of those in the region, to the kill ring |
 | C-c C-f    | forward the message at point, or those in the region, to a chat of any profile |
 | C-c M-f    | share the message at point: its text and file become the draft of a chat of any profile |
+| C-c M-h    | show the full message at point, from its HTML part, as its `[Show Full Message]` button does |
 | C-c C-m    | mark the message at point, or unmark it; with C-u unmark all |
 | C-c C-/    | the messages of this chat matching a search, oldest first; RET goes to one, / searches again |
 | C-c C-j    | go to the pinned message in the banner, which then shows the next older one |
@@ -332,6 +342,12 @@ a label, Send) goes to the chat as a location message. Unlike any other app it
 gets the internet, for the OpenStreetMap tiles, since core marks it so.
 `L` in the chat list opens the map of the whole profile. A profile has one map,
 which core tells what chat it shows, so opened for another chat it starts again.
+
+A message with an HTML part, like a mail or a text too long for one message,
+has a `[Show Full Message]` button under it; it, or `C-c M-h` on the message, shows
+that HTML in a window of the same Python with PySide6, more closed than an app's:
+a static page with its styles and its own images, no scripts, nothing from the
+internet, nothing kept. A link clicked there opens in the browser, after asking.
 
 A voice message (`C-c M-v`) is recorded by the same Python with PySide6, from the
 default microphone, as AAC in an .m4a file, which every Delta Chat client plays; the small

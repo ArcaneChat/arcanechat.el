@@ -1298,6 +1298,75 @@ sender and the type."
       (arcanechat-e2e--wait "its document" (lambda () (arcanechat-e2e--has buf "\n  Shopping - Test App\n")))
       (should (equal (car (arcanechat--app-info fay app)) "Shopping - Test App")))))
 
+(ert-deftest arcanechat-e2e-show-the-full-message ()
+  "A text too long for a message arrives cut, with the whole of it as HTML,
+which shows in a window without scripts; the window needs
+ARCANECHAT_TEST_WEBXDC_PYTHON, a Python with PySide6."
+  (arcanechat-e2e--with-dir
+    (arcanechat-start)
+    (pcase-let* ((`(,alice ,bob ,alice-chat ,bob-chat) (arcanechat-e2e--pair))
+                 (long (concat (mapconcat (lambda (i) (format "line %d of the long letter" i))
+                                          (number-sequence 1 600) "\n")
+                               "\nTHE END"))
+                 (buf (arcanechat-open-chat alice alice-chat))
+                 (logged (lambda (text) (with-current-buffer (get-buffer-create "*arcanechat-log*")
+                                          (save-excursion (goto-char (point-min)) (search-forward text nil t))))))
+      (arcanechat-call-sync "misc_send_text_message" bob bob-chat long)
+      (arcanechat-e2e--wait "the button" (lambda () (arcanechat-e2e--has buf "\\[Show Full Message\\]")) 60)
+      (should-not (arcanechat-e2e--has buf "THE END"))
+      (with-current-buffer buf
+        (arcanechat-e2e--goto buf "line 1 of the long letter")
+        (if (member (getenv "ARCANECHAT_TEST_WEBXDC_PYTHON") '(nil ""))
+            (should (string-search "THE END" (arcanechat-call-sync "get_message_html" alice
+                                                                  (arcanechat--msg-at-point))))
+          (let ((arcanechat-webxdc-python (list (getenv "ARCANECHAT_TEST_WEBXDC_PYTHON")))
+                (process-environment (append '("QT_QPA_PLATFORM=offscreen" "DBUS_SESSION_BUS_ADDRESS=")
+                                             process-environment)))
+            (let ((proc (arcanechat-show-full-message)))
+              (unwind-protect
+                  (arcanechat-e2e--wait "the page" (lambda () (funcall logged "html: {\"op\": \"loaded\", \"ok\": true}")) 120)
+                (when (process-live-p proc) (delete-process proc))))))))))
+
+(ert-deftest arcanechat-e2e-load-a-changed-file-while-running ()
+  "M-x load-file on a changed arcanechat.el, as in the README, brings it into
+the running Emacs with the files next to it: the connection stays, an open
+chat keeps sending, and revert-buffer draws it with the new code."
+  (arcanechat-e2e--with-dir
+    (arcanechat-start)
+    (let* ((fay (arcanechat-create-profile arcanechat-e2e-relay "Fay"))
+           (self (arcanechat-call-sync "create_chat_by_contact_id" fay 1))
+           (buf (arcanechat-open-chat fay self))
+           (home arcanechat--dir)
+           (copy (file-name-as-directory (make-temp-file "arcanechat-copy-" t))))
+      (unwind-protect
+          (progn
+            (dolist (name '("arcanechat.el" "arcanechat-webxdc.py" "arcanechat-call.html" "maps.xdc"))
+              (copy-file (expand-file-name name home) (expand-file-name name copy)))
+            (with-temp-buffer
+              (insert-file-contents (expand-file-name "arcanechat.el" copy))
+              (goto-char (point-max))
+              (search-backward "(provide 'arcanechat)")
+              (insert "(defun arcanechat--tried () 'tried)\n")
+              (write-region nil nil (expand-file-name "arcanechat.el" copy)))
+            (load-file (expand-file-name "arcanechat.el" copy))
+            (should (eq (arcanechat--tried) 'tried))
+            (should (equal arcanechat--dir copy))
+            (with-current-buffer buf
+              (goto-char (point-max))
+              (insert "after the reload")
+              (arcanechat-send-input)
+              (revert-buffer nil t)
+              (should (string-search "after the reload" (buffer-string))))
+            (arcanechat-e2e--wait "the message sent"
+                                 (lambda () (equal (alist-get 'text (arcanechat-call-sync
+                                                                    "get_message" fay
+                                                                    (car (last (arcanechat-call-sync "get_message_ids" fay self :false :false)))))
+                                                   "after the reload"))))
+        ;; back to the code of the tests, from its source
+        (load (expand-file-name "arcanechat.el" home) nil t t)
+        (fmakunbound 'arcanechat--tried)
+        (delete-directory copy t)))))
+
 (ert-deftest arcanechat-e2e-run-an-app ()
   "The test app runs in Qt WebEngine without a display, uses the API, and finds
 the internet closed.  It needs ARCANECHAT_TEST_WEBXDC_PYTHON, a Python with PySide6."
