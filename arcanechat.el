@@ -881,6 +881,7 @@ It shows above the prompt.")
   (define-key map (kbd "C-c M-n") #'arcanechat-clone-chat)
   (define-key map (kbd "C-c M-m") #'arcanechat-media)
   (define-key map (kbd "C-c M-v") #'arcanechat-record-voice)
+  (define-key map (kbd "C-c M-p") #'arcanechat-take-photo)
   (define-key map (kbd "C-c M-i") #'arcanechat-message-info)
   (define-key map (kbd "C-c M-x") #'arcanechat-app-store)
   (define-key map (kbd "C-c M-l") #'arcanechat-open-map)
@@ -5162,6 +5163,36 @@ chat, those to add, who reacted or read."
   (interactive)
   (pcase-let ((`(,account . ,contact) (arcanechat--contact-at-point)))
     (arcanechat--show-encryption-info account contact)))
+
+;;;; Photos from the camera
+
+(defun arcanechat-take-photo (&optional test)
+  "Take a photo with the camera, in a window of its own, to send as an image:
+Take Photo there, then Attach puts it above the prompt, or Retake.  TEST
+takes a made up picture instead of the camera's and attaches it, for tests."
+  (interactive)
+  (let ((buf (current-buffer))
+        (file (expand-file-name (format-time-string "photo_%Y-%m-%d_%H-%M-%S.jpg")
+                                (make-temp-file "arcanechat-photo-" t))))
+    (arcanechat--start-window
+     "ac-photo" file
+     `((mode . "photo") (title . ,(format "Photo for %s" (alist-get 'name arcanechat--info)))
+       ,@(when test '((test . t))))
+     (lambda (_proc line) (arcanechat--in buf (arcanechat--photo-message line)))
+     #'ignore)))
+
+(defun arcanechat--photo-message (line)
+  "Act on LINE from the camera window: attach the photo taken, or say why not."
+  (let ((m (condition-case nil (json-parse-string line :object-type 'alist) (error nil))))
+    (pcase (alist-get 'op m)
+      ("photo"
+       (let ((file (alist-get 'file m)))
+         (arcanechat--set-attachment (cons file (file-name-nondirectory file)) nil "Image")
+         (goto-char (point-max))
+         (message "The photo waits above the prompt; RET sends it")))
+      ("cancelled" (message "No photo taken"))
+      ("error" (message "No photo: %s" (alist-get 'text m)))
+      (_ (arcanechat--log "photo: %s" line)))))
 
 ;;;; Voice messages
 

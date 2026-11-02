@@ -1415,6 +1415,29 @@ chat keeps sending, and revert-buffer draws it with the new code."
         (fmakunbound 'arcanechat--tried)
         (delete-directory copy t)))))
 
+(ert-deftest arcanechat-e2e-take-a-photo ()
+  "The camera window, with a made up picture for the camera, attaches the
+photo, which goes as an image.  It needs ARCANECHAT_TEST_WEBXDC_PYTHON."
+  (skip-unless (not (member (getenv "ARCANECHAT_TEST_WEBXDC_PYTHON") '(nil ""))))
+  (arcanechat-e2e--with-dir
+    (arcanechat-start)
+    (let* ((arcanechat-webxdc-python (list (getenv "ARCANECHAT_TEST_WEBXDC_PYTHON")))
+           (process-environment (append '("QT_QPA_PLATFORM=offscreen" "DBUS_SESSION_BUS_ADDRESS=")
+                                        process-environment))
+           (fay (arcanechat-create-profile arcanechat-e2e-relay "Fay"))
+           (self (arcanechat-call-sync "create_chat_by_contact_id" fay 1))
+           (buf (arcanechat-open-chat fay self)))
+      (with-current-buffer buf
+        (arcanechat-take-photo t)
+        (arcanechat-e2e--wait "the photo above the prompt" (lambda () (buffer-local-value 'arcanechat--attachment buf)) 60)
+        (should (string-match-p "to send: \\[image photo_" (buffer-string)))
+        (goto-char (point-max))
+        (arcanechat-return)
+        (let ((msg (arcanechat-call-sync "get_message" fay (car (last (arcanechat-call-sync
+                                                                        "get_message_ids" fay self :false :false))))))
+          (should (equal (alist-get 'viewType msg) "Image"))
+          (should (eql (alist-get 'dimensionsWidth msg) 640)))))))
+
 (ert-deftest arcanechat-e2e-run-an-app ()
   "The test app runs in Qt WebEngine without a display, uses the API, and finds
 the internet closed.  It needs ARCANECHAT_TEST_WEBXDC_PYTHON, a Python with PySide6."

@@ -6,7 +6,8 @@
 # mode record, FILE is where a voice message is recorded to, as AAC in .m4a,
 # which every Delta Chat client plays; with mode thumbs, it reads lines with a
 # src and a dst from stdin and writes a square thumbnail of each image src
-# to dst; with mode html, FILE is the HTML part of a message, shown as a
+# to dst; with mode photo, FILE is where a photo from the camera goes, as
+# JPEG, once taken and accepted; with mode html, FILE is the HTML part of a message, shown as a
 # static page: no scripts, nothing from the internet, a link clicked goes
 # to Emacs to open in the browser.
 # It shows the app in a sandboxed Qt WebEngine view: the files come from
@@ -628,10 +629,118 @@ def main_thumbs(config):
     return 0
 
 
+def main_photo(path, config):
+    # the camera in a window: Take Photo, then Attach or Retake
+    from PySide6.QtGui import QColor, QImage, QPixmap
+    from PySide6.QtMultimedia import QCamera, QImageCapture, QMediaCaptureSession, QMediaDevices
+    from PySide6.QtMultimediaWidgets import QVideoWidget
+    from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QStackedWidget, QVBoxLayout, QWidget
+    app = QApplication(sys.argv[:1])
+    # tests have no camera: a picture of one color stands in for it
+    test = config.get('test')
+    if not test and not QMediaDevices.videoInputs():
+        emit({'op': 'error', 'text': 'No camera found'})
+        return 1
+    state = {'done': False}
+
+    def finish(file):
+        if state['done']:
+            return
+        state['done'] = True
+        if file:
+            emit({'op': 'photo', 'file': file})
+        else:
+            if os.path.exists(path):
+                os.remove(path)
+            emit({'op': 'cancelled'})
+        app.quit()
+
+    class Photo(QWidget):
+        def closeEvent(self, event):
+            finish(None)
+            super().closeEvent(event)
+
+    window = Photo()
+    window.setWindowTitle(config['title'])
+    window.resize(640, 560)
+    pages = QStackedWidget()
+    viewfinder = QVideoWidget()
+    preview = QLabel()
+    preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
+    pages.addWidget(viewfinder)
+    pages.addWidget(preview)
+    cancel = QPushButton('Cancel')
+    take = QPushButton('Take Photo')
+    retake = QPushButton('Retake')
+    attach = QPushButton('Attach')
+    buttons = QHBoxLayout()
+    for button in (cancel, retake, take, attach):
+        buttons.addWidget(button)
+    layout = QVBoxLayout(window)
+    layout.addWidget(pages)
+    layout.addLayout(buttons)
+
+    def show_taken(file):
+        pixmap = QPixmap(file)
+        preview.setPixmap(pixmap.scaled(pages.size(), Qt.AspectRatioMode.KeepAspectRatio,
+                                        Qt.TransformationMode.SmoothTransformation))
+        state['file'] = file
+        pages.setCurrentIndex(1)
+        take.hide()
+        retake.show()
+        attach.show()
+        attach.setDefault(True)
+
+    def show_camera():
+        pages.setCurrentIndex(0)
+        retake.hide()
+        attach.hide()
+        take.show()
+        take.setDefault(True)
+
+    if test:
+        def shoot():
+            image = QImage(640, 480, QImage.Format.Format_RGB32)
+            image.fill(QColor(30, 120, 200))
+            image.save(path, 'JPG', 90)
+            show_taken(path)
+    else:
+        camera = QCamera(QMediaDevices.defaultVideoInput())
+        session = QMediaCaptureSession()
+        session.setCamera(camera)
+        capture = QImageCapture()
+        session.setImageCapture(capture)
+        session.setVideoOutput(viewfinder)
+        capture.imageSaved.connect(lambda _id, file: show_taken(file))
+        capture.errorOccurred.connect(lambda _id, _error, text: emit({'op': 'error', 'text': text}))
+        camera.errorOccurred.connect(lambda _error, text: emit({'op': 'error', 'text': text}))
+        camera.start()
+
+        def shoot():
+            if os.path.exists(path):
+                os.remove(path)
+            capture.captureToFile(path)
+
+    take.clicked.connect(shoot)
+    retake.clicked.connect(show_camera)
+    attach.clicked.connect(lambda: finish(state.get('file')))
+    cancel.clicked.connect(lambda: finish(None))
+    show_camera()
+    window.show()
+    if test:
+        # take it and attach it, as a click on each would
+        from PySide6.QtCore import QTimer
+        QTimer.singleShot(300, shoot)
+        QTimer.singleShot(600, lambda: finish(state.get('file')))
+    return app.exec()
+
+
 def main():
     path, config = sys.argv[1], json.loads(sys.argv[2])
     if config.get('mode') == 'record':
         sys.exit(main_record(path, config))
+    if config.get('mode') == 'photo':
+        sys.exit(main_photo(path, config))
     if config.get('mode') == 'thumbs':
         sys.exit(main_thumbs(config))
     calling = config.get('mode') == 'call'

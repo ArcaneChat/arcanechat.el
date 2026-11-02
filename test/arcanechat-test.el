@@ -4060,6 +4060,43 @@ server touches; arcanechat.el keeps its own things next to it."
                 (should-error (arcanechat-show-full-message) :type 'user-error))
             (let ((arcanechat--process nil)) (kill-buffer buf))))))))
 
+(ert-deftest arcanechat-test-take-a-photo ()
+  (defvar arcanechat-test--msgs)
+  (let ((arcanechat-test--msgs (list (arcanechat-test--msg 1)))
+        (arcanechat-webxdc-python '("/usr/bin/python3"))
+        started proc said)
+    (arcanechat-test--with-server (arcanechat-test--answers 'arcanechat-test--msgs)
+      (cl-letf (((symbol-function 'make-process)
+                 (lambda (&rest args)
+                   (setq started args
+                         proc (make-pipe-process :name "fake-photo" :noquery t :filter (plist-get args :filter)
+                                                 :sentinel (plist-get args :sentinel)))))
+                ((symbol-function 'message) (lambda (f &rest args) (setq said (apply #'format f args)))))
+        (let ((buf (arcanechat--chat-buffer 1 10 t)))
+          (unwind-protect
+              (with-current-buffer buf
+                (should (eq (lookup-key arcanechat-chat-mode-map (kbd "C-c M-p")) #'arcanechat-take-photo))
+                (arcanechat-take-photo)
+                (let* ((command (plist-get started :command))
+                       (config (json-parse-string (nth 3 command) :object-type 'alist)))
+                  (should (equal (alist-get 'mode config) "photo"))
+                  (should (equal (alist-get 'title config) "Photo for Alice"))
+                  (should (string-suffix-p ".jpg" (nth 2 command))))
+                ;; Attach in the window: it waits above the prompt, as an image
+                (let ((photo (make-temp-file "photo" nil ".jpg" "JPEG")))
+                  (funcall (process-filter proc) proc
+                           (format "{\"op\":\"photo\",\"file\":%S}\n" photo))
+                  (should (equal arcanechat--attachment (cons photo (file-name-nondirectory photo))))
+                  (should (equal arcanechat--attachment-viewtype "Image"))
+                  (should (string-match-p "to send: \\[image photo" (buffer-string)))
+                  (delete-file photo))
+                ;; Cancel says so, and an error why
+                (funcall (process-filter proc) proc "{\"op\":\"cancelled\"}\n")
+                (should (equal said "No photo taken"))
+                (funcall (process-filter proc) proc "{\"op\":\"error\",\"text\":\"No camera found\"}\n")
+                (should (equal said "No photo: No camera found")))
+            (let ((arcanechat--process nil)) (kill-buffer buf))))))))
+
 (ert-deftest arcanechat-test-run-an-app ()
   (defvar arcanechat-test--msgs)
   (let ((arcanechat-test--msgs (list (arcanechat-test--msg 5 'text "" 'viewType "Webxdc" 'file "/blobs/poll.xdc"

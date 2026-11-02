@@ -248,6 +248,7 @@ In a chat:
 | C-c C-a    | attach a file, asked first how: `f` as a file, sent as it is, `i` as an image, which core makes smaller, `s` as a sticker; RET sends it with the input text; a file dropped into the chat from a file manager waits the same way as a file, several dropped at once are sent right away after asking |
 | C-c M-a    | attach a contact: pick one, its vCard waits above the prompt as the contact |
 | C-c M-v    | record a voice message in a small window; Pause and Resume there, Send sends it, Cancel does not |
+| C-c M-p    | take a photo with the camera in a window: Take Photo, then Attach puts it above the prompt as an image, or Retake |
 | C-c M-y    | attach the image on the clipboard, a screenshot or an image copied from a web page |
 | C-c C-e    | react to the message at point; empty takes it back    |
 | C-c M-e    | who reacted to the message at point, with what; RET opens the chat with one |
@@ -348,6 +349,11 @@ has a `[Show Full Message]` button under it; it, or `C-c M-h` on the message, sh
 that HTML in a window of the same Python with PySide6, more closed than an app's:
 a static page with its styles and its own images, no scripts, nothing from the
 internet, nothing kept. A link clicked there opens in the browser, after asking.
+
+A photo (`C-c M-p`) is taken by the same Python with PySide6, from the default camera,
+in a window showing what the camera sees: Take Photo shows the picture, Retake goes
+back to the camera, Attach puts it above the prompt to go as an image, which core
+makes smaller, with the text typed; Cancel or closing the window keeps nothing.
 
 A voice message (`C-c M-v`) is recorded by the same Python with PySide6, from the
 default microphone, as AAC in an .m4a file, which every Delta Chat client plays; the small
