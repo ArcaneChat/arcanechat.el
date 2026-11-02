@@ -501,7 +501,28 @@ The chat list loads again only while it is on screen, or when it shows next.
 The server's stderr goes to the buffer ` *arcanechat-stderr*`, notes to `*arcanechat-log*`.
 
 
-## Tests
+## Development
+
+Work in a clone loaded as in "Ways to install" (the `load-path` way), and bring a
+change into the running Emacs as "Updating" says. `make compile` byte-compiles
+`arcanechat.el` with every warning an error, as CI does.
+
+### Building the package
+
+    make package                 # arcanechat-VERSION.tar
+    make package-test            # installs that .tar into an empty package directory
+
+`make package` takes the version from the `;; Version:` line of `arcanechat.el`
+and makes `arcanechat-VERSION.tar`, a package `M-x package-install-file` installs
+on any Emacs from 28.1 on: `arcanechat.el`, the files that come with it
+(`arcanechat-webxdc.py`, `arcanechat-call.html`, `maps.xdc`), `README.md`, and the
+`arcanechat-pkg.el` package.el needs, written from the version and the header.
+`make package-test` installs it into an empty package directory and checks that
+the three files came along; CI runs it on every Emacs version.
+For a release, raise the `;; Version:` line, then run both and hand out the .tar.
+`make clean` removes it again, with the compiled files.
+
+### Tests
 
     make test                    # unit tests, no server needed
     make e2e RPC_SERVER=/path/to/deltachat-rpc-server RELAY=_cm2.localchat RELAY2=_cm3.localchat \
