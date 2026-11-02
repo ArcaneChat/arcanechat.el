@@ -1277,6 +1277,54 @@ sender and the type."
       (delete-file file)
       (delete-file other))))
 
+(ert-deftest arcanechat-e2e-attach-as-file-image-or-sticker ()
+  "An image attached as an image is made smaller by core, as a file it goes
+as it is."
+  (arcanechat-e2e--with-dir
+    (arcanechat-start)
+    (let* ((fay (arcanechat-create-profile arcanechat-e2e-relay "Fay"))
+           (self (arcanechat-call-sync "create_chat_by_contact_id" fay 1))
+           (dir (make-temp-file "arcanechat-attach-" t))
+           (png (expand-file-name "big.png" dir))
+           (buf (arcanechat-open-chat fay self)))
+      ;; noise, 1200 pixels square, too big for core to send as it is
+      (call-process "python3" nil nil nil "-c"
+                    (concat
+                            "import os, sys, zlib, struct\n"
+                            "w = h = 1200\n"
+                            "rows = b''.join(bytes([0]) + os.urandom(3 * w) for y in range(h))\n"
+                            "def chunk(t, d): return struct.pack('>I', len(d)) + t + d + struct.pack('>I', zlib.crc32(t + d))\n"
+                            "png = (bytes([137, 80, 78, 71, 13, 10, 26, 10]) + chunk(b'IHDR', struct.pack('>IIBBBBB', w, h, 8, 2, 0, 0, 0))\n"
+                            "       + chunk(b'IDAT', zlib.compress(rows, 9)) + chunk(b'IEND', b''))\n"
+                            "open(sys.argv[1], 'wb').write(png)\n")
+                    png)
+      (unwind-protect
+          (with-current-buffer buf
+            (dolist (kind '("Image" "Sticker" "File"))
+              (arcanechat-attach png kind)
+              ;; core's draft keeps it so, and so it is sent
+              (should (equal (alist-get 'viewType (arcanechat-call-sync "get_draft" fay self)) kind))
+              (goto-char (point-max))
+              (arcanechat-return)
+              (let ((msg (arcanechat-call-sync "get_message" fay (car (last (arcanechat-call-sync
+                                                                             "get_message_ids" fay self :false :false))))))
+                ;; core shows an image sent as a file as an image too, but as it was
+                (unless (equal kind "File") (should (equal (alist-get 'viewType msg) kind)))
+                (pcase kind
+                  ("Image" (should (< (alist-get 'fileBytes msg) (file-attribute-size (file-attributes png)))))
+                  ("File" (should (equal (alist-get 'fileBytes msg) (file-attribute-size (file-attributes png))))))))
+            ;; what is no image, attached as one, core sends as a file
+            (let ((notes (expand-file-name "notes.txt" dir)))
+              (with-temp-file notes (insert "the notes"))
+              (arcanechat-attach notes "Image")
+              (goto-char (point-max))
+              (arcanechat-return)
+              (should (equal (alist-get 'viewType (arcanechat-call-sync
+                                                   "get_message" fay (car (last (arcanechat-call-sync
+                                                                                 "get_message_ids" fay self :false :false)))))
+                             "File"))))
+        (delete-directory dir t)))))
+
 (ert-deftest arcanechat-e2e-an-app-in-a-chat ()
   (arcanechat-e2e--with-dir
     (arcanechat-start)

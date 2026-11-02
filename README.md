@@ -245,7 +245,7 @@ In a chat:
 | C-c C-r    | reply to the message at point, quoting it             |
 | C-c M-r    | reply privately: open the chat with the sender, quoting the message |
 | C-c C-u    | cancel the reply                                      |
-| C-c C-a    | attach a file; RET sends it with the input text; a file dropped into the chat from a file manager waits the same way, several dropped at once are sent right away after asking |
+| C-c C-a    | attach a file, asked first how: `f` as a file, sent as it is, `i` as an image, which core makes smaller, `s` as a sticker; RET sends it with the input text; a file dropped into the chat from a file manager waits the same way as a file, several dropped at once are sent right away after asking |
 | C-c M-a    | attach a contact: pick one, its vCard waits above the prompt as the contact |
 | C-c M-v    | record a voice message in a small window; Pause and Resume there, Send sends it, Cancel does not |
 | C-c M-y    | attach the image on the clipboard, a screenshot or an image copied from a web page |
@@ -416,7 +416,8 @@ A reply shows above the prompt as the quoted message with a `[Discard]` button
 In a graphical Emacs, `C-y` in a chat attaches the image on the clipboard when the
 clipboard holds an image and no text, as after a screenshot; with text it pastes the
 text as ever. `C-c M-y` always takes the image, for an image copied together with text,
-and on Emacs 29 and later `M-x yank-media` does the same.
+and on Emacs 29 and later `M-x yank-media` does the same. A pasted image goes as an
+image, which core makes smaller.
 A line under the messages sets off what is being written, and the reply, the file
 and a contact request above the prompt stand on a background of their own
 (the faces `arcanechat-separator` and `arcanechat-draft`).

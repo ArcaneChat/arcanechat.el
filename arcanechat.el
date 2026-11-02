@@ -1688,7 +1688,8 @@ goes to the end of the input."
                                   (arcanechat--vcard-attachment-line arcanechat--attachment-vcard))
                                  (arcanechat--draft-app (arcanechat--app-attachment-line arcanechat--draft-app))
                                  (t (arcanechat--attachment-line (car arcanechat--attachment)
-                                                                (cdr arcanechat--attachment))))))))
+                                                                (cdr arcanechat--attachment)
+                                                                arcanechat--attachment-viewtype)))))))
         (insert (propertize arcanechat-prompt 'face 'arcanechat-prompt 'font-lock-face 'arcanechat-prompt
                             'field 'prompt))
         (add-text-properties start (point) '(read-only t front-sticky (read-only) rear-nonsticky t))
@@ -1821,7 +1822,8 @@ draft as core has it: the quote and the file as it will send them."
                                         (alist-get 'chatId quoted))))
     (setq arcanechat--attachment (and file (cons file (or (alist-get 'fileName draft) (file-name-nondirectory file))))
           arcanechat--attachment-vcard (and file (equal type "Vcard") (alist-get 'vcardContact draft))
-          arcanechat--attachment-viewtype (and file (member type '("Vcard" "Webxdc")) type)
+          ;; as an image, which core makes smaller, a sticker, or a file as it is
+          arcanechat--attachment-viewtype (and file type)
           arcanechat--draft-app (and file (equal type "Webxdc") (arcanechat--app-info arcanechat--account (alist-get 'id draft))))))
 
 (defun arcanechat--app-info (account id &optional name)
@@ -1874,8 +1876,8 @@ to fit them.  Its width in columns is its property `arcanechat-columns'."
 (defun arcanechat--image-file-p (file)
   (member (downcase (or (file-name-extension file) "")) '("png" "jpg" "jpeg" "gif" "webp")))
 
-(defun arcanechat--attachment-line (file name)
-  "Return the lines showing FILE, called NAME, as waiting to be sent."
+(defun arcanechat--attachment-line (file name &optional viewtype)
+  "Return the lines showing FILE, called NAME, as waiting to be sent as VIEWTYPE."
   (let* ((size (if (file-exists-p file) (file-size-human-readable (file-attribute-size (file-attributes file))) "?"))
          (thumb (and (arcanechat--images-p) (arcanechat--image-file-p file)
                      (ignore-errors
@@ -1884,7 +1886,8 @@ to fit them.  Its width in columns is its property `arcanechat-columns'."
     (concat
      (when thumb (propertize (concat (propertize " " 'display thumb) "\n") 'arcanechat-opens file))
      (propertize "to send: " 'face 'arcanechat-time 'arcanechat-opens file)
-     (arcanechat--button (format "file %s %s" name size)
+     (arcanechat--button (format "%s %s %s" (pcase viewtype ((or "Image" "Gif") "image") ("Sticker" "sticker") (_ "file"))
+                                 name size)
                        'action (lambda (_) (funcall arcanechat-open-file-function file)))
      " "
      (arcanechat--button "Discard" 'action (lambda (_) (arcanechat-discard-attachment)))
@@ -1972,7 +1975,7 @@ like after a screenshot, attach the image instead.  ARG goes to `yank'."
                                  (make-temp-file "arcanechat-paste-" t)))
          (coding-system-for-write 'no-conversion))
     (write-region (arcanechat--bytes data) nil file nil 'silent)
-    (arcanechat--set-attachment (cons file (file-name-nondirectory file)))
+    (arcanechat--set-attachment (cons file (file-name-nondirectory file)) nil "Image")
     (goto-char (point-max))
     (message "The image waits above the prompt; RET sends it")))
 
@@ -2752,13 +2755,23 @@ and taken together once the drop is over."
     (arcanechat--put-message id (arcanechat--fetch arcanechat--account id))
     id))
 
-(defun arcanechat-attach (file)
-  "Put FILE above the prompt, to be sent with the next message.
-RET sends it with the text typed; its [Discard] button takes it back."
-  (interactive "fAttach file: ")
+(defconst arcanechat--attach-kinds
+  '((?f "file" "File") (?i "image" "Image") (?s "sticker" "Sticker"))
+  "How a file can be attached, as (KEY LABEL VIEWTYPE).")
+
+(defun arcanechat-attach (file &optional viewtype)
+  "Put FILE above the prompt, to be sent with the next message as VIEWTYPE:
+\"File\" as it is, \"Image\", which core makes smaller, or \"Sticker\";
+interactively, it asks first which.  RET sends it with the text typed;
+its [Discard] button takes it back."
+  (interactive
+   (let ((kind (cdr (assq (car (read-multiple-choice
+                                "Attach as" (mapcar (lambda (k) (list (car k) (cadr k))) arcanechat--attach-kinds)))
+                          arcanechat--attach-kinds))))
+     (list (read-file-name (format "Attach as %s: " (car kind)) nil nil t) (cadr kind))))
   (let ((file (expand-file-name file)))
     (unless (file-readable-p file) (user-error "Cannot read %s" file))
-    (arcanechat--set-attachment (cons file (file-name-nondirectory file)))
+    (arcanechat--set-attachment (cons file (file-name-nondirectory file)) nil viewtype)
     ;; ready to type the text that goes with it
     (goto-char (point-max))))
 

@@ -867,6 +867,52 @@ the summary with them, as core writes it."
           (delete-file other)
           (let ((arcanechat--process nil)) (kill-buffer buf)))))))
 
+(ert-deftest arcanechat-test-attach-as-file-image-or-sticker ()
+  (defvar arcanechat-test--msgs)
+  (let ((arcanechat-test--msgs (list (arcanechat-test--msg 1)))
+        (photo (make-temp-file "beach" nil ".jpg" "JPEG"))
+        (notes (make-temp-file "notes" nil ".txt" "notes"))
+        kind picked asked)
+    (arcanechat-test--with-server (arcanechat-test--answers 'arcanechat-test--msgs)
+      (cl-letf (((symbol-function 'read-multiple-choice)
+                 (lambda (prompt choices &rest _) (setq asked (cons prompt (mapcar #'cadr choices))) (assq kind choices)))
+                ((symbol-function 'read-file-name) (lambda (&rest _) picked)))
+        (let ((buf (arcanechat--chat-buffer 1 10 t)))
+          (unwind-protect
+              (with-current-buffer buf
+                ;; C-c C-a asks first how the file goes
+                (setq kind ?i picked photo)
+                (call-interactively #'arcanechat-attach)
+                (should (equal asked '("Attach as" "file" "image" "sticker")))
+                (should (equal arcanechat--attachment-viewtype "Image"))
+                (should (string-match-p "to send: \\[image beach.*\\.jpg" (buffer-string)))
+                ;; the draft in core has it so, and so it goes
+                (should (equal (car (last (assoc "misc_set_draft" calls))) "Image"))
+                (goto-char (point-max))
+                (arcanechat-return)
+                (should (equal (alist-get 'viewtype (nth 3 (assoc "send_msg" calls))) "Image"))
+                ;; a sticker
+                (setq kind ?s)
+                (call-interactively #'arcanechat-attach)
+                (should (string-match-p "to send: \\[sticker beach" (buffer-string)))
+                (goto-char (point-max))
+                (arcanechat-return)
+                (should (equal (alist-get 'viewtype (nth 3 (assoc "send_msg" calls))) "Sticker"))
+                ;; as a file, the image goes as it is
+                (setq kind ?f)
+                (call-interactively #'arcanechat-attach)
+                (should (string-match-p "to send: \\[file beach" (buffer-string)))
+                (goto-char (point-max))
+                (arcanechat-return)
+                (should (equal (alist-get 'viewtype (nth 3 (assoc "send_msg" calls))) "File"))
+                ;; what is no image goes as asked too; core makes it a file
+                (setq kind ?i picked notes)
+                (call-interactively #'arcanechat-attach)
+                (should (equal arcanechat--attachment-viewtype "Image")))
+            (delete-file photo)
+            (delete-file notes)
+            (let ((arcanechat--process nil)) (kill-buffer buf))))))))
+
 (ert-deftest arcanechat-test-a-file-waits-above-the-prompt ()
   (defvar arcanechat-test--msgs)
   (let ((arcanechat-test--msgs (list (arcanechat-test--msg 1)))
