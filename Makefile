@@ -3,26 +3,27 @@ RPC_SERVER ?= deltachat-rpc-server
 RELAY ?= ci-chatmail.testrun.org
 # a second relay for the relay tests; empty skips them
 RELAY2 ?=
-# a Python with PySide6 for running an app; empty skips that test
-WEBXDC_PYTHON ?=
+# a Python with PySide6 for the tests of the windows; empty skips them
+ARCANECHAT_PYTHON ?=
 BATCH = $(EMACS) -Q --batch -L . -L test
 VERSION = $(shell sed -n 's/^;; Version: //p' arcanechat.el)
-# what the package holds besides arcanechat.el
-DATA = arcanechat-webxdc.py arcanechat-call.html maps.xdc
+LISP = arcanechat-rpc.el arcanechat-chat.el arcanechat-chatlist.el arcanechat-contacts.el arcanechat-qt.el arcanechat-apps.el arcanechat-media.el arcanechat.el
+# what the package holds besides its Lisp
+DATA = arcanechat-webview.py arcanechat-qt.py arcanechat-call.html maps.xdc
 
 .PHONY: all compile test e2e notify package package-test clean
 
 all: compile test
 
 compile:
-	$(BATCH) --eval '(setq byte-compile-error-on-warn t)' -f batch-byte-compile arcanechat.el
+	$(BATCH) --eval '(setq byte-compile-error-on-warn t)' -f batch-byte-compile $(LISP)
 
 test:
 	$(BATCH) -l test/arcanechat-test.el -f ert-run-tests-batch-and-exit
 
 e2e:
 	ARCANECHAT_RPC_SERVER=$(RPC_SERVER) ARCANECHAT_TEST_RELAY=$(RELAY) ARCANECHAT_TEST_RELAY2=$(RELAY2) \
-	ARCANECHAT_TEST_WEBXDC_PYTHON=$(WEBXDC_PYTHON) \
+	ARCANECHAT_TEST_PYTHON=$(ARCANECHAT_PYTHON) \
 	  $(BATCH) -l test/arcanechat-e2e.el -f ert-run-tests-batch-and-exit
 
 # a graphical Emacs (EMACS_GUI) on a DISPLAY, in a D-Bus session of its own
@@ -41,7 +42,7 @@ notify:
 # arcanechat-VERSION.tar, for M-x package-install-file
 package:
 	rm -rf arcanechat-$(VERSION) && mkdir arcanechat-$(VERSION)
-	cp arcanechat.el $(DATA) README.md arcanechat-$(VERSION)/
+	cp $(LISP) $(DATA) README.md arcanechat-$(VERSION)/
 	echo '(define-package "arcanechat" "$(VERSION)" "ArcaneChat client on top of deltachat-rpc-server" (quote ((emacs "28.1"))))' \
 	  > arcanechat-$(VERSION)/arcanechat-pkg.el
 	tar cf arcanechat-$(VERSION).tar arcanechat-$(VERSION) && rm -rf arcanechat-$(VERSION)

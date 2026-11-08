@@ -818,7 +818,7 @@ the summary with them, as core writes it."
 
 (ert-deftest arcanechat-test-the-files-that-come-with-it ()
   ;; the helper, the calls app and the map lie next to arcanechat.el
-  (dolist (name '("arcanechat-webxdc.py" "arcanechat-call.html" "maps.xdc"))
+  (dolist (name '("arcanechat-webview.py" "arcanechat-qt.py" "arcanechat-call.html" "maps.xdc"))
     (should (equal (arcanechat--file name) (expand-file-name name arcanechat--dir))))
   (let ((err (should-error (arcanechat--file "nothing-like-this.py") :type 'user-error)))
     (should (string-match-p "not next to arcanechat.el" (error-message-string err)))))
@@ -1629,7 +1629,7 @@ ones set offered, and saves nothing; ArcaneChat on another one is closed."
 (ert-deftest arcanechat-test-app-lines-survive-a-filter-run-within ()
   "Handling a line can wait for core, and Emacs then reads more of the app's
 output, running the filter again inside: no line is cut or reordered."
-  (let (filter lines (arcanechat-webxdc-python '("/usr/bin/python3")))
+  (let (filter lines (arcanechat-python '("/usr/bin/python3")))
     (cl-letf (((symbol-function 'make-process)
                (lambda (&rest args) (setq filter (plist-get args :filter))
                  (make-pipe-process :name "fake-app" :noquery t))))
@@ -4012,7 +4012,7 @@ server touches; arcanechat.el keeps its own things next to it."
   (defvar arcanechat-test--msgs)
   (let ((arcanechat-test--msgs (list (arcanechat-test--msg 1 'text "Newsletter" 'hasHtml t)
                                      (arcanechat-test--msg 2)))
-        (arcanechat-webxdc-python '("/usr/bin/python3"))
+        (arcanechat-python '("/usr/bin/python3"))
         started html-file browsed proc)
     (arcanechat-test--with-server
         (let ((answers (arcanechat-test--answers 'arcanechat-test--msgs)))
@@ -4096,7 +4096,7 @@ server touches; arcanechat.el keeps its own things next to it."
 (ert-deftest arcanechat-test-take-a-photo ()
   (defvar arcanechat-test--msgs)
   (let ((arcanechat-test--msgs (list (arcanechat-test--msg 1)))
-        (arcanechat-webxdc-python '("/usr/bin/python3"))
+        (arcanechat-python '("/usr/bin/python3"))
         started proc said)
     (arcanechat-test--with-server (arcanechat-test--answers 'arcanechat-test--msgs)
       (cl-letf (((symbol-function 'make-process)
@@ -4135,7 +4135,7 @@ server touches; arcanechat.el keeps its own things next to it."
   (let ((arcanechat-test--msgs (list (arcanechat-test--msg 5 'text "" 'viewType "Webxdc" 'file "/blobs/poll.xdc"
                                                          'fileName "poll.xdc")))
         (arcanechat--apps (make-hash-table :test #'equal))
-        (arcanechat-webxdc-python '("/usr/bin/python3"))
+        (arcanechat-python '("/usr/bin/python3"))
         (arcanechat-config-dir "/tmp/dc-accounts-for-the-test")
         (doc "Shopping") sent started)
     (arcanechat-test--with-server
@@ -4167,7 +4167,7 @@ server touches; arcanechat.el keeps its own things next to it."
                 (let ((command (plist-get started :command)))
                   (should (equal (car command) "/usr/bin/python3"))
                   ;; the helper that comes with arcanechat.el, next to it
-                  (should (equal (nth 1 command) (expand-file-name "arcanechat-webxdc.py" arcanechat--dir)))
+                  (should (equal (nth 1 command) (expand-file-name "arcanechat-webview.py" arcanechat--dir)))
                   (should (file-equal-p (file-name-directory (nth 1 command))
                                         (file-name-directory (locate-library "arcanechat"))))
                   (should (equal (nth 2 command) "/blobs/poll.xdc"))
@@ -4905,7 +4905,7 @@ showed, under their heading, and so does one just split off it."
                 (with-current-buffer buf
                   ;; scrolled to the older files, point on the last
                   (goto-char (point-min))
-                  (search-forward (format-time-string "%B, %Y" old))
+                  (search-forward (arcanechat--media-period old))
                   (set-window-start window (line-beginning-position))
                   (search-forward "doc7")
                   (set-window-point window (line-beginning-position))
@@ -4915,7 +4915,7 @@ showed, under their heading, and so does one just split off it."
                     (set-window-point other (window-point window))
                     (arcanechat--media-draw buf window)
                     (dolist (w (list window other))
-                      (should (string-prefix-p (format-time-string "%B, %Y" old)
+                      (should (string-prefix-p (arcanechat--media-period old)
                                                (buffer-substring (window-start w) (point-max))))
                       (should (eql (get-text-property (window-point w) 'arcanechat-msg) 7))))))
             (delete-other-windows)
@@ -4988,7 +4988,7 @@ saved or deleted together."
 squares until the helper made them.  The newest show first, the others once
 core has them ready."
   (let* ((arcanechat-config-dir (make-temp-file "arcanechat-acc" t))
-         (arcanechat-webxdc-python '("/usr/bin/python3"))
+         (arcanechat-python '("/usr/bin/python3"))
          (arcanechat--media-first 1)
          (made (arcanechat--thumb-file "/blobs/old.jpg"))
          sent filter started)
@@ -5436,7 +5436,7 @@ core has them ready."
   (defvar arcanechat-test--msgs)
   (let ((arcanechat-test--msgs nil) (arcanechat--apps (make-hash-table :test #'equal))
         (arcanechat-config-dir "/tmp/dc-accounts-for-the-test")
-        (arcanechat-webxdc-python '("/usr/bin/python3"))
+        (arcanechat-python '("/usr/bin/python3"))
         (version nil) integration started)
     (arcanechat-test--with-server
         (let ((answers (arcanechat-test--answers 'arcanechat-test--msgs)))

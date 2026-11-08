@@ -5,10 +5,25 @@ like ArcaneChat it chats with every Delta Chat client.
 It starts `deltachat-rpc-server` from [chatmail/core](https://github.com/chatmail/core)
 as a subprocess on an accounts directory, shows the chats of its profiles in a list,
 and opens one buffer per chat: type after the prompt, RET sends.
-It needs no other Emacs packages. Besides `arcanechat.el` it has three files that
-must lie next to it: `arcanechat-webxdc.py`, the Python program that runs apps, calls
-and voice recording in windows of their own; `arcanechat-call.html`, the calls web app
-of Delta Chat; and `maps.xdc`, the maps app. Every way of installing below keeps them.
+It needs no other Emacs packages. `arcanechat.el` loads its parts, which lie next to it:
+
+- `arcanechat-rpc.el`: the connection to the server;
+- `arcanechat-chat.el`: the chat buffers;
+- `arcanechat-chatlist.el`: the chat list, what it opens for a profile (relays,
+  proxies, config, QR codes, backups), and forwarding;
+- `arcanechat-contacts.el`: the contact list, the profiles of chats and contacts,
+  adding members, who reacted, and sharing a contact.
+- `arcanechat-qt.el`: the Python with PySide6 that runs the windows, and calls,
+  voice messages, photos and the making of thumbnails;
+- `arcanechat-apps.el`: running apps (webxdc), their cards, the map, and the app store;
+- `arcanechat-media.el`: the media of a chat or profile, images, stickers, videos,
+  audio, apps and files, the images as thumbnails.
+
+Four more files must lie next to them: the two Python programs of those windows,
+`arcanechat-webview.py`, which shows apps, calls and a message's HTML in web views,
+and `arcanechat-qt.py`, which records voice messages, takes photos and makes
+thumbnails, without a web view; `arcanechat-call.html`, the calls web app of
+Delta Chat; and `maps.xdc`, the maps app. Every way of installing below keeps them.
 
 
 ## Install
@@ -119,12 +134,13 @@ closed first, with its chats and apps, after asking.
 
 A changed `arcanechat.el`, committed or not, comes into the running Emacs with
 `M-x load-file RET ~/src/arcanechat.el/arcanechat.el RET`, from whichever folder it
-is in; the files next to it are then taken from there too. ArcaneChat keeps running,
+is in; the files next to it are then taken from there too. A changed part, like
+`arcanechat-chat.el`, comes in the same way, with its own `M-x load-file`. ArcaneChat keeps running,
 open chats stay, and new commands and keys work at once. Messages already drawn
 stay as they were drawn: `M-x revert-buffer` in a chat draws it anew with the new
 code, keeping what is typed, and chats opened later are drawn with it anyway.
 
-With the clone on the `load-path`, an `arcanechat.elc` left in it from a
+With the clone on the `load-path`, an `arcanechat.elc` (or one of a part) left in it from a
 `M-x byte-compile-file` is what the next start of Emacs loads, even when the .el
 is newer, unless `load-prefer-newer` is t; without an .elc, Emacs loads the .el.
 
@@ -312,7 +328,7 @@ there, in the media list and in the title of the app's window.
 RET on an app (or `C-c C-z`) runs it in a window of its own, and again brings that
 window to the front. It needs Python with PySide6, the Qt for Python with its web
 engine: `pip install PySide6` (about 200 MB to download, 670 MB installed), or have
-`uv`, which fetches it the first time; `arcanechat-webxdc-python` names another Python.
+`uv`, which fetches it the first time; `arcanechat-python` names another Python.
 The app is a sandboxed web page, the same on Linux, Windows and macOS: it sees only
 its own files under a `webxdc:` address, every other request is blocked (by the web
 engine and by a Content-Security-Policy), and WebRTC, which could reach the
@@ -492,7 +508,8 @@ one, or RET on its message, opens it. In a terminal the file button stands in.
 ## How it works
 
 `deltachat-rpc-server` speaks JSON-RPC 2.0 on stdin and stdout, one object per line.
-`arcanechat-call` sends a request with a callback, `arcanechat-call-sync` waits for the answer.
+`arcanechat-call` sends a request with a callback, `arcanechat-call-sync` waits for the answer;
+they are in `arcanechat-rpc.el`, which knows nothing of chats or buffers.
 One `get_next_event_batch` request is always waiting. Events only note what changed;
 50 ms after a burst of them, one batch of requests fetches the changed messages,
 and their answers update the buffers as they come, so Emacs never waits for the
@@ -505,7 +522,7 @@ The server's stderr goes to the buffer ` *arcanechat-stderr*`, notes to `*arcane
 
 Work in a clone loaded as in "Ways to install" (the `load-path` way), and bring a
 change into the running Emacs as "Updating" says. `make compile` byte-compiles
-`arcanechat.el` with every warning an error, as CI does.
+`arcanechat.el` and its parts, each on its own, with every warning an error, as CI does.
 
 ### Building the package
 
@@ -514,11 +531,11 @@ change into the running Emacs as "Updating" says. `make compile` byte-compiles
 
 `make package` takes the version from the `;; Version:` line of `arcanechat.el`
 and makes `arcanechat-VERSION.tar`, a package `M-x package-install-file` installs
-on any Emacs from 28.1 on: `arcanechat.el`, the files that come with it
-(`arcanechat-webxdc.py`, `arcanechat-call.html`, `maps.xdc`), `README.md`, and the
+on any Emacs from 28.1 on: `arcanechat.el` and its parts, the files that come with them
+(`arcanechat-webview.py`, `arcanechat-qt.py`, `arcanechat-call.html`, `maps.xdc`), `README.md`, and the
 `arcanechat-pkg.el` package.el needs, written from the version and the header.
 `make package-test` installs it into an empty package directory and checks that
-the three files came along; CI runs it on every Emacs version.
+the four files came along; CI runs it on every Emacs version.
 For a release, raise the `;; Version:` line, then run both and hand out the .tar.
 `make clean` removes it again, with the compiled files.
 
@@ -526,7 +543,7 @@ For a release, raise the `;; Version:` line, then run both and hand out the .tar
 
     make test                    # unit tests, no server needed
     make e2e RPC_SERVER=/path/to/deltachat-rpc-server RELAY=_cm2.localchat RELAY2=_cm3.localchat \
-             WEBXDC_PYTHON=/path/to/python-with-PySide6
+             ARCANECHAT_PYTHON=/path/to/python-with-PySide6
 
 `.github/workflows/ci.yml` runs both on GitHub for Emacs 28.1, 29.4, 30.2 and 31.1,
 the end-to-end tests against ci-chatmail.testrun.org (or the repository variable
@@ -539,7 +556,7 @@ reactions, files, edits, deletion for everyone and the chat list,
 and that a locked accounts directory gives a clear error.
 `RELAY` can be any chatmail relay, `ci-chatmail.testrun.org` for example.
 `RELAY2` is a second relay for adding and removing relays; without it, that part is skipped.
-`WEBXDC_PYTHON` runs the test app headless (Qt's offscreen platform): it must reach
+`ARCANECHAT_PYTHON` runs the test app headless (Qt's offscreen platform): it must reach
 core through the API, and find the internet closed to fetch, images and WebRTC,
 also from frames it makes; and Alice calls Bob, both in such windows with a fake
 camera and microphone, until they connect. Without it, those tests are skipped.

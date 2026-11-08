@@ -1,0 +1,541 @@
+# arcanechat-webview.py -- runs one webxdc app, call or message of arcanechat.el
+# in a web view of its own.
+#
+# Started by Emacs as: python arcanechat-webview.py FILE CONFIG-JSON
+# FILE is the app, a .xdc, or with mode call in CONFIG the calls web app,
+# one .html file, which gets WebRTC, the camera and the microphone; with
+# mode html, FILE is the HTML part of a message, shown as a static page:
+# no scripts, nothing from the internet, a link clicked goes to Emacs to
+# open in the browser.  Voice messages, photos and thumbnails, which need
+# no web view, are arcanechat-qt.py's.
+# It shows the app in a sandboxed Qt WebEngine view: the files come from
+# the zip under the webxdc: scheme, every other request is blocked, and
+# WebRTC has no way out.  The webxdc API is a script in the page that
+# talks to this program over a web channel, and this program to Emacs over
+# stdin and stdout, one JSON object per line; Emacs talks to core.
+#
+import base64, json, mimetypes, os, sys, threading, zipfile
+
+NL = chr(10)
+# WebRTC may only go through the proxy, which is not there
+CHROMIUM = ['--webrtc-ip-handling-policy=disable_non_proxied_udp', '--force-webrtc-ip-handling-policy',
+            '--proxy-server=socks5://127.0.0.1:9', '--proxy-bypass-list=<-loopback>']
+
+from PySide6.QtCore import QByteArray, QBuffer, QFile, QIODevice, QObject, QUrl, Signal, Slot
+from PySide6.QtNetwork import QNetworkProxy
+from PySide6.QtWebChannel import QWebChannel
+from PySide6.QtWebEngineCore import (QWebEnginePage, QWebEnginePermission, QWebEngineProfile,
+                                     QWebEngineScript,
+                                     QWebEngineSettings, QWebEngineUrlRequestInterceptor,
+                                     QWebEngineUrlRequestJob, QWebEngineUrlScheme,
+                                     QWebEngineUrlSchemeHandler)
+from PySide6.QtWebEngineWidgets import QWebEngineView
+from PySide6.QtWidgets import QApplication, QFileDialog, QMainWindow
+
+ALLOWED = ('webxdc', 'data', 'blob')
+# a second wall after the interceptor; Q is the single quote CSP needs
+Q = bytes([39])
+CSP = b'default-src webxdc: data: blob: ' + Q + b'unsafe-inline' + Q + b' ' + Q + b'unsafe-eval' + Q
+# a message shows with its styles and its images, and runs nothing
+HTML_CSP = (b'default-src webxdc: data: ' + Q + b'unsafe-inline' + Q + b'; script-src ' + Q + b'none' + Q
+            + b'; object-src ' + Q + b'none' + Q + b'; frame-src ' + Q + b'none' + Q)
+
+
+class Page(QWebEnginePage):
+    # links clicked in a message go to Emacs, which opens them in the browser
+    links = False
+
+    # what the app logs goes to Emacs, for its log and for tests
+    def javaScriptConsoleMessage(self, level, text, line, source):
+        emit({'op': 'console', 'text': text})
+
+    def acceptNavigationRequest(self, url, kind, main_frame):
+        if self.links and url.scheme() != 'webxdc':
+            if (kind == QWebEnginePage.NavigationType.NavigationTypeLinkClicked
+                    and url.scheme() in ('http', 'https', 'mailto')):
+                emit({'op': 'link', 'url': url.toString()})
+            return False
+        return super().acceptNavigationRequest(url, kind, main_frame)
+
+# WebRTC could reach the internet past everything else, so it goes, in every frame
+NO_WEBRTC = '''
+(function () {
+  var names = ['RTCPeerConnection', 'webkitRTCPeerConnection', 'RTCDataChannel', 'RTCIceCandidate',
+               'RTCSessionDescription', 'RTCRtpSender', 'RTCRtpReceiver', 'RTCRtpTransceiver',
+               'RTCIceTransport', 'RTCDtlsTransport', 'RTCSctpTransport', 'RTCCertificate',
+               'RTCEncodedAudioFrame', 'RTCEncodedVideoFrame', 'RTCRtpScriptTransform'];
+  function scrub(w) {
+    try {
+      if (!w || w.__noWebrtc) return;
+      names.forEach(function (name) {
+        try { Object.defineProperty(w, name, {value: undefined, writable: false, configurable: false}); }
+        catch (e) {}
+      });
+      Object.defineProperty(w, '__noWebrtc', {value: true});
+      w.open = function () { return null; };
+      for (var i = 0; i < w.length; i++) scrub(w[i]);
+    } catch (e) {}
+  }
+  scrub(window);
+  // frames without a document of their own, like about:blank, get no user
+  // scripts; every way the page can add one scrubs the frames right after
+  function scrubAll() { for (var i = 0; i < window.length; i++) scrub(window[i]); }
+  function wrap(proto, name) {
+    var d = Object.getOwnPropertyDescriptor(proto, name);
+    if (!d) return;
+    if (typeof d.value === 'function') {
+      var f = d.value;
+      d.value = function () { var r = f.apply(this, arguments); scrubAll(); return r; };
+    } else if (d.set) {
+      var set = d.set;
+      d.set = function (v) { set.call(this, v); scrubAll(); };
+    }
+    Object.defineProperty(proto, name, d);
+  }
+  [[Node.prototype, ['appendChild', 'insertBefore', 'replaceChild']],
+   [Element.prototype, ['append', 'prepend', 'after', 'before', 'replaceWith', 'replaceChildren',
+                        'insertAdjacentElement', 'insertAdjacentHTML', 'innerHTML', 'outerHTML',
+                        'setHTMLUnsafe']],
+   [ShadowRoot.prototype, ['innerHTML', 'setHTMLUnsafe']],
+   [Document.prototype, ['write', 'writeln', 'append', 'prepend', 'replaceChildren']],
+   [Range.prototype, ['insertNode', 'surroundContents']]].forEach(function (pair) {
+     pair[1].forEach(function (name) { wrap(pair[0], name); });
+  });
+  ['contentWindow', 'contentDocument'].forEach(function (name) {
+    var d = Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, name);
+    var get = d.get;
+    d.get = function () { var r = get.call(this); scrubAll(); return r; };
+    Object.defineProperty(HTMLIFrameElement.prototype, name, d);
+  });
+  new MutationObserver(scrubAll).observe(document, {childList: true, subtree: true});
+})();
+'''
+
+SHIM = '''
+(function () {
+  var config = CONFIG_JSON, bridge = null, queue = [], pending = {}, next = 1;
+  var listener = null, serial = 0, fetching = null, again = false, realtime = null;
+  function post(m) { if (bridge) bridge.send(JSON.stringify(m)); else queue.push(m); }
+  function call(op, args) {
+    return new Promise(function (resolve, reject) {
+      var id = next++; pending[id] = [resolve, reject]; args.op = op; args.id = id; post(args);
+    });
+  }
+  function fetchUpdates() {
+    if (!listener) return Promise.resolve();
+    if (fetching) { again = true; return fetching; }
+    fetching = call('getUpdates', {serial: serial}).then(function (updates) {
+      updates.forEach(function (u) { serial = u.serial; listener(u); });
+      fetching = null;
+      if (again) { again = false; return fetchUpdates(); }
+    });
+    return fetching;
+  }
+  function toBase64(bytes) {
+    var s = ''; for (var i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]);
+    return btoa(s);
+  }
+  function fromBase64(b64) {
+    var s = atob(b64), bytes = new Uint8Array(s.length);
+    for (var i = 0; i < s.length; i++) bytes[i] = s.charCodeAt(i);
+    return bytes;
+  }
+  new QWebChannel(qt.webChannelTransport, function (channel) {
+    bridge = channel.objects.bridge;
+    bridge.deliver.connect(function (text) {
+      var m = JSON.parse(text);
+      if (m.op === 'result' && pending[m.id]) {
+        var p = pending[m.id]; delete pending[m.id];
+        if (m.error) p[1](new Error(m.error)); else p[0](m.result);
+      } else if (m.op === 'updates') { fetchUpdates(); }
+      else if (m.op === 'realtime' && realtime) { realtime(new Uint8Array(m.data)); }
+    });
+    queue.forEach(function (m) { bridge.send(JSON.stringify(m)); }); queue = [];
+  });
+  window.webxdc = {
+    selfAddr: config.selfAddr,
+    selfName: config.selfName,
+    sendUpdateInterval: 1000,
+    sendUpdateMaxSize: 128000,
+    setUpdateListener: function (cb, startSerial) {
+      listener = cb; serial = startSerial || 0; return fetchUpdates();
+    },
+    sendUpdate: function (update, descr) {
+      post({op: 'sendUpdate', update: update, descr: descr || ''});
+    },
+    sendToChat: function (content) {
+      var file = content.file;
+      function send(b64) {
+        return call('sendToChat', {text: content.text || null,
+                                   file: file ? {name: file.name, base64: b64} : null});
+      }
+      if (!file) return send(null);
+      if (file.base64 !== undefined) return send(file.base64);
+      if (file.plainText !== undefined) return send(toBase64(new TextEncoder().encode(file.plainText)));
+      return file.blob.arrayBuffer().then(function (b) { return send(toBase64(new Uint8Array(b))); });
+    },
+    importFiles: function (filter) {
+      return call('importFiles', {filter: filter || {}}).then(function (files) {
+        return files.map(function (f) { return new File([fromBase64(f.base64)], f.name); });
+      });
+    },
+    joinRealtimeChannel: function () {
+      post({op: 'joinRealtime'});
+      return {
+        setListener: function (cb) { realtime = cb; },
+        send: function (data) { post({op: 'sendRealtime', data: Array.from(data)}); },
+        leave: function () { realtime = null; post({op: 'leaveRealtime'}); }
+      };
+    }
+  };
+})();
+'''
+
+
+CALLS_SHIM = '''
+(function () {
+  var config = CONFIG_JSON, bridge = null, queue = [], pending = {}, next = 1;
+  function post(m) { if (bridge) bridge.send(JSON.stringify(m)); else queue.push(m); }
+  function call(op, args) {
+    return new Promise(function (resolve, reject) {
+      var id = next++; pending[id] = [resolve, reject]; args.op = op; args.id = id; post(args);
+    });
+  }
+  new QWebChannel(qt.webChannelTransport, function (channel) {
+    bridge = channel.objects.bridge;
+    bridge.deliver.connect(function (text) {
+      var m = JSON.parse(text);
+      if (m.op === 'result' && pending[m.id]) {
+        var p = pending[m.id]; delete pending[m.id];
+        if (m.error) p[1](new Error(m.error)); else p[0](m.result);
+      } else if (m.op === 'hash') { location.hash = m.hash; }
+    });
+    queue.forEach(function (m) { bridge.send(JSON.stringify(m)); }); queue = [];
+  });
+  // an incoming call rings in its window, with the ringtone chosen or a
+  // tone, until it is answered or declined, or the window goes
+  var stop = null;
+  function tone() {
+    var ctx = new AudioContext(), stopped = false, timer = null;
+    function burst() {
+      if (stopped) return;
+      var gain = ctx.createGain();
+      gain.gain.value = 0.15;
+      gain.connect(ctx.destination);
+      [440, 480].forEach(function (f) {
+        var o = ctx.createOscillator();
+        o.frequency.value = f; o.connect(gain); o.start(); o.stop(ctx.currentTime + 2);
+      });
+      timer = setTimeout(burst, 6000);
+    }
+    burst();
+    return function () { stopped = true; clearTimeout(timer); ctx.close(); };
+  }
+  function startRinging() {
+    if (!config.ringtone) { stop = tone(); console.log('ringing: tone'); return; }
+    var audio = new Audio(config.ringtone), fallback = null;
+    audio.loop = true;
+    stop = function () { audio.pause(); if (fallback) fallback(); };
+    audio.play().then(function () { console.log('ringing: ringtone'); }, function (e) {
+      console.log('ringtone failed: ' + e + ', ringing: tone');
+      if (stop) fallback = tone();
+    });
+  }
+  function stopRinging() {
+    if (stop) { var s = stop; stop = null; s(); console.log('ringing stopped'); }
+  }
+  if (config.ringing) {
+    startRinging();
+    // a click or a key on the answer screen, or an answer from Emacs, ends it
+    window.addEventListener('pointerdown', stopRinging, true);
+    window.addEventListener('keydown', stopRinging, true);
+    window.addEventListener('hashchange', function () {
+      if (location.hash.indexOf('#acceptCall') === 0) stopRinging();
+    });
+    window.addEventListener('pagehide', stopRinging);
+  }
+  // what goes wrong in the calls app reaches the log
+  window.addEventListener('unhandledrejection', function (e) { console.log('unhandled: ' + e.reason); });
+  window.addEventListener('error', function (e) { console.log('error: ' + e.message); });
+  window.calls = {
+    startCall: function (offer) { post({op: 'startCall', payload: offer}); },
+    acceptCall: function (answer) { stopRinging(); post({op: 'acceptCall', payload: answer}); },
+    endCall: function () { stopRinging(); post({op: 'endCall'}); },
+    getIceServers: function () { return call('getIceServers', {}); },
+    getAvatar: function () { return config.avatar; }
+  };
+})();
+'''
+
+
+# Pythons and systems that do not know them yet; WebAssembly compiles while
+# loading only with its own type
+mimetypes.add_type('application/wasm', '.wasm')
+mimetypes.add_type('text/javascript', '.mjs')
+
+
+def window_icon(files, config, calling):
+    from PySide6.QtGui import QIcon, QPixmap
+    data = None
+    if calling:
+        if config.get('avatar'):
+            with open(config['avatar'], 'rb') as f:
+                data = f.read()
+    else:
+        for name in ('icon.png', 'icon.jpg'):
+            try:
+                data = files.read(name)
+                break
+            except KeyError:
+                pass
+    pixmap = QPixmap()
+    if data and pixmap.loadFromData(data):
+        return QIcon(pixmap)
+    return None
+
+
+def emit(message):
+    sys.stdout.write(json.dumps(message) + NL)
+    sys.stdout.flush()
+
+
+class Files(QWebEngineUrlSchemeHandler):
+    # the files of the app, from its zip
+    def __init__(self, path, parent, single=False, internet=False, csp=CSP):
+        super().__init__(parent)
+        self.internet = internet
+        self.csp = csp
+        if single:
+            with open(path, 'rb') as f:
+                self.zip = {'index.html': f.read()}
+        else:
+            self.zip = zipfile.ZipFile(path)
+
+    def read(self, name):
+        if isinstance(self.zip, dict):
+            return self.zip[name]
+        return self.zip.read(name)
+
+    def requestStarted(self, job):
+        name = job.requestUrl().path().lstrip('/') or 'index.html'
+        if name == 'webxdc.js' and not isinstance(self.zip, dict):
+            # the API is in the page already, before the app runs
+            data, mime = b'', 'text/javascript'
+        else:
+            try:
+                data = self.read(name)
+            except KeyError:
+                job.fail(QWebEngineUrlRequestJob.Error.UrlNotFound)
+                return
+            mime = mimetypes.guess_type(name)[0] or 'application/octet-stream'
+        # inherited by frames without a document of their own, like about:blank
+        if not self.internet:
+            job.setAdditionalResponseHeaders({QByteArray(b'Content-Security-Policy'): [QByteArray(self.csp)]})
+        buffer = QBuffer(job)
+        buffer.setData(QByteArray(data))
+        buffer.open(QIODevice.OpenModeFlag.ReadOnly)
+        job.reply(QByteArray(mime.encode()), buffer)
+
+
+class Sandbox(QWebEngineUrlRequestInterceptor):
+    # nothing leaves the app: no internet, no local files; an app core
+    # grants the internet, like the maps, gets the web but no local files
+    def __init__(self, parent, internet=False):
+        super().__init__(parent)
+        self.allowed = ALLOWED + (('http', 'https', 'ws', 'wss') if internet else ())
+
+    def interceptRequest(self, info):
+        if info.requestUrl().scheme() not in self.allowed:
+            info.block(True)
+
+
+class Bridge(QObject):
+    deliver = Signal(str)
+    from_emacs = Signal(str)
+
+    def __init__(self, window):
+        super().__init__()
+        self.window = window
+        self.from_emacs.connect(self.handle)
+
+    @Slot(str)
+    def send(self, text):
+        message = json.loads(text)
+        if message.get('op') == 'importFiles':
+            self.deliver.emit(json.dumps({'op': 'result', 'id': message['id'],
+                                          'result': self.import_files(message.get('filter', {}))}))
+        else:
+            emit(message)
+
+    def import_files(self, filter):
+        patterns = ' '.join('*' + e if e.startswith('.') else e
+                            for e in (filter.get('extensions') or filter.get('mimeTypes') or []))
+        if filter.get('multiple'):
+            names = QFileDialog.getOpenFileNames(self.window, 'Import', '', patterns)[0]
+        else:
+            name = QFileDialog.getOpenFileName(self.window, 'Import', '', patterns)[0]
+            names = [name] if name else []
+        files = []
+        for name in names:
+            with open(name, 'rb') as f:
+                files.append({'name': os.path.basename(name),
+                              'base64': base64.b64encode(f.read()).decode()})
+        return files
+
+    @Slot(str)
+    def handle(self, line):
+        message = json.loads(line)
+        if message.get('op') == 'raise':
+            self.window.show()
+            self.window.raise_()
+            self.window.activateWindow()
+        elif message.get('op') == 'close':
+            self.window.close()
+        elif message.get('op') == 'hash':
+            # only base64, url-encoded, and the command: no quote to break out of
+            hash = ''.join(c for c in message['hash'] if c.isalnum() or c in '#=%')
+            self.window.page.runJavaScript('location.hash = ' + chr(39) + hash + chr(39))
+        else:
+            self.deliver.emit(line)
+
+
+class Window(QMainWindow):
+    # Emacs hears of the window closing, to end a call still going
+    def closeEvent(self, event):
+        emit({'op': 'closed'})
+        super().closeEvent(event)
+
+
+def grant_media(permission):
+    # a call needs the camera and the microphone, nothing else
+    kinds = QWebEnginePermission.PermissionType
+    if permission.permissionType() in (kinds.MediaAudioCapture, kinds.MediaVideoCapture,
+                                       kinds.MediaAudioVideoCapture):
+        permission.grant()
+    else:
+        permission.deny()
+
+
+def read_emacs(bridge):
+    for line in sys.stdin:
+        if line.strip():
+            bridge.from_emacs.emit(line.strip())
+    # Emacs went away
+    bridge.from_emacs.emit(json.dumps({'op': 'close'}))
+
+
+def main():
+    path, config = sys.argv[1], json.loads(sys.argv[2])
+    calling = config.get('mode') == 'call'
+    html = config.get('mode') == 'html'
+    internet = bool(config.get('internet')) and not html
+    scheme = QWebEngineUrlScheme(b'webxdc')
+    scheme.setSyntax(QWebEngineUrlScheme.Syntax.Host)
+    # like a web server: fetch(), as for WebAssembly, and module scripts work
+    flags = QWebEngineUrlScheme.Flag
+    scheme.setFlags(flags.SecureScheme | flags.CorsEnabled | flags.FetchApiAllowed)
+    QWebEngineUrlScheme.registerScheme(scheme)
+    # a name of its own, so that the task bar shows each app apart, not
+    # all of them as one python3 (WM_CLASS on X11, the app id on Wayland)
+    name = config.get('name') or config['title']
+    QApplication.setApplicationName(name)
+    app_id = 'arcanechat-' + ''.join(c if c.isalnum() else '-' for c in name.lower())
+    QApplication.setDesktopFileName(app_id)
+    # the Chromium switches go on the command line, where Qt WebEngine reads
+    # them; the first word is the program, the first part of WM_CLASS
+    app = QApplication([app_id] + ([] if internet else CHROMIUM))
+    if not internet:
+        # whatever finds a way past the interceptor meets a proxy that is not there
+        QNetworkProxy.setApplicationProxy(QNetworkProxy(QNetworkProxy.ProxyType.Socks5Proxy, '127.0.0.1', 9))
+
+    # an app keeps its storage; a call keeps nothing, off the record
+    if config.get('storage'):
+        profile = QWebEngineProfile(config['profile'], app)
+        profile.setPersistentStoragePath(config['storage'])
+    else:
+        profile = QWebEngineProfile(app)
+    profile.setHttpCacheType(QWebEngineProfile.HttpCacheType.NoCache)
+    sandbox = Sandbox(profile, internet)
+    profile.setUrlRequestInterceptor(sandbox)
+    files = Files(path, profile, single=calling or html, internet=internet, csp=HTML_CSP if html else CSP)
+    profile.installUrlSchemeHandler(b'webxdc', files)
+
+    qwebchannel = QFile(':/qtwebchannel/qwebchannel.js')
+    qwebchannel.open(QIODevice.OpenModeFlag.ReadOnly)
+    script = QWebEngineScript()
+    script.setName('webxdc')
+    if calling:
+        # the chat's image and the ringtone are files of the page, not data in
+        # the command line, which has a limit
+        urls = {}
+        for key in ('avatar', 'ringtone'):
+            if config.get(key):
+                name = key + os.path.splitext(config[key])[1]
+                with open(config[key], 'rb') as f:
+                    files.zip[name] = f.read()
+                urls[key] = 'webxdc://app/' + name
+        api = CALLS_SHIM.replace('CONFIG_JSON', json.dumps({'avatar': urls.get('avatar'),
+                                                            'ringtone': urls.get('ringtone'),
+                                                            'ringing': bool(config.get('ringing'))}))
+    else:
+        api = SHIM.replace('CONFIG_JSON', json.dumps({'selfAddr': config.get('selfAddr'),
+                                                     'selfName': config.get('selfName')}))
+    script.setSourceCode(bytes(qwebchannel.readAll()).decode() + api)
+    script.setInjectionPoint(QWebEngineScript.InjectionPoint.DocumentCreation)
+    script.setWorldId(QWebEngineScript.ScriptWorldId.MainWorld)
+    script.setRunsOnSubFrames(False)
+    if not html:
+        profile.scripts().insert(script)
+    guard = QWebEngineScript()
+    guard.setName('no-webrtc')
+    guard.setSourceCode(NO_WEBRTC)
+    guard.setInjectionPoint(QWebEngineScript.InjectionPoint.DocumentCreation)
+    guard.setWorldId(QWebEngineScript.ScriptWorldId.MainWorld)
+    guard.setRunsOnSubFrames(True)
+    if not calling and not html:
+        profile.scripts().insert(guard)
+
+    window = Window()
+    window.setWindowTitle(config['title'])
+    # the icon of the app, or the image of the chat called
+    icon = window_icon(files, config, calling)
+    if icon:
+        app.setWindowIcon(icon)
+        window.setWindowIcon(icon)
+    emit({'op': 'console', 'text': 'window ' + app_id + (' with its icon' if icon else ' without an icon')})
+    window.resize(*((800, 900) if html else (480, 720)))
+    view = QWebEngineView(window)
+    page = Page(profile, view)
+    settings = page.settings()
+    settings.setAttribute(QWebEngineSettings.WebAttribute.LocalContentCanAccessRemoteUrls, False)
+    settings.setAttribute(QWebEngineSettings.WebAttribute.LocalContentCanAccessFileUrls, False)
+    settings.setAttribute(QWebEngineSettings.WebAttribute.PluginsEnabled, False)
+    settings.setAttribute(QWebEngineSettings.WebAttribute.DnsPrefetchEnabled, False)
+    if html:
+        # a static page: no scripts, nothing kept
+        settings.setAttribute(QWebEngineSettings.WebAttribute.JavascriptEnabled, False)
+        settings.setAttribute(QWebEngineSettings.WebAttribute.JavascriptCanOpenWindows, False)
+        settings.setAttribute(QWebEngineSettings.WebAttribute.LocalStorageEnabled, False)
+        page.links = True
+    if calling:
+        # the ringing and the other side are heard without a click first
+        settings.setAttribute(QWebEngineSettings.WebAttribute.PlaybackRequiresUserGesture, False)
+        page.permissionRequested.connect(grant_media)
+    window.page = page
+    bridge = Bridge(window)
+    channel = QWebChannel(page)
+    channel.registerObject('bridge', bridge)
+    page.setWebChannel(channel)
+    view.setPage(page)
+    window.setCentralWidget(view)
+    page.loadFinished.connect(lambda ok: emit({'op': 'loaded', 'ok': ok}))
+    view.load(QUrl('webxdc://app/index.html' + config.get('query', '')))
+    window.show()
+    threading.Thread(target=read_emacs, args=(bridge,), daemon=True).start()
+    code = app.exec()
+    # the page and the profile go before the application
+    del view, page
+    sys.exit(code)
+
+
+main()

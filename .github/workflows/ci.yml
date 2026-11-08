@@ -49,4 +49,4 @@ jobs:
           libxkbcommon0 libxkbfile1 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libxtst6
           libxcb-dri3-0 fonts-dejavu-core
       - run: pip install deltachat-rpc-server==2.65.0 "PySide6==6.12.*"
-      - run: make e2e RPC_SERVER="$(command -v deltachat-rpc-server)" RELAY="$RELAY" WEBXDC_PYTHON="$(command -v python)"
+      - run: make e2e RPC_SERVER="$(command -v deltachat-rpc-server)" RELAY="$RELAY" ARCANECHAT_PYTHON="$(command -v python)"

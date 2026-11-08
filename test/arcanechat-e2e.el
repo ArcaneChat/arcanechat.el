@@ -1349,7 +1349,7 @@ as it is."
 (ert-deftest arcanechat-e2e-show-the-full-message ()
   "A text too long for a message arrives cut, with the whole of it as HTML,
 which shows in a window without scripts; the window needs
-ARCANECHAT_TEST_WEBXDC_PYTHON, a Python with PySide6."
+ARCANECHAT_TEST_PYTHON, a Python with PySide6."
   (arcanechat-e2e--with-dir
     (arcanechat-start)
     (pcase-let* ((`(,alice ,bob ,alice-chat ,bob-chat) (arcanechat-e2e--pair))
@@ -1364,10 +1364,10 @@ ARCANECHAT_TEST_WEBXDC_PYTHON, a Python with PySide6."
       (should-not (arcanechat-e2e--has buf "THE END"))
       (with-current-buffer buf
         (arcanechat-e2e--goto buf "line 1 of the long letter")
-        (if (member (getenv "ARCANECHAT_TEST_WEBXDC_PYTHON") '(nil ""))
+        (if (member (getenv "ARCANECHAT_TEST_PYTHON") '(nil ""))
             (should (string-search "THE END" (arcanechat-call-sync "get_message_html" alice
                                                                   (arcanechat--msg-at-point))))
-          (let ((arcanechat-webxdc-python (list (getenv "ARCANECHAT_TEST_WEBXDC_PYTHON")))
+          (let ((arcanechat-python (list (getenv "ARCANECHAT_TEST_PYTHON")))
                 (process-environment (append '("QT_QPA_PLATFORM=offscreen" "DBUS_SESSION_BUS_ADDRESS=")
                                              process-environment)))
             (let ((proc (arcanechat-show-full-message)))
@@ -1388,7 +1388,7 @@ chat keeps sending, and revert-buffer draws it with the new code."
            (copy (file-name-as-directory (make-temp-file "arcanechat-copy-" t))))
       (unwind-protect
           (progn
-            (dolist (name '("arcanechat.el" "arcanechat-webxdc.py" "arcanechat-call.html" "maps.xdc"))
+            (dolist (name '("arcanechat.el" "arcanechat-rpc.el" "arcanechat-chat.el" "arcanechat-chatlist.el" "arcanechat-contacts.el" "arcanechat-qt.el" "arcanechat-apps.el" "arcanechat-media.el" "arcanechat-webview.py" "arcanechat-qt.py" "arcanechat-call.html" "maps.xdc"))
               (copy-file (expand-file-name name home) (expand-file-name name copy)))
             (with-temp-buffer
               (insert-file-contents (expand-file-name "arcanechat.el" copy))
@@ -1465,11 +1465,11 @@ X11 clipboard as an image; it needs a DISPLAY without Wayland, and xclip."
 
 (ert-deftest arcanechat-e2e-take-a-photo ()
   "The camera window, with a made up picture for the camera, attaches the
-photo, which goes as an image.  It needs ARCANECHAT_TEST_WEBXDC_PYTHON."
-  (skip-unless (not (member (getenv "ARCANECHAT_TEST_WEBXDC_PYTHON") '(nil ""))))
+photo, which goes as an image.  It needs ARCANECHAT_TEST_PYTHON."
+  (skip-unless (not (member (getenv "ARCANECHAT_TEST_PYTHON") '(nil ""))))
   (arcanechat-e2e--with-dir
     (arcanechat-start)
-    (let* ((arcanechat-webxdc-python (list (getenv "ARCANECHAT_TEST_WEBXDC_PYTHON")))
+    (let* ((arcanechat-python (list (getenv "ARCANECHAT_TEST_PYTHON")))
            (process-environment (append '("QT_QPA_PLATFORM=offscreen" "DBUS_SESSION_BUS_ADDRESS=")
                                         process-environment))
            (fay (arcanechat-create-profile arcanechat-e2e-relay "Fay"))
@@ -1488,11 +1488,11 @@ photo, which goes as an image.  It needs ARCANECHAT_TEST_WEBXDC_PYTHON."
 
 (ert-deftest arcanechat-e2e-run-an-app ()
   "The test app runs in Qt WebEngine without a display, uses the API, and finds
-the internet closed.  It needs ARCANECHAT_TEST_WEBXDC_PYTHON, a Python with PySide6."
-  (skip-unless (not (member (getenv "ARCANECHAT_TEST_WEBXDC_PYTHON") '(nil ""))))
+the internet closed.  It needs ARCANECHAT_TEST_PYTHON, a Python with PySide6."
+  (skip-unless (not (member (getenv "ARCANECHAT_TEST_PYTHON") '(nil ""))))
   (arcanechat-e2e--with-dir
     (arcanechat-start)
-    (let* ((arcanechat-webxdc-python (list (getenv "ARCANECHAT_TEST_WEBXDC_PYTHON")))
+    (let* ((arcanechat-python (list (getenv "ARCANECHAT_TEST_PYTHON")))
            (process-environment (append '("QT_QPA_PLATFORM=offscreen" "DBUS_SESSION_BUS_ADDRESS=")
                                         process-environment))
            (fay (arcanechat-create-profile arcanechat-e2e-relay "Fay"))
@@ -1564,7 +1564,7 @@ that adds; its path."
                         ;; (module (func (export \"add\") (param i32 i32) (result i32) ...))
                         "z.writestr('add.wasm', bytes.fromhex('0061736d0100000001070160027f7f017f'"
                         " '030201000707010361646400000a09010700200020016a0b'))\n")))
-    (apply #'call-process (getenv "ARCANECHAT_TEST_WEBXDC_PYTHON") nil nil nil "-c" script file
+    (apply #'call-process (getenv "ARCANECHAT_TEST_PYTHON") nil nil nil "-c" script file
            (apply #'append (mapcar (lambda (f) (list (car f) (cdr f))) (or files arcanechat-e2e--modern-app))))
     file))
 
@@ -1573,7 +1573,7 @@ that adds; its path."
 and no way to the desktop's sound or D-Bus."
   (declare (indent 0))
   `(let* ((xdg (make-temp-file "arcanechat-xdg" t))
-          (arcanechat-webxdc-python (list (getenv "ARCANECHAT_TEST_WEBXDC_PYTHON")))
+          (arcanechat-python (list (getenv "ARCANECHAT_TEST_PYTHON")))
           (process-environment
            (append (list "QT_QPA_PLATFORM=offscreen" "DBUS_SESSION_BUS_ADDRESS=" "PULSE_SERVER=unix:/nonexistent"
                          (concat "XDG_RUNTIME_DIR=" xdg)
@@ -1588,8 +1588,8 @@ and no way to the desktop's sound or D-Bus."
 
 (ert-deftest arcanechat-e2e-a-call ()
   "Alice calls Bob through the calls app in windows without a display;
-it needs ARCANECHAT_TEST_WEBXDC_PYTHON, a Python with PySide6."
-  (skip-unless (not (member (getenv "ARCANECHAT_TEST_WEBXDC_PYTHON") '(nil ""))))
+it needs ARCANECHAT_TEST_PYTHON, a Python with PySide6."
+  (skip-unless (not (member (getenv "ARCANECHAT_TEST_PYTHON") '(nil ""))))
   (arcanechat-e2e--with-dir
     (arcanechat-start)
     (arcanechat-e2e--headless-windows
@@ -1713,16 +1713,16 @@ it needs ARCANECHAT_TEST_WEBXDC_PYTHON, a Python with PySide6."
 
 (ert-deftest arcanechat-e2e-image-thumbnails ()
   "The thumbnail of a sent photo is made by the helper, kept, and shown; it
-needs ARCANECHAT_TEST_WEBXDC_PYTHON."
-  (skip-unless (not (member (getenv "ARCANECHAT_TEST_WEBXDC_PYTHON") '(nil ""))))
+needs ARCANECHAT_TEST_PYTHON."
+  (skip-unless (not (member (getenv "ARCANECHAT_TEST_PYTHON") '(nil ""))))
   (arcanechat-e2e--with-dir
     (arcanechat-start)
-    (let* ((arcanechat-webxdc-python (list (getenv "ARCANECHAT_TEST_WEBXDC_PYTHON")))
+    (let* ((arcanechat-python (list (getenv "ARCANECHAT_TEST_PYTHON")))
            (fay (arcanechat-create-profile arcanechat-e2e-relay "Fay"))
            (self (arcanechat-call-sync "create_chat_by_contact_id" fay 1))
            (photo (expand-file-name "photo.jpg" dir)))
       ;; a photo of 1600 by 1200 pixels
-      (call-process (getenv "ARCANECHAT_TEST_WEBXDC_PYTHON") nil nil nil "-c"
+      (call-process (getenv "ARCANECHAT_TEST_PYTHON") nil nil nil "-c"
                     (concat "import sys\nfrom PySide6.QtGui import QImage, QColor\n"
                             "i = QImage(1600, 1200, QImage.Format.Format_RGB32); i.fill(QColor('teal'))\n"
                             "i.save(sys.argv[1], 'JPG')")
@@ -1851,8 +1851,8 @@ needs ARCANECHAT_TEST_WEBXDC_PYTHON."
 
 (ert-deftest arcanechat-e2e-record-a-voice-message ()
   "A voice message recorded, from a tone instead of a microphone, and sent;
-it needs ARCANECHAT_TEST_WEBXDC_PYTHON, a Python with PySide6."
-  (skip-unless (not (member (getenv "ARCANECHAT_TEST_WEBXDC_PYTHON") '(nil ""))))
+it needs ARCANECHAT_TEST_PYTHON, a Python with PySide6."
+  (skip-unless (not (member (getenv "ARCANECHAT_TEST_PYTHON") '(nil ""))))
   (arcanechat-e2e--with-dir
     (arcanechat-start)
     (arcanechat-e2e--headless-windows
@@ -2139,8 +2139,8 @@ skipped without it."
 
 (ert-deftest arcanechat-e2e-a-modern-app-with-many-updates ()
   "An app loads WebAssembly with fetch(), and gets the many updates it has at
-once; it needs ARCANECHAT_TEST_WEBXDC_PYTHON."
-  (skip-unless (not (member (getenv "ARCANECHAT_TEST_WEBXDC_PYTHON") '(nil ""))))
+once; it needs ARCANECHAT_TEST_PYTHON."
+  (skip-unless (not (member (getenv "ARCANECHAT_TEST_PYTHON") '(nil ""))))
   (arcanechat-e2e--with-dir
     (arcanechat-start)
     (arcanechat-e2e--headless-windows
@@ -2162,8 +2162,8 @@ once; it needs ARCANECHAT_TEST_WEBXDC_PYTHON."
 
 (ert-deftest arcanechat-e2e-big-realtime-data-goes-out-whole ()
   "Realtime data of an app, sent while Emacs waits for core, reaches core
-whole and nothing of it lands in the log; it needs ARCANECHAT_TEST_WEBXDC_PYTHON."
-  (skip-unless (not (member (getenv "ARCANECHAT_TEST_WEBXDC_PYTHON") '(nil ""))))
+whole and nothing of it lands in the log; it needs ARCANECHAT_TEST_PYTHON."
+  (skip-unless (not (member (getenv "ARCANECHAT_TEST_PYTHON") '(nil ""))))
   (arcanechat-e2e--with-dir
     (arcanechat-start)
     (arcanechat-e2e--headless-windows
@@ -2190,8 +2190,8 @@ whole and nothing of it lands in the log; it needs ARCANECHAT_TEST_WEBXDC_PYTHON
 
 (ert-deftest arcanechat-e2e-the-map ()
   "The maps app opens as the profile's map, with the internet, and a place
-it sends shows in the chat; it needs ARCANECHAT_TEST_WEBXDC_PYTHON."
-  (skip-unless (not (member (getenv "ARCANECHAT_TEST_WEBXDC_PYTHON") '(nil ""))))
+it sends shows in the chat; it needs ARCANECHAT_TEST_PYTHON."
+  (skip-unless (not (member (getenv "ARCANECHAT_TEST_PYTHON") '(nil ""))))
   (arcanechat-e2e--with-dir
     (arcanechat-start)
     (arcanechat-e2e--headless-windows
