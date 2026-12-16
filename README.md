@@ -426,7 +426,7 @@ in a chat does. Under it come the description of a group or channel, and then:
 - for a one-to-one chat, the profile is the contact's, as `i` in a list of contacts
   shows it, whether or not there is a chat with the contact: the contact's image,
   name, when last seen and bio, then the chats in common, as in the chat list;
-  RET opens one.
+  RET opens one, `i` shows its profile.
 
 Elsewhere in a profile, `E` shows how its messages are encrypted: the contact's
 fingerprints and relays, or in a group or channel its members'.

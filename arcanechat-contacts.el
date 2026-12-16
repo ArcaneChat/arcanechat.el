@@ -54,6 +54,7 @@ chat, those to add, who reacted or read."
 (let ((map arcanechat-contact-pick-mode-map))
   (set-keymap-parent map tabulated-list-mode-map)
   (define-key map (kbd "E") #'arcanechat-contacts-encryption-info)
+  (define-key map (kbd "i") #'arcanechat-contact-profile)
   (define-key map (kbd "RET") #'arcanechat-contact-pick))
 
 (define-derived-mode arcanechat-contact-pick-mode tabulated-list-mode "ArcaneChat share contact"
@@ -316,12 +317,16 @@ for a one-to-one chat that is the contact's."
 
 (defun arcanechat-contact-profile ()
   "Show the profile of the contact on this line: its image, name, bio and the
-chats in common, whether or not there is a chat with it."
+chats in common, whether or not there is a chat with it.  On a chat, as
+among the chats in common, show the profile of that chat."
   (interactive)
-  (pcase-let ((`(,account . ,contact) (arcanechat--contact-at-point)))
-    (when (eql contact 1) (user-error "That is you"))
-    (arcanechat--show-profile account nil contact
-                             (alist-get 'displayName (arcanechat-call-sync "get_contact" account contact)))))
+  (let ((id (tabulated-list-get-id)))
+    (if (and (derived-mode-p 'arcanechat-chat-profile-mode) (consp id) (not (keywordp (car id))))
+        (arcanechat--show-profile (car id) (cdr id) nil (arcanechat--chat-name (car id) (cdr id)))
+      (pcase-let ((`(,account . ,contact) (arcanechat--contact-at-point)))
+        (when (eql contact 1) (user-error "That is you"))
+        (arcanechat--show-profile account nil contact
+                                 (alist-get 'displayName (arcanechat-call-sync "get_contact" account contact)))))))
 
 (defun arcanechat--chat-profile-top (name file color subtitle about section &optional title)
   "Return the lines over the list in a profile: the image FILE, or the first
@@ -491,6 +496,7 @@ LAST-OF says for a contact.  Each line's id is the contact's."
 (let ((map arcanechat-reactions-mode-map))
   (set-keymap-parent map tabulated-list-mode-map)
   (define-key map (kbd "E") #'arcanechat-contacts-encryption-info)
+  (define-key map (kbd "i") #'arcanechat-contact-profile)
   (define-key map (kbd "RET") #'arcanechat-reactions-open))
 
 (define-derived-mode arcanechat-reactions-mode tabulated-list-mode "ArcaneChat reactions"
@@ -569,6 +575,7 @@ Core keeps no time for a reaction, so the list does not say when."
 (let ((map arcanechat-picker-mode-map))
   (set-keymap-parent map tabulated-list-mode-map)
   (define-key map (kbd "E") #'arcanechat-contacts-encryption-info)
+  (define-key map (kbd "i") #'arcanechat-contact-profile)
   (define-key map (kbd "m") #'arcanechat-picker-mark)
   (define-key map (kbd "u") #'arcanechat-picker-unmark)
   (define-key map (kbd "RET") #'arcanechat-picker-add)

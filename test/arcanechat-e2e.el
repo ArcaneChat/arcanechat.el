@@ -413,6 +413,13 @@
           (should (arcanechat-e2e--has (current-buffer) "Choir"))
           (goto-char (point-min))
           (re-search-forward "Choir")
+          ;; i on it: the group's profile, with its members
+          (let ((profile (current-buffer)))
+            (with-current-buffer (arcanechat-contact-profile)
+              (should (arcanechat-e2e--has (current-buffer) "\\`Choir\n2 members\n"))
+              (should (arcanechat-e2e--has (current-buffer) "^ *Bob "))
+              (kill-buffer))
+            (set-buffer profile))
           (arcanechat-chat-profile-open)
           (should (equal (list arcanechat--account arcanechat--chat) (list alice group)))
           ;; i on Bob among the members: his profile again

@@ -1174,7 +1174,11 @@ the summary with them, as core writes it."
                     (should-error (arcanechat-chat-profile-invite-link) :type 'user-error)
                     (goto-char (point-min))
                     (search-forward "Choir")
-                    (should-error (arcanechat-contact-profile) :type 'user-error)
+                    ;; i on a chat in common shows that chat's profile
+                    (let (shown)
+                      (cl-letf (((symbol-function 'arcanechat--show-profile) (lambda (&rest args) (setq shown args))))
+                        (arcanechat-contact-profile))
+                      (should (equal shown '(1 30 nil "Choir"))))
                     (arcanechat-chat-profile-open)
                     (should (equal opened '(1 30)))
                     ;; q closes the profile, not only its window
@@ -4368,6 +4372,16 @@ server touches; arcanechat.el keeps its own things next to it."
                     ;; RET opens the chat with the one who reacted
                     (arcanechat-reactions-open)
                     (should (equal opened '(1 33)))
+                    ;; i shows their profile
+                    (should (eq (lookup-key arcanechat-reactions-mode-map "i") #'arcanechat-contact-profile))
+                    (let (shown)
+                      (cl-letf (((symbol-function 'arcanechat--show-profile) (lambda (&rest args) (setq shown args)))
+                                ((symbol-function 'arcanechat-call-sync)
+                                 (lambda (method &rest params)
+                                   (should (equal (cons method params) '("get_contact" 1 12)))
+                                   '((displayName . "Alice")))))
+                        (arcanechat-contact-profile))
+                      (should (equal shown '(1 nil 12 "Alice"))))
                     (kill-buffer))))
             (let ((arcanechat--process nil)) (kill-buffer buf))))))))
 
@@ -4403,6 +4417,7 @@ server touches; arcanechat.el keeps its own things next to it."
                   (should (equal (mapcar #'car tabulated-list-entries) '(11 12)))
                   (should (string-match-p "Bob +2026-03-01 09:30\n.*Alice +2026-03-01 10:15" (buffer-string)))
                   (should (eq (lookup-key (current-local-map) (kbd "RET")) #'arcanechat-reactions-open))
+                  (should (eq (lookup-key (current-local-map) "i") #'arcanechat-contact-profile))
                   (kill-buffer))))
           (let ((arcanechat--process nil)) (kill-buffer buf)))))))
 
@@ -5310,7 +5325,8 @@ core has them ready."
               ;; E in every list of contacts: the members here
               (dolist (map (list arcanechat-picker-mode-map
                                  arcanechat-contact-pick-mode-map arcanechat-reactions-mode-map))
-                (should (eq (lookup-key map "E") #'arcanechat-contacts-encryption-info)))
+                (should (eq (lookup-key map "E") #'arcanechat-contacts-encryption-info))
+                (should (eq (lookup-key map "i") #'arcanechat-contact-profile)))
               (should (eq (lookup-key arcanechat-chat-profile-mode-map "E") #'arcanechat-chat-profile-encryption-info))
               (with-temp-buffer
                 (arcanechat-chat-profile-mode)
