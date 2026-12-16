@@ -2142,7 +2142,7 @@ in the region, to the kill ring and the clipboard; several apart by a line."
 
 (defun arcanechat-copy-image ()
   "Copy the image of the message at point to the clipboard, to paste into
-other programs: with wl-copy on Wayland, with xclip on X11."
+other programs, web pages included."
   (interactive)
   (let* ((msg (arcanechat--fetch arcanechat--account (arcanechat--msg-at-point)))
          (file (alist-get 'file msg)))
@@ -2150,15 +2150,58 @@ other programs: with wl-copy on Wayland, with xclip on X11."
       (user-error "This message has no image"))
     (arcanechat--copy-image file)))
 
+;; Firefox hands a web page a pasted image only as image/png or as a file,
+;; so a JPEG offered as image/jpeg alone pastes nothing there.  Emacs owns
+;; the clipboard itself and offers the image both as its type, for image
+;; programs, and as the file it is in, which pages get as a file; text it
+;; refuses, where xclip answered every request with the image bytes.
+(defvar arcanechat--clipboard-image nil
+  "The (TYPE BYTES URI) of the image Emacs offers on the clipboard.")
+
+(defun arcanechat--convert-image (selection type value)
+  "Hand the clipboard image to a program asking for it as TYPE;
+SELECTION and VALUE as in `selection-converter-alist'."
+  (ignore selection)
+  (pcase-let ((`(,image ,bytes ,uri) arcanechat--clipboard-image))
+    (and (eq value 'arcanechat-image)
+         (cond ((eq type image) (cons type bytes))
+               ((eq type 'text/uri-list) (cons type uri))))))
+
+(defun arcanechat--convert-targets (selection type value)
+  "List the image and its file alone while the clipboard holds a copied image."
+  (if (eq value 'arcanechat-image)
+      (vector 'TARGETS 'TIMESTAMP (car arcanechat--clipboard-image) 'text/uri-list)
+    (xselect-convert-to-targets selection type value)))
+
+(defun arcanechat--own-image (file)
+  "Offer the image FILE on the clipboard from Emacs, as an image and a file."
+  (let ((type (intern (arcanechat--mime file))))
+    (setq arcanechat--clipboard-image
+          (list type
+                (with-temp-buffer
+                  (set-buffer-multibyte nil)
+                  (insert-file-contents-literally file)
+                  (buffer-string))
+                (encode-coding-string
+                 (concat "file://" (url-hexify-string (expand-file-name file) url-path-allowed-chars) "\r\n")
+                 'utf-8)))
+    (dolist (conv `((TARGETS . arcanechat--convert-targets) (,type . arcanechat--convert-image)
+                    (text/uri-list . arcanechat--convert-image)))
+      (unless (eq (alist-get (car conv) selection-converter-alist) (cdr conv))
+        (push conv selection-converter-alist)))
+    (gui-set-selection 'CLIPBOARD 'arcanechat-image)))
+
 (defun arcanechat--copy-image (file)
-  "Put the image FILE on the clipboard, with wl-copy or xclip."
+  "Put the image FILE on the clipboard: from Emacs in a graphical frame,
+else with wl-copy or xclip."
   (let ((mime (arcanechat--mime file))
         (wl-copy (and (getenv "WAYLAND_DISPLAY") (executable-find "wl-copy")))
         (xclip (and (getenv "DISPLAY") (executable-find "xclip"))))
-    ;; both keep the image on the clipboard after they return
-    (cond (wl-copy (call-process wl-copy file 0 nil "--type" mime))
+    ;; wl-copy and xclip keep the image on the clipboard after they return
+    (cond ((memq window-system '(x pgtk)) (arcanechat--own-image file))
+          (wl-copy (call-process wl-copy file 0 nil "--type" mime))
           (xclip (call-process xclip nil 0 nil "-selection" "clipboard" "-t" mime "-i" file))
-          (t (user-error "Copying an image needs wl-copy (Wayland) or xclip (X11)")))
+          (t (user-error "Copying an image needs a graphical frame, or wl-copy or xclip")))
     (message "Copied the image")))
 
 (defun arcanechat-edit (text)

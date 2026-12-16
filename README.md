@@ -289,7 +289,7 @@ In a chat:
 | C-c C-t    | pin the message at point, or unpin it                 |
 | C-c M-t    | attach the text last copied (clipboard or kill ring) as the file paste.txt |
 | C-c M-w    | copy the text of the message at point, or of those in the region, to the kill ring |
-| C-c M-W    | copy the image of the message at point to the clipboard, to paste into other programs; needs `wl-copy` on Wayland or `xclip` on X11 |
+| C-c M-W    | copy the image of the message at point to the clipboard, to paste into other programs and web pages; Emacs offers it itself in a graphical frame, else it needs `wl-copy` or `xclip` |
 | C-c C-f    | forward the message at point, or those in the region, to a chat of any profile |
 | C-c M-f    | share the message at point: its text and file become the draft of a chat of any profile |
 | C-c M-h    | show the full message at point, from its HTML part, as its `[Show Full Message]` button does |

@@ -4097,6 +4097,35 @@ server touches; arcanechat.el keeps its own things next to it."
                 (should-error (arcanechat-copy-image) :type 'user-error))
             (let ((arcanechat--process nil)) (kill-buffer buf))))))))
 
+;; offered as image/jpeg alone, an image pasted nothing into web pages
+(ert-deftest arcanechat-test-copy-image-in-a-frame ()
+  "In a graphical frame Emacs owns the clipboard with the image as its type
+and as its file, refusing programs that ask for text, while other selections
+keep their targets."
+  (let* ((bytes "\377\330\377\340\0\20JFIF")
+         (dir (make-temp-file "arcanechat-" t))
+         (file (expand-file-name "my photo.jpg" dir))
+         (selection-converter-alist selection-converter-alist) owned)
+    (let ((coding-system-for-write 'no-conversion)) (write-region bytes nil file nil 'silent))
+    (unwind-protect
+        (cl-letf (((symbol-function 'getenv) (lambda (&rest _) nil))
+                  ((symbol-function 'gui-set-selection) (lambda (type data) (setq owned (cons type data)))))
+          (let ((window-system 'x)) (arcanechat--copy-image file))
+          (should (equal owned '(CLIPBOARD . arcanechat-image)))
+          (cl-flet ((convert (target &optional (value 'arcanechat-image))
+                      (funcall (alist-get target selection-converter-alist) 'CLIPBOARD target value)))
+            (should (equal (convert 'TARGETS) [TARGETS TIMESTAMP image/jpeg text/uri-list]))
+            (should (equal (convert 'image/jpeg) (cons 'image/jpeg bytes)))
+            (should (equal (convert 'text/uri-list)
+                           (cons 'text/uri-list (concat "file://" (replace-regexp-in-string " " "%20" file) "\r\n"))))
+            (should-not (convert 'UTF8_STRING))
+            (should-not (convert 'text/plain))
+            (should (memq 'UTF8_STRING (append (convert 'TARGETS "some text") nil))))
+          ;; copying again does not stack the converters
+          (let ((window-system 'pgtk)) (arcanechat--copy-image file))
+          (should (= 1 (cl-count 'arcanechat--convert-targets selection-converter-alist :key #'cdr))))
+      (delete-directory dir t))))
+
 (ert-deftest arcanechat-test-take-a-photo ()
   (defvar arcanechat-test--msgs)
   (let ((arcanechat-test--msgs (list (arcanechat-test--msg 1)))
